@@ -187,6 +187,7 @@ final class LocalMusicLibrary {
     func showHidden(in id: String) throws {
         guard var folder = index.folder(id) else { return }
         folder.hidden = []
+        folder.skipped = []
         var updated = index
         updated.updateFolder(folder)
         try save(updated)
@@ -218,6 +219,7 @@ final class LocalMusicLibrary {
         let paths = scan.files.compactMap { MusicFolderScan.relativePath(of: $0, in: directory) }
         let changes = LinkedFolderChanges(folderID: id, scanned: paths, index: index)
         var missing = changes.missing
+        var skipped: [String] = []
         for (position, path) in changes.added.enumerated() {
             progress("Adding \(position + 1) of \(changes.added.count) from \(folder.name)…")
             let file = directory.appendingPathComponent(path)
@@ -236,7 +238,9 @@ final class LocalMusicLibrary {
                     fingerprint: fingerprint, folderID: id)
                 {
                 case .added: result.added += 1
-                case .duplicate: result.duplicates += 1
+                case .duplicate:
+                    result.duplicates += 1
+                    skipped.append(path)
                 }
             } catch {
                 result.failures.append("\(path): \(error.localizedDescription)")
@@ -253,6 +257,9 @@ final class LocalMusicLibrary {
         for track in missing { updated.remove(track.id) }
         if var scanned = updated.folder(id) {
             scanned.lastScan = Date()
+            // Removing missing songs above may have cleared the list; paths no longer present are dropped.
+            let present = Set(paths)
+            scanned.skipped = scanned.skipped.filter(present.contains) + skipped
             updated.updateFolder(scanned)
         }
         try save(updated)

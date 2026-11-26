@@ -161,6 +161,7 @@ public struct LocalLibraryIndex: Codable, Sendable {
         let removed = tracks(inFolder: id)
         tracks.removeAll { $0.folderID == id }
         folders.removeAll { $0.id == id }
+        if !removed.isEmpty { retrySkipped() }
         return removed
     }
     /// Removes a linked song from the index and remembers its path, so rescans don't add it back.
@@ -173,7 +174,15 @@ public struct LocalLibraryIndex: Codable, Sendable {
         remove(trackID)
     }
     public mutating func append(_ track: LocalTrack) { tracks.append(track) }
-    public mutating func remove(_ id: String) { tracks.removeAll { $0.id == id } }
+    public mutating func remove(_ id: String) {
+        guard tracks.contains(where: { $0.id == id }) else { return }
+        tracks.removeAll { $0.id == id }
+        retrySkipped()
+    }
+    /// A skipped copy may now be the only one left, so the next scans check them again.
+    private mutating func retrySkipped() {
+        for position in folders.indices { folders[position].skipped = [] }
+    }
     public mutating func setArtwork(for id: String, filename: String) {
         guard let position = tracks.firstIndex(where: { $0.id == id }) else { return }
         tracks[position].setArtwork(filename: filename)

@@ -48,6 +48,8 @@ final class AppStore {
     private(set) var removingDuplicates = false
     var libraryBusy: Bool { importing || refreshingMetadata || refreshingLibrary || reviewingDuplicates }
     private(set) var importProgress = ""
+    /// False while only a background rescan of linked folders runs, which shows no banner.
+    private(set) var importShowsProgress = false
     private struct ImportSummary {
         var added = 0
         var duplicates = 0
@@ -285,13 +287,18 @@ final class AppStore {
     private func processImports() async {
         guard !libraryBusy, !pendingImports.isEmpty, let library else { return }
         importing = true
-        defer { importing = false; importProgress = "" }
+        defer { importing = false; importShowsProgress = false; importProgress = "" }
         var summary = ImportSummary()
         var requested = false
         var emptyMessage = "No songs were selected."
         while !pendingImports.isEmpty {
             let selection = pendingImports.removeFirst()
-            if case .sync(_, quiet: true) = selection {} else { requested = true }
+            if case .sync(_, quiet: true) = selection {
+                importShowsProgress = false
+            } else {
+                requested = true
+                importShowsProgress = true
+            }
             switch selection {
             case .files(let urls): summary.merge(await importBatch(urls, into: library))
             case .folder(let url): summary.merge(await importDirectory(url, into: library))

@@ -54,6 +54,21 @@ final class LinkedFolderTests: XCTestCase {
         XCTAssertTrue(index.folders.isEmpty)
     }
 
+    func testSkippedCopiesAreLeftOutUntilASongIsRemoved() {
+        var index = LocalLibraryIndex(
+            tracks: [track("own", "a.flac", folder: nil), track("b", "b.flac", folder: "f")],
+            folders: [LinkedFolder(id: "f", name: "Music", bookmark: Data(), skipped: ["copy.flac"])])
+        XCTAssertEqual(
+            LinkedFolderChanges(folderID: "f", scanned: ["b.flac", "copy.flac", "new.flac"], index: index).added,
+            ["new.flac"])
+        index.remove("missing-id")
+        XCTAssertEqual(index.folder("f")?.skipped, ["copy.flac"])
+        index.remove("own")
+        XCTAssertEqual(index.folder("f")?.skipped, [])
+        XCTAssertEqual(
+            LinkedFolderChanges(folderID: "f", scanned: ["b.flac", "copy.flac"], index: index).added, ["copy.flac"])
+    }
+
     func testStorageRoundTripsAndOldLibrariesLoad() throws {
         let folder = LinkedFolder(id: "f", name: "iCloud Music", bookmark: Data([1, 2]), hidden: ["x.mp3"])
         let index = LocalLibraryIndex(tracks: [track("a", "Sub/a.flac", folder: "f")], folders: [folder])

@@ -45,7 +45,7 @@ struct RootView: View {
             }
             .onOpenURL { url in Task { await store.importFiles([url]) } }
             .overlay(alignment: .top) {
-                if store.importing {
+                if store.importShowsProgress {
                     HStack {
                         ProgressView(); Text(store.importProgress)
                     }

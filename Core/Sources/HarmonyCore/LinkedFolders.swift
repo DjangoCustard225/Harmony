@@ -11,10 +11,13 @@ public struct LinkedFolder: Codable, Identifiable, Equatable, Sendable {
     public var lastScan: Date?
     /// Paths the user removed from Harmony; rescans leave them out until they're shown again.
     public var hidden: [String]
+    /// Paths whose files are copies of songs already in the library. Rescans leave them out, so
+    /// they aren't checked again each time, until a song is removed and one of them may be needed.
+    public var skipped: [String]
 
     public init(
         id: String = UUID().uuidString, name: String, bookmark: Data, added: Date = Date(), lastScan: Date? = nil,
-        hidden: [String] = []
+        hidden: [String] = [], skipped: [String] = []
     ) {
         self.id = id
         self.name = name
@@ -22,9 +25,10 @@ public struct LinkedFolder: Codable, Identifiable, Equatable, Sendable {
         self.added = added
         self.lastScan = lastScan
         self.hidden = hidden
+        self.skipped = skipped
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, bookmark, added, lastScan, hidden }
+    private enum CodingKeys: String, CodingKey { case id, name, bookmark, added, lastScan, hidden, skipped }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -33,12 +37,13 @@ public struct LinkedFolder: Codable, Identifiable, Equatable, Sendable {
         added = try container.decode(Date.self, forKey: .added)
         lastScan = try container.decodeIfPresent(Date.self, forKey: .lastScan)
         hidden = try container.decodeIfPresent([String].self, forKey: .hidden) ?? []
+        skipped = try container.decodeIfPresent([String].self, forKey: .skipped) ?? []
     }
 }
 
 /// How a linked folder's contents differ from the index. Pure, so it's tested on Linux.
 public struct LinkedFolderChanges: Equatable, Sendable {
-    /// Paths in the folder that aren't indexed or hidden, in scan order.
+    /// Paths in the folder that aren't indexed, hidden or skipped, in scan order.
     public var added: [String]
     /// Indexed songs whose files are no longer at their paths. Some may turn out to be moves.
     public var missing: [LocalTrack]
@@ -48,7 +53,8 @@ public struct LinkedFolderChanges: Equatable, Sendable {
     }
 
     public init(folderID: String, scanned: [String], index: LocalLibraryIndex) {
-        let hidden = Set(index.folder(folderID)?.hidden ?? [])
+        let folder = index.folder(folderID)
+        let hidden = Set((folder?.hidden ?? []) + (folder?.skipped ?? []))
         let indexed = index.tracks(inFolder: folderID)
         let known = Set(indexed.map(\.filename))
         let present = Set(scanned)
