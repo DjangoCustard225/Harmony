@@ -38,19 +38,63 @@ public struct PlaybackQueue: Sendable {
         }
         return false
     }
-    public mutating func previous() { index = max(0, index - 1) }
+    /// Steps back one song, wrapping to the last with repeat-all. Returns whether the song changed.
+    @discardableResult
+    public mutating func previous() -> Bool {
+        if index > 0 {
+            index -= 1
+            return true
+        }
+        guard repeatMode == .all, songs.count > 1 else { return false }
+        index = songs.count - 1
+        return true
+    }
     public mutating func select(_ index: Int) { if songs.indices.contains(index) { self.index = index } }
-    public mutating func append(_ song: Song, next: Bool) {
+    /// The songs after the current one.
+    public var upcoming: ArraySlice<Song> { songs.isEmpty ? [] : songs[(index + 1)...] }
+    public mutating func append(_ song: Song, next: Bool) { append([song], next: next) }
+    /// Adds songs after the current one (`next`) or at the end, in the given order.
+    public mutating func append(_ added: [Song], next: Bool) {
+        guard !added.isEmpty else { return }
         let playing = current
-        songs.insert(song, at: next && !songs.isEmpty ? index + 1 : songs.count)
+        songs.insert(contentsOf: added, at: next && !songs.isEmpty ? index + 1 : songs.count)
         // Keep the unshuffled order in step so "Play next" survives toggling shuffle.
         if !shuffled {
             original = songs
         } else if next, let playing, let position = original.firstIndex(where: { $0.id == playing.id }) {
-            original.insert(song, at: position + 1)
+            original.insert(contentsOf: added, at: position + 1)
         } else {
-            original.append(song)
+            original.append(contentsOf: added)
         }
+    }
+    /// Removes songs after the current one; `offsets` are positions in `songs`. Earlier songs and the
+    /// current one stay, and the unshuffled order loses the same songs.
+    public mutating func removeUpcoming(at offsets: IndexSet) {
+        let valid = offsets.filter { $0 > index && songs.indices.contains($0) }
+        guard !valid.isEmpty else { return }
+        var removed: [String: Int] = [:]
+        for offset in valid { removed[songs[offset].id, default: 0] += 1 }
+        for offset in valid.sorted(by: >) { songs.remove(at: offset) }
+        guard shuffled else {
+            original = songs
+            return
+        }
+        // Drop the same number of each song from the unshuffled order, never the one playing.
+        let playing = current?.id
+        var keptPlaying = false
+        original = original.filter { song in
+            if song.id == playing, !keptPlaying {
+                keptPlaying = true
+                return true
+            }
+            guard let count = removed[song.id], count > 0 else { return true }
+            removed[song.id] = count - 1
+            return false
+        }
+    }
+    public mutating func clearUpcoming() {
+        guard songs.indices.contains(index) else { return }
+        removeUpcoming(at: IndexSet((index + 1)..<songs.count))
     }
     public enum Removal: Equatable, Sendable {
         /// The current song is unaffected.

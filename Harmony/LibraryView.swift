@@ -90,8 +90,7 @@ struct LibraryView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("Sort albums", selection: $store.albumOrder) {
-                            Text("A–Z").tag(AlbumOrder.alphabeticalByName)
-                            Text("Recently added").tag(AlbumOrder.newest)
+                            ForEach(AlbumOrder.allCases) { Text($0.title).tag($0) }
                         }
                     } label: {
                         Image(systemName: "arrow.up.arrow.down")
@@ -100,6 +99,9 @@ struct LibraryView: View {
                 }
             }
             if category == .songs && !isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Shuffle", systemImage: "shuffle") { player.shuffle(songs) }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Section("Sort by") {

@@ -27,8 +27,6 @@ struct NowPlayingView: View {
     @ScaledMetric(relativeTo: .body) private var metadataHeight: CGFloat = 94
     @ScaledMetric(relativeTo: .caption) private var playbackErrorHeight: CGFloat = 76
     @State private var presentedSheet: PlayerSheet?
-    @State private var openingArtist = false
-    @State private var artistTask: Task<Void, Never>?
     @State private var artistError: String?
 
     var body: some View {
@@ -47,15 +45,14 @@ struct NowPlayingView: View {
                             PlayerSeekView()
                             VStack(spacing: 4) {
                                 Button {
-                                    artistTask = Task { await openArtist(song) }
+                                    openArtist(song)
                                 } label: {
                                     Text(song.artistName).font(.body).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
-                                }.buttonStyle(.plain).disabled(openingArtist).accessibilityHint("Open artist page")
+                                }.buttonStyle(.plain).accessibilityHint("Open artist page")
                                 Text(song.title).font(.headline.weight(.bold)).lineLimit(2)
                                 if let albumName = song.album, !albumName.isEmpty {
                                     Button {
-                                        artistTask?.cancel()
-                                        if let destination = album(for: song) {
+                                        if let destination = store.album(song.albumId) ?? Album(song: song) {
                                             presentedSheet = .album(destination)
                                         }
                                     } label: {
@@ -92,22 +89,9 @@ struct NowPlayingView: View {
         .contentShape(Rectangle())
         .onChange(of: reduceMotion) { _, _ in motion.interrupt() }
         .onChange(of: presentedSheet) { _, sheet in
-            if sheet != nil {
-                artistTask?.cancel()
-                motion.interrupt()
-            }
+            if sheet != nil { motion.interrupt() }
         }
-        .onChange(of: interface.current?.id) { _, _ in artistTask?.cancel() }
-        .onChange(of: store.sessionID) { _, _ in
-            // Open sheets stay up and refresh themselves (lyrics reload, album pages show removals);
-            // only an artist lookup started against the old library is dropped.
-            artistTask?.cancel()
-            artistError = nil
-        }
-        .onDisappear {
-            artistTask?.cancel()
-            motion.stop()
-        }
+        .onDisappear { motion.stop() }
         .accessibilityAction(.escape) { close() }
         .accessibilityAction(named: Text("Close player")) { close() }
         .accessibilityAction(named: Text("Show lyrics")) { presentedSheet = .lyrics }
@@ -161,7 +145,7 @@ struct NowPlayingView: View {
     }
 
     private var bottomControls: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 16) {
             Button {
                 presentedSheet = .lyrics
             } label: {
@@ -173,6 +157,14 @@ struct NowPlayingView: View {
             }
             .foregroundStyle(.white.opacity(0.8))
             .accessibilityLabel("Lyrics").accessibilityHint("Open lyrics")
+            Button {
+                player.toggleShuffle()
+            } label: {
+                Image(systemName: "shuffle").font(.title3)
+                    .foregroundStyle(interface.queue.shuffled ? theme.accent : .white.opacity(0.7))
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Shuffle").accessibilityValue(interface.queue.shuffled ? "On" : "Off")
             Button {
                 player.cycleRepeat()
             } label: {
@@ -191,40 +183,21 @@ struct NowPlayingView: View {
             }
             .foregroundStyle(.white.opacity(0.8))
             .accessibilityLabel("Queue").accessibilityHint("Open play queue")
-        }.buttonStyle(.plain).frame(maxWidth: 300)
+        }.buttonStyle(.plain).frame(maxWidth: 340)
     }
 
-    private func close() {
-        artistTask?.cancel()
-        onClose(0)
-    }
+    private func close() { onClose(0) }
 
-    private func album(for song: Song) -> Album? {
-        if let album = store.albums.first(where: { $0.id == song.albumId }) { return album }
-        return Album(song: song)
-    }
-
-    private func openArtist(_ song: Song) async {
-        guard !openingArtist else { return }
-        openingArtist = true
-        defer { openingArtist = false }
-        let session = store.sessionID
-        let album = album(for: song)
-        let known = store.artists.first { $0.name.localizedCaseInsensitiveCompare(song.artistName) == .orderedSame }
-        var id = song.albumArtists?.compactMap(\.id).first ?? album?.artistId ?? known?.id
-        var lookupError: String?
-        if id == nil, let albumID = song.albumId, let library = store.library {
-            do { id = try await library.album(albumID).artistId } catch { lookupError = error.localizedDescription }
-        }
-        if id == nil, song.artistName == song.artist { id = song.artistId }
-        guard !Task.isCancelled, store.sessionID == session, interface.current?.id == song.id,
-            interface.expanded, !motion.isDismissing, presentedSheet == nil
-        else { return }
-        guard let id, !id.isEmpty else {
-            artistError = lookupError ?? "This song has no artist metadata."
+    /// The page for the song's artist: the library artist with that name, or else the album's artist.
+    private func openArtist(_ song: Song) {
+        let named = store.artists.first { $0.name.localizedCaseInsensitiveCompare(song.artistName) == .orderedSame }
+        let albumArtist =
+            store.artist(song.artistId)
+            ?? song.artistId.map { Artist(id: $0, name: song.albumArtist ?? song.artistName) }
+        guard let artist = named ?? albumArtist else {
+            artistError = "This song has no artist metadata."
             return
         }
-        let artist = store.artists.first { $0.id == id } ?? Artist(id: id, name: song.artistName)
         presentedSheet = .artist(artist)
     }
 }

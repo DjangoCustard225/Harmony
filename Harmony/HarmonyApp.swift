@@ -39,9 +39,14 @@ struct RootView: View {
                 await store.refreshImportedMetadata()
                 await store.rescanLinkedFolders()
             }
-            // Pick up files added to linked folders (for example in iCloud Drive) while away.
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { Task { await store.rescanLinkedFolders() } }
+                switch phase {
+                // Pick up files added to linked folders (for example in iCloud Drive) while away.
+                case .active: Task { await store.rescanLinkedFolders() }
+                // A long import may be suspended with the app; keep what it has added so far.
+                case .background: store.saveLibrary()
+                default: break
+                }
             }
             .onOpenURL { url in Task { await store.importFiles([url]) } }
             .overlay(alignment: .top) {
@@ -65,8 +70,8 @@ struct RootView: View {
             } message: {
                 Text(store.notice ?? "")
             }
-            // Song menus inside the player's queue sheet present their own prompt.
-            .newPlaylistPrompt(isActive: !interface.expanded)
+            // Song menus in the player's sheets present their own prompts.
+            .songPrompts(isActive: !interface.expanded)
             .environment(\.appTheme, appearance.theme.oled)
             .tint(appearance.theme.accent)
             .task(id: "\(interface.expanded):\(store.sessionID):\(interface.current?.coverArt ?? "")") {

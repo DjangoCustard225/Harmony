@@ -3,6 +3,8 @@ import HarmonyCore
 
 struct PlayerQueueSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var interface: PlaybackInterfaceState
     var body: some View {
         NavigationStack {
             PlayerQueueView(onSelect: { dismiss() })
@@ -13,9 +15,16 @@ struct PlayerQueueSheet: View {
                 }
                 .scrollEdgeEffectStyle(.soft, for: .vertical)
                 .navigationTitle("Queue").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } } }
+                .toolbar {
+                    if !interface.queue.upcoming.isEmpty {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Clear") { store.player.clearUpNext() }.accessibilityLabel("Clear Up Next")
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
+                }
         }
-        .newPlaylistPrompt()
+        .songPrompts()
     }
 }
 
@@ -25,12 +34,12 @@ private struct PlayerQueueView: View {
     @EnvironmentObject private var interface: PlaybackInterfaceState
     private var player: PlayerStore { store.player }
     let onSelect: () -> Void
-    private var upNext: Int { max(0, interface.queue.songs.count - interface.queue.index - 1) }
     var body: some View {
+        let queue = interface.queue
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if upNext > 0 {
-                    Text("\(upNext) \(upNext == 1 ? "track" : "tracks") up next")
+                if !queue.upcoming.isEmpty {
+                    Text("\(counted(queue.upcoming.count, "song")) up next")
                         .font(.caption).foregroundStyle(theme.secondary).padding(.bottom, 4)
                 }
                 if let song = interface.current {
@@ -45,28 +54,29 @@ private struct PlayerQueueView: View {
                     }.padding(.vertical, 4)
                     Divider().overlay(theme.border).padding(.vertical, 8)
                 }
-                if interface.queue.index + 1 < interface.queue.songs.count {
-                    ForEach(
-                        Array(interface.queue.songs.enumerated()).filter { $0.offset > interface.queue.index },
-                        id: \.offset
-                    ) { index, song in
+                if queue.upcoming.isEmpty {
+                    VStack(spacing: 6) {
+                        Image(systemName: "music.note.list").font(.title2)
+                            .foregroundStyle(theme.secondary).padding(.bottom, 4)
+                        Text("Nothing up next").font(.headline)
+                        Text("Choose Play Next or Add to Queue from any song’s menu.")
+                            .font(.subheadline).foregroundStyle(theme.secondary).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityElement(children: .combine)
+                } else {
+                    // Positions in the queue identify rows, since a song can be queued more than once.
+                    ForEach(Array(zip(queue.upcoming.indices, queue.upcoming)), id: \.0) { index, song in
                         VStack(spacing: 0) {
-                            SongRow(song: song) {
+                            SongRow(
+                                song: song,
+                                removal: SongRemoval(title: "Remove from Queue") { player.removeFromUpNext(at: index) }
+                            ) {
                                 player.select(index)
                                 onSelect()
                             }
                             Divider().overlay(theme.border)
                         }
                     }
-                } else {
-                    VStack(spacing: 6) {
-                        Image(systemName: "music.note.list").font(.title2)
-                            .foregroundStyle(theme.secondary).padding(.bottom, 4)
-                        Text("Nothing up next").font(.headline)
-                        Text("Choose Play next or Add to queue from any song’s menu.")
-                            .font(.subheadline).foregroundStyle(theme.secondary).multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityElement(children: .combine)
                 }
             }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
         }.scrollIndicators(.hidden).scrollEdgeEffectStyle(.soft, for: .all)

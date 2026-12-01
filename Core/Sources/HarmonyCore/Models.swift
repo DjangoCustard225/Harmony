@@ -138,7 +138,12 @@ public enum TimeLabel {
         return String(format: "%d:%02d", value / 60, value % 60)
     }
 
+    /// A total length rounded to the minute, such as "48 min" or "1 hr 5 min". Anything playable
+    /// shows at least a minute, so a short single doesn't read as "0 min".
     public static func duration(_ seconds: Int) -> String {
-        seconds >= 3600 ? "\(seconds / 3600) hr \((seconds % 3600) / 60) min" : "\(max(0, seconds) / 60) min"
+        guard seconds > 0 else { return "0 min" }
+        let minutes = max(1, Int((Double(seconds) / 60).rounded()))
+        guard minutes >= 60 else { return "\(minutes) min" }
+        return minutes % 60 == 0 ? "\(minutes / 60) hr" : "\(minutes / 60) hr \(minutes % 60) min"
     }
 }

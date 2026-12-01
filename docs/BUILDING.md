@@ -1,6 +1,6 @@
 # Building Harmony
 
-Use Xcode 27 and Swift 6.4 or later. Open `Harmony.xcodeproj`, choose a signing team, and run the Harmony scheme on an iPhone or iPad with iOS 27 or later.
+Use Xcode 27 and Swift 6.4 or later. Open `Harmony.xcodeproj`, choose a signing team, and run the Harmony scheme on an iPhone with iOS 27 or later.
 
 Regenerate the project after adding Swift files or changing the version in `Harmony/Info.plist`:
 

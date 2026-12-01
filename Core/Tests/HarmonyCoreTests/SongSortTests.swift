@@ -68,4 +68,13 @@ final class SongSortTests: XCTestCase {
             id: id, filename: id + ".flac", title: title, artist: artist, album: album,
             duration: duration, track: number, disc: disc, added: Date(timeIntervalSince1970: added))
     }
+
+    func testDurationsRoundToTheMinute() {
+        XCTAssertEqual(TimeLabel.duration(0), "0 min")
+        XCTAssertEqual(TimeLabel.duration(20), "1 min")
+        XCTAssertEqual(TimeLabel.duration(149), "2 min")
+        XCTAssertEqual(TimeLabel.duration(3599), "1 hr")
+        XCTAssertEqual(TimeLabel.duration(3900), "1 hr 5 min")
+        XCTAssertEqual(TimeLabel.clock(65.9), "1:05")
+    }
 }

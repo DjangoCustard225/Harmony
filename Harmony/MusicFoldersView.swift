@@ -5,6 +5,7 @@ import HarmonyCore
 struct MusicFoldersView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
+    @AppStorage(AppStore.folderPlaylistsKey) private var folderPlaylists = true
     @State private var unlinking: LinkedFolder?
 
     var body: some View {
@@ -24,12 +25,16 @@ struct MusicFoldersView: View {
                         + "Harmony never changes or deletes files in a linked folder.")
             }
             .listRowBackground(theme.surface)
+            Section {
+                Toggle("Make Playlists from Folders", isOn: $folderPlaylists).tint(theme.switchTint)
+            } footer: {
+                Text(
+                    "Linking a folder makes a playlist for each folder of songs inside it, named after that folder, "
+                        + "and keeps it up to date as files change.")
+            }
+            .listRowBackground(theme.surface)
             if store.importing || store.refreshingLibrary {
-                Section {
-                    HStack {
-                        ProgressView(); Text(store.importProgress).foregroundStyle(theme.secondary)
-                    }
-                }.listRowBackground(theme.surface)
+                Section { LibraryProgressRow() }.listRowBackground(theme.surface)
             }
         }
         .navigationTitle("Music Folders").navigationBarTitleDisplayMode(.inline)
@@ -59,7 +64,7 @@ struct MusicFoldersView: View {
             }
             if !folder.hidden.isEmpty {
                 Button(
-                    "Show \(folder.hidden.count) Removed \(folder.hidden.count == 1 ? "Song" : "Songs")",
+                    "Show \(counted(folder.hidden.count, "Removed Song"))",
                     systemImage: "eye"
                 ) {
                     Task { await store.showHiddenSongs(inFolder: folder.id) }
@@ -86,7 +91,7 @@ struct MusicFoldersView: View {
 
     private func detail(_ folder: LinkedFolder, count: Int, available: Bool) -> String {
         guard available else { return "Can’t be opened. Tap to reconnect it." }
-        var parts = ["\(count) \(count == 1 ? "song" : "songs")"]
+        var parts = [counted(count, "song")]
         if let scanned = folder.lastScan {
             parts.append("scanned \(scanned.formatted(.relative(presentation: .named)))")
         }

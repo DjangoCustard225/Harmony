@@ -1,14 +1,31 @@
 import SwiftUI
 import HarmonyCore
 
+/// How the Playlists page lists playlists.
+enum PlaylistOrder: String, CaseIterable, Identifiable {
+    case newest, name
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .newest: "Recently added"
+        case .name: "A–Z"
+        }
+    }
+}
+
 struct PlaylistsView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
+    @AppStorage("playlistOrder") private var order = PlaylistOrder.newest
     @State private var renaming: Playlist?
     @State private var deleting: Playlist?
 
-    /// Newest first, matching the "Add to Playlist" menu.
-    private var playlists: [Playlist] { store.playlists.reversed() }
+    private var playlists: [Playlist] {
+        switch order {
+        case .newest: store.playlists.reversed()
+        case .name: store.playlists.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+    }
 
     var body: some View {
         Group {
@@ -35,6 +52,16 @@ struct PlaylistsView: View {
         .navigationTitle("Playlists")
         .toolbar {
             if store.library != nil && !playlists.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Sort playlists", selection: $order) {
+                            ForEach(PlaylistOrder.allCases) { Text($0.title).tag($0) }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                    }
+                    .accessibilityLabel("Sort playlists")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("New Playlist", systemImage: "plus") { store.newPlaylistRequest = [] }
                 }
@@ -67,10 +94,11 @@ struct PlaylistsView: View {
                 }
                 .listRowBackground(Color.clear)
                 .contextMenu {
-                    Button("Play", systemImage: "play.fill") { store.playPlaylist(playlist) }
-                    Button("Shuffle", systemImage: "shuffle") { store.playPlaylist(playlist, shuffle: true) }
-                    Button("Rename", systemImage: "pencil") { renaming = playlist }
-                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = playlist }
+                    SongCollectionActions(songs: store.songs(in: playlist))
+                    Section {
+                        Button("Rename", systemImage: "pencil") { renaming = playlist }
+                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = playlist }
+                    }
                 }
                 .swipeActions {
                     Button("Delete", systemImage: "trash", role: .destructive) { deleting = playlist }
@@ -92,19 +120,11 @@ private struct PlaylistRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.artworkCornerRadius, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(playlist.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
-                Text(PlaylistSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
+                Text(SongSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
             }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-    }
-}
-
-enum PlaylistSummary {
-    static func text(_ songs: [Song]) -> String {
-        guard !songs.isEmpty else { return "Empty" }
-        let count = "\(songs.count) \(songs.count == 1 ? "song" : "songs")"
-        return "\(count) · \(TimeLabel.duration(songs.reduce(0) { $0 + ($1.duration ?? 0) }))"
     }
 }
 
@@ -119,12 +139,6 @@ extension View {
         modifier(
             PlaylistNameAlert(
                 title: title, item: item, initialName: initialName, confirmTitle: confirmTitle, action: action))
-    }
-
-    /// Presents the "New Playlist" prompt for `AppStore.newPlaylistRequest`. Attach it once per
-    /// presentation layer and pass `isActive: false` where another layer is on screen.
-    func newPlaylistPrompt(isActive: Bool = true) -> some View {
-        modifier(NewPlaylistPrompt(isActive: isActive))
     }
 }
 
@@ -149,20 +163,5 @@ private struct PlaylistNameAlert<Item>: ViewModifier {
             .onChange(of: item != nil, initial: true) { _, isSet in
                 if isSet, let item { name = initialName(item) }
             }
-    }
-}
-
-private struct NewPlaylistPrompt: ViewModifier {
-    @Environment(AppStore.self) private var store
-    let isActive: Bool
-
-    func body(content: Content) -> some View {
-        @Bindable var store = store
-        content.playlistNameAlert(
-            "New Playlist", item: isActive ? $store.newPlaylistRequest : .constant(nil),
-            initialName: { _ in "" }, confirmTitle: "Create"
-        ) { songs, name in
-            store.createPlaylist(name: name, songs: songs)
-        }
     }
 }

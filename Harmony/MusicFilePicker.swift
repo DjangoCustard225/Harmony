@@ -3,8 +3,8 @@ import UniformTypeIdentifiers
 import UIKit
 
 enum MusicImportMode: String, Identifiable {
-    /// `link` opens a folder in place, so its songs play from where they are.
-    case files, folder, link
+    /// `files` copies songs into Harmony; `link` opens a folder in place, so its songs play from where they are.
+    case files, link
     var id: Self { self }
 }
 
@@ -17,14 +17,8 @@ struct MusicFilePicker: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        // Some providers expose audio (especially FLAC) as generic data. Let users select
-        // those files and validate the actual audio with AVFoundation during import.
         let picker: UIDocumentPickerViewController
         switch mode {
-        case .folder:
-            // Copy the selected folder into the app's temporary area so providers that
-            // cannot grant recursive open-in-place access can still be imported.
-            picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: true)
         case .link:
             // Opened in place (not as a copy) for lasting, recursive access to the folder.
             picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
@@ -74,7 +68,6 @@ private struct MusicImporter: ViewModifier {
                 Task {
                     switch mode {
                     case .files: await store.importFiles(urls)
-                    case .folder: if let url = urls.first { await store.importFolder(url) }
                     case .link: if let url = urls.first { await store.linkFolder(url) }
                     }
                 }

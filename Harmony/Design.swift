@@ -127,7 +127,7 @@ struct AlbumGrid: View {
                     if let openAlbum {
                         Button("Go to Album", systemImage: "info.circle") { openAlbum(album) }
                     }
-                    AlbumActions(album: album)
+                    SongCollectionActions(songs: store.album(album.id)?.songs ?? album.songs)
                 } preview: {
                     // Previews are drawn outside this view, so hand them what the artwork needs.
                     AlbumPreview(album: album).environment(store).environment(\.appTheme, theme)
@@ -137,16 +137,67 @@ struct AlbumGrid: View {
     }
 }
 
-struct AlbumActions: View {
+/// Menu items that play or queue a group of songs: an album, playlist or artist.
+struct SongCollectionActions: View {
     @Environment(AppStore.self) private var store
-    let album: Album
+    let songs: [Song]
+    private var player: PlayerStore { store.player }
     var body: some View {
-        Button("Play", systemImage: "play.fill") { play(shuffle: false) }
-        Button("Shuffle", systemImage: "shuffle") { play(shuffle: true) }
+        Section {
+            Button("Play", systemImage: "play.fill") { player.play(songs) }
+            Button("Shuffle", systemImage: "shuffle") { player.shuffle(songs) }
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext(songs) }
+            Button("Add to Queue", systemImage: "text.badge.plus") { player.addToQueue(songs) }
+        }
+        .disabled(songs.isEmpty)
+        AddToPlaylistMenu(songs: songs)
+    }
+}
+
+/// The round play and shuffle buttons under an album, playlist or artist heading.
+struct PlayShuffleButtons: View {
+    @Environment(AppStore.self) private var store
+    let songs: [Song]
+    var body: some View {
+        HStack(spacing: 20) {
+            button("play.fill", label: "Play", nudge: 2) { store.player.play(songs) }
+            button("shuffle", label: "Shuffle") { store.player.shuffle(songs) }
+        }
+        .frame(maxWidth: .infinity)
+        .disabled(songs.isEmpty)
     }
 
-    private func play(shuffle: Bool) {
-        Task { await store.playAlbum(album, shuffle: shuffle) }
+    private func button(_ symbol: String, label: String, nudge: CGFloat = 0, action: @escaping () -> Void)
+        -> some View
+    {
+        Button(action: action) {
+            // The play triangle sits optically centered with a small nudge.
+            Image(systemName: symbol).font(.system(size: 22, weight: .semibold))
+                .offset(x: nudge).frame(width: 44, height: 44)
+        }
+        .buttonStyle(.glass).controlSize(.large).buttonBorderShape(.circle).foregroundStyle(.white)
+        .accessibilityLabel(label)
+    }
+}
+
+/// "12 songs · 48 min" under an album or playlist.
+enum SongSummary {
+    static func text(_ songs: [Song]) -> String {
+        guard !songs.isEmpty else { return "Empty" }
+        let duration = TimeLabel.duration(songs.reduce(0) { $0 + ($1.duration ?? 0) })
+        return "\(counted(songs.count, "song")) · \(duration)"
+    }
+}
+
+extension View {
+    /// The shared look of album, playlist and artist pages: full-bleed artwork under a clear bar.
+    func artworkPage() -> some View {
+        ignoresSafeArea(.container, edges: .top)
+            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .pageBackground()
+            .modifier(ArtworkScrollEdges())
+            .tint(.white)
+            .toolbarBackground(.hidden, for: .navigationBar)
     }
 }
 
@@ -168,10 +219,10 @@ struct PlayingIndicator: View {
 
 struct SongRow: View {
     @Environment(\.appTheme) private var theme
-    @Environment(AppStore.self) private var store
     @EnvironmentObject private var interface: PlaybackInterfaceState
-    private var player: PlayerStore { store.player }
     let song: Song
+    /// An extra "Remove from …" item for the row's menu.
+    var removal: SongRemoval? = nil
     var action: () -> Void
     var body: some View {
         HStack(spacing: 8) {
@@ -190,18 +241,39 @@ struct SongRow: View {
                     }
                 }.frame(minHeight: 44).contentShape(Rectangle()).padding(.vertical, 4)
             }.buttonStyle(.plain)
-            Menu {
-                Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                    player.add(song, next: true)
-                }
-                Button("Add to queue", systemImage: "text.badge.plus") { player.add(song, next: false) }
-                AddToPlaylistMenu(songs: [song])
-                SongFileActions(song: song)
-            } label: {
-                Image(systemName: "ellipsis").font(.body).foregroundStyle(theme.secondary).frame(width: 36, height: 44)
-                    .contentShape(Rectangle())
-            }.accessibilityLabel("Actions for \(song.title)")
+            SongMenu(song: song, removal: removal)
         }
+    }
+}
+
+/// A "Remove from …" action offered in a song's menu, such as removing it from a playlist.
+struct SongRemoval {
+    let title: String
+    let action: () -> Void
+}
+
+/// The "…" button at the end of a song row.
+struct SongMenu: View {
+    @Environment(\.appTheme) private var theme
+    @Environment(AppStore.self) private var store
+    let song: Song
+    var removal: SongRemoval? = nil
+    var body: some View {
+        Menu {
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                store.player.playNext([song])
+            }
+            Button("Add to Queue", systemImage: "text.badge.plus") { store.player.addToQueue([song]) }
+            AddToPlaylistMenu(songs: [song])
+            if let removal {
+                Button(removal.title, systemImage: "minus.circle", role: .destructive, action: removal.action)
+            }
+            SongFileActions(song: song)
+        } label: {
+            Image(systemName: "ellipsis").font(.body).foregroundStyle(theme.secondary).frame(width: 36, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Actions for \(song.title)")
     }
 }
 

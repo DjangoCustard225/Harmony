@@ -3,7 +3,19 @@ import CryptoKit
 import UIKit
 import HarmonyCore
 
-enum MusicImportResult { case added, duplicate }
+enum MusicImportResult {
+    case added(String)
+    /// The song already in the library with the same contents.
+    case duplicate(of: String)
+
+    /// The library song for the file: the new one, or the copy already there.
+    var trackID: String {
+        switch self {
+        case .added(let id): id
+        case .duplicate(let id): id
+        }
+    }
+}
 
 struct MetadataRefreshResult {
     var changed = false
@@ -11,13 +23,23 @@ struct MetadataRefreshResult {
 }
 
 struct FolderSyncResult {
+    struct Move {
+        let trackID: String
+        let from: String
+        let to: String
+    }
     var added = 0
-    var moved = 0
     var duplicates = 0
     /// iCloud songs asked to download; they're added by a later scan.
     var downloading = 0
     var removed: [LocalTrack] = []
     var failures: [String] = []
+    /// New files by path in the folder, each with its library song: the one added, or the copy of
+    /// it the library already had.
+    var found: [String: String] = [:]
+    /// Songs whose files were moved or renamed inside the folder.
+    var moves: [Move] = []
+    var moved: Int { moves.count }
 }
 
 /// Owns imported copies, and indexes linked folders where they are. Imported songs never depend on
@@ -25,6 +47,10 @@ struct FolderSyncResult {
 @MainActor
 final class LocalMusicLibrary {
     private let root: URL
+    private var manifest: URL { root.appendingPathComponent("Library.json") }
+    /// When the index was last written, and whether changes made since are waiting for `flush()`.
+    private var lastSaved = Date.distantPast
+    private var unsaved = false
     /// Linked folders by ID, with security-scoped access held for as long as the app runs.
     private var folderURLs: [String: URL] = [:]
     private(set) var index = LocalLibraryIndex() {
@@ -57,14 +83,26 @@ final class LocalMusicLibrary {
         )
         .appendingPathComponent("Music", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let manifest = root.appendingPathComponent("Library.json")
         if FileManager.default.fileExists(atPath: manifest.path) {
             index = try JSONDecoder().decode(LocalLibraryIndex.self, from: Data(contentsOf: manifest))
         }
     }
-    private func save(_ value: LocalLibraryIndex) throws {
-        try JSONEncoder().encode(value).write(to: root.appendingPathComponent("Library.json"), options: .atomic)
+    /// Writes the index. A `deferred` save, used while adding many songs, writes at most every few
+    /// seconds, since each write encodes the whole library; `flush()` writes what's left.
+    private func save(_ value: LocalLibraryIndex, deferred: Bool = false) throws {
+        if deferred, Date().timeIntervalSince(lastSaved) < 3 {
+            index = value
+            unsaved = true
+            return
+        }
+        try JSONEncoder().encode(value).write(to: manifest, options: .atomic)
         index = value
+        lastSaved = Date()
+        unsaved = false
+    }
+    /// Writes changes left by deferred saves.
+    func flush() throws {
+        if unsaved { try save(index) }
     }
 
     // MARK: Linked folders
@@ -161,6 +199,9 @@ final class LocalMusicLibrary {
             var folder = existing ?? LinkedFolder(name: url.lastPathComponent, bookmark: bookmark)
             folder.bookmark = bookmark
             folder.name = url.lastPathComponent
+            // Linking again checks known copies again, so their songs are reported (and reach the
+            // folder's playlists) like any other file.
+            folder.skipped = []
             var updated = index
             updated.addFolder(folder)
             try save(updated)
@@ -183,6 +224,15 @@ final class LocalMusicLibrary {
         return removed
     }
 
+    /// Remembers the playlists made from a linked folder.
+    func setPlaylists(_ playlists: [String: String], forFolder id: String) throws {
+        guard var folder = index.folder(id), folder.playlists != playlists else { return }
+        folder.playlists = playlists
+        var updated = index
+        updated.updateFolder(folder)
+        try save(updated)
+    }
+
     /// Lets songs removed from Harmony come back on the next scan.
     func showHidden(in id: String) throws {
         guard var folder = index.folder(id) else { return }
@@ -199,16 +249,7 @@ final class LocalMusicLibrary {
         guard let folder = index.folder(id) else { return FolderSyncResult() }
         guard let directory = folderURLs[id] else { throw LocalLibraryError.folderUnavailable(folder.name) }
         progress("Scanning \(folder.name)…")
-        let scan = try await Task.detached(priority: .userInitiated) {
-            var coordinationError: NSError?
-            var scanResult: Result<MusicFolderScan, Error>?
-            NSFileCoordinator().coordinate(readingItemAt: directory, options: [], error: &coordinationError) { url in
-                scanResult = Result { try MusicFolderScan.scan(url) }
-            }
-            if let coordinationError { throw coordinationError }
-            guard let scanResult else { throw CocoaError(.fileReadUnknown) }
-            return try scanResult.get()
-        }.value
+        let scan = try await Self.coordinatedRead(directory) { try MusicFolderScan.scan($0) }
         var result = FolderSyncResult()
         result.failures = scan.warnings
         for placeholder in scan.placeholders {
@@ -229,14 +270,15 @@ final class LocalMusicLibrary {
                     missing.removeAll { $0.id == source.id }
                     var updated = index
                     updated.replace(source.moved(to: path))
-                    try save(updated)
-                    result.moved += 1
+                    try save(updated, deferred: true)
+                    result.moves.append(.init(trackID: source.id, from: source.filename, to: path))
                     continue
                 }
-                switch try await addTrack(
+                let added = try await addTrack(
                     id: UUID().uuidString, file: file, filename: path, originalFilename: file.lastPathComponent,
                     fingerprint: fingerprint, folderID: id)
-                {
+                result.found[path] = added.trackID
+                switch added {
                 case .added: result.added += 1
                 case .duplicate:
                     result.duplicates += 1
@@ -281,7 +323,9 @@ final class LocalMusicLibrary {
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         // A file opened from Harmony's own folder in Files is already in place.
         if let filename = MusicFolderScan.relativePath(of: source, in: root) {
-            if index.tracks.contains(where: { $0.folderID == nil && $0.filename == filename }) { return .duplicate }
+            if let existing = index.tracks.first(where: { $0.folderID == nil && $0.filename == filename }) {
+                return .duplicate(of: existing.id)
+            }
             return try await addExistingFile(source)
         }
         let temporary = Self.isAppOwnedTemporary(source)
@@ -292,19 +336,15 @@ final class LocalMusicLibrary {
         var committed = false
         defer { if !committed { try? FileManager.default.removeItem(at: destination) } }
         // File providers may need time to materialize cloud files; keep that work off the UI thread.
-        try await Task.detached(priority: .userInitiated) {
-            if temporary, (try? FileManager.default.moveItem(at: source, to: destination)) != nil { return }
-            var coordinationError: NSError?
-            var copyError: Error?
-            NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { url in
-                do { try FileManager.default.copyItem(at: url, to: destination) } catch { copyError = error }
-            }
-            if let error = coordinationError { throw error }
-            if let error = copyError { throw error }
+        let moved = await Task.detached(priority: .userInitiated) {
+            temporary && (try? FileManager.default.moveItem(at: source, to: destination)) != nil
         }.value
+        if !moved {
+            try await Self.coordinatedRead(source) { try FileManager.default.copyItem(at: $0, to: destination) }
+        }
         let result = try await addTrack(
             id: id, file: destination, filename: filename, originalFilename: source.lastPathComponent)
-        committed = result == .added
+        if case .added = result { committed = true }
         return result
     }
 
@@ -323,7 +363,7 @@ final class LocalMusicLibrary {
             {
                 try FileManager.default.removeItem(at: url)
             }
-            return .duplicate
+            return .duplicate(of: original.id)
         }
         return try await addTrack(
             id: UUID().uuidString, file: url, filename: filename, originalFilename: url.lastPathComponent,
@@ -339,7 +379,7 @@ final class LocalMusicLibrary {
         defer { if !committed { try? FileManager.default.removeItem(at: root.appendingPathComponent(artworkName)) } }
         let fingerprint: FileFingerprint
         if let known { fingerprint = known } else { fingerprint = try await Self.fingerprint(file) }
-        if track(matching: fingerprint) != nil { return .duplicate }
+        if let existing = track(matching: fingerprint) { return .duplicate(of: existing.id) }
         let asset = AVURLAsset(url: file)
         guard try await asset.load(.isPlayable), !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else {
             throw LocalLibraryError.unsupported(originalFilename)
@@ -360,9 +400,9 @@ final class LocalMusicLibrary {
         )
         var updated = index
         updated.append(entry)
-        try save(updated)
+        try save(updated, deferred: true)
         committed = true
-        return .added
+        return .added(id)
     }
 
     private func track(matching fingerprint: FileFingerprint) -> LocalTrack? {
@@ -372,6 +412,23 @@ final class LocalMusicLibrary {
     func filesForRefresh() async throws -> MusicFolderScan {
         let directory = root
         return try await Task.detached(priority: .userInitiated) { try MusicFolderScan.scan(directory) }.value
+    }
+
+    /// Runs `body` off the main thread with coordinated read access, so a file provider such as
+    /// iCloud Drive can download or settle the item first.
+    private nonisolated static func coordinatedRead<Value: Sendable>(
+        _ url: URL, _ body: @escaping @Sendable (URL) throws -> Value
+    ) async throws -> Value {
+        try await Task.detached(priority: .userInitiated) {
+            var coordinationError: NSError?
+            var result: Result<Value, Error>?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { url in
+                result = Result { try body(url) }
+            }
+            if let coordinationError { throw coordinationError }
+            guard let result else { throw CocoaError(.fileReadUnknown) }
+            return try result.get()
+        }.value
     }
 
     func unindexedFiles(_ files: [URL]) -> [URL] {
@@ -429,16 +486,7 @@ final class LocalMusicLibrary {
     private nonisolated static func fingerprint(_ url: URL, cached: FileFingerprint? = nil) async throws
         -> FileFingerprint
     {
-        try await Task.detached(priority: .userInitiated) {
-            var coordinationError: NSError?
-            var result: Result<FileFingerprint, Error>?
-            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinated in
-                result = Result { try FileFingerprint.read(coordinated, cached: cached) }
-            }
-            if let coordinationError { throw coordinationError }
-            guard let result else { throw CocoaError(.fileReadUnknown) }
-            return try result.get()
-        }.value
+        try await coordinatedRead(url) { try FileFingerprint.read($0, cached: cached) }
     }
 
     /// Files the system hands Harmony as private copies: the picker's and "Open in" inboxes.
@@ -617,10 +665,6 @@ final class LocalMusicLibrary {
         }.value
         if let key { artworkKeys[id] = key }
         return key
-    }
-    func album(_ id: String) async throws -> Album {
-        guard let album = albums.first(where: { $0.id == id }) else { throw LocalLibraryError.missing }
-        return album
     }
     func lyrics(for song: Song) async throws -> [StructuredLyrics] {
         guard let track = track(song.id) else { return [] }

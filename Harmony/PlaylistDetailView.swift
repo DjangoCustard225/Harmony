@@ -1,12 +1,11 @@
 import SwiftUI
 import HarmonyCore
 
-/// Laid out like `AlbumDetailView`: full-bleed cover, centered heading, play button, numbered tracks.
+/// Laid out like `AlbumDetailView`: full-bleed cover, centered heading, play buttons, numbered tracks.
 struct PlaylistDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    private var player: PlayerStore { store.player }
     let playlistID: String
     @State private var renaming: Playlist?
     @State private var confirmingDelete = false
@@ -30,18 +29,13 @@ struct PlaylistDetailView: View {
                 ArtworkHeaderView(id: nil, mosaic: store.playlistCovers(songs))
                 VStack(spacing: 24) {
                     heading(playlist)
-                    playButton(playlist, songs: songs)
+                    PlayShuffleButtons(songs: songs)
                     if entries.isEmpty { emptyPlaylist } else { trackList(playlist, entries: entries) }
                 }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 28)
             }.frame(maxWidth: 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-        .pageBackground()
-        .modifier(ArtworkScrollEdges())
-        .tint(.white)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .artworkPage()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { actions(playlist, songs: songs) }
         }
@@ -73,55 +67,30 @@ struct PlaylistDetailView: View {
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
     }
 
-    private func playButton(_ playlist: Playlist, songs: [Song]) -> some View {
-        HStack {
-            Spacer(minLength: 0)
-            Button {
-                store.playPlaylist(playlist)
-            } label: {
-                Image(systemName: "play.fill").font(.system(size: 24, weight: .semibold))
-                    .offset(x: 2).frame(width: 44, height: 44)
-            }.buttonStyle(.glass).controlSize(.large).buttonBorderShape(.circle)
-                .foregroundStyle(.white).disabled(songs.isEmpty)
-                .accessibilityLabel("Play playlist").accessibilityHint("Play songs in playlist order")
-            Spacer(minLength: 0)
-        }
-    }
-
     private func trackList(_ playlist: Playlist, entries: [PlaylistEntry]) -> some View {
         let songs = entries.map(\.song)
         return LazyVStack(alignment: .leading, spacing: 0) {
             Divider().overlay(theme.border)
             ForEach(Array(entries.enumerated()), id: \.element.position) { index, entry in
                 VStack(alignment: .leading, spacing: 0) {
-                    AlbumTrackRow(song: entry.song, number: index + 1, showArtist: true) {
-                        store.removeFromPlaylist(playlist, at: IndexSet(integer: index), entries: entries)
-                    } action: {
-                        player.play(songs, at: index)
+                    AlbumTrackRow(
+                        song: entry.song, number: index + 1, showArtist: true,
+                        removal: SongRemoval(title: "Remove from Playlist") {
+                            store.removeFromPlaylist(playlist, at: IndexSet(integer: index), entries: entries)
+                        }
+                    ) {
+                        store.player.play(songs, at: index)
                     }
                     Divider().overlay(theme.border).padding(.leading, 34)
                 }
             }
-            Text(PlaylistSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).padding(.top, 20)
+            Text(SongSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).padding(.top, 20)
         }
     }
 
     private func actions(_ playlist: Playlist, songs: [Song]) -> some View {
         Menu {
-            Section {
-                Button("Play", systemImage: "play.fill") { store.playPlaylist(playlist) }
-                Button("Shuffle", systemImage: "shuffle") { store.playPlaylist(playlist, shuffle: true) }
-                Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                    if player.current == nil {
-                        player.play(songs)
-                    } else {
-                        songs.reversed().forEach { player.add($0, next: true) }
-                    }
-                }
-                Button("Add to queue", systemImage: "text.badge.plus") {
-                    songs.forEach { player.add($0, next: false) }
-                }
-            }.disabled(songs.isEmpty)
+            SongCollectionActions(songs: songs)
             Section {
                 Button("Add Songs", systemImage: "plus") { addingSongs = true }
                 Button("Edit Order", systemImage: "arrow.up.arrow.down") { editing = true }
@@ -219,7 +188,7 @@ private struct PlaylistSongPicker: View {
                 if store.songs.isEmpty {
                     ContentUnavailableView(
                         "No songs yet", systemImage: "music.note",
-                        description: Text("Import music from the Albums or Songs tab first."))
+                        description: Text("Import music in Settings, then add it here."))
                 } else if results.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else {

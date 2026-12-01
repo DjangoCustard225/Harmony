@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// An album or artist page opened from the player, in its own navigation stack.
 struct PlayerDetailSheet<Content: View>: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -10,15 +11,16 @@ struct PlayerDetailSheet<Content: View>: View {
     }
 
     var body: some View {
-        NavigationStack { content }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+        NavigationStack {
+            // Inside the stack, so the button shows in the page's navigation bar.
+            content.toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button(role: .close) { dismiss() } }
             }
-            .environment(\.appTheme, theme.oled)
-            .preferredColorScheme(.dark)
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+        }
+        .songPrompts()
+        .environment(\.appTheme, theme.oled)
+        .preferredColorScheme(.dark)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
     }
 }

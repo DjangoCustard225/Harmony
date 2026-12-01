@@ -40,11 +40,7 @@ struct SettingsView: View {
                 } label: {
                     Label("Review duplicates", systemImage: "square.on.square")
                 }.disabled(store.libraryBusy)
-                if store.importing || store.refreshingLibrary {
-                    HStack {
-                        ProgressView(); Text(store.importProgress).foregroundStyle(theme.secondary)
-                    }
-                }
+                LibraryProgressRow()
             }.listRowBackground(theme.surface)
 
             Section {
@@ -52,5 +48,19 @@ struct SettingsView: View {
             }.listRowBackground(theme.surface)
         }
         .listSectionSpacing(.compact).navigationTitle("Settings").pageBackground()
+    }
+}
+
+/// What an import or library refresh is doing, shown while one runs.
+struct LibraryProgressRow: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.appTheme) private var theme
+    var body: some View {
+        if store.importing || store.refreshingLibrary {
+            HStack {
+                ProgressView()
+                Text(store.importProgress).foregroundStyle(theme.secondary)
+            }
+        }
     }
 }

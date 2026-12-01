@@ -20,6 +20,7 @@ Harmony keeps your music on your device. Import audio files, browse your library
 ## What you can do
 
 - Browse and sort songs, albums and artists.
+- Make playlists, or get one for each folder of a linked music folder.
 - Read embedded tags and synced or plain lyrics.
 - See artist photos and biographies when online.
 - Play MP3, AAC/M4A, ALAC, FLAC, WAV and AIFF files supported by iOS.
@@ -27,6 +28,8 @@ Harmony keeps your music on your device. Import audio files, browse your library
 ## Get started
 
 Open Harmony and choose **Import music** in Settings. Imported songs are copied to the app and stay available offline. Use **Refresh library** to find audio files already in Harmony’s Music folder.
+
+To play a folder where it is, such as one in iCloud Drive, link it in **Settings → Music folders**. Harmony keeps it up to date and makes a playlist for each folder of songs inside it.
 
 Harmony skips files with identical contents. Use **Review duplicates** in Settings to choose which existing duplicate copies to remove.
 

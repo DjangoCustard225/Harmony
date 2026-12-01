@@ -52,6 +52,13 @@ public struct PlaylistCollection: Codable, Sendable {
         update(id, now: now) { $0.songIDs.append(contentsOf: songIDs) }
     }
 
+    /// Appends the songs the playlist doesn't have yet, once each, in the given order.
+    public mutating func addMissing(_ songIDs: [String], to id: String, now: Date = Date()) {
+        guard let playlist = playlist(id) else { return }
+        var seen = Set(playlist.songIDs)
+        add(songIDs.filter { seen.insert($0).inserted }, to: id, now: now)
+    }
+
     /// Removes the entries at `offsets` (positions in the playlist, not song IDs).
     public mutating func remove(at offsets: IndexSet, from id: String, now: Date = Date()) {
         update(id, now: now) { playlist in
@@ -73,6 +80,12 @@ public struct PlaylistCollection: Codable, Sendable {
             for offset in valid.sorted(by: >) { playlist.songIDs.remove(at: offset) }
             playlist.songIDs.insert(contentsOf: moving, at: target - shift)
         }
+    }
+
+    /// Takes every entry of one song out of one playlist.
+    public mutating func removeSong(_ songID: String, from id: String, now: Date = Date()) {
+        guard playlist(id)?.songIDs.contains(songID) == true else { return }
+        update(id, now: now) { $0.songIDs.removeAll { $0 == songID } }
     }
 
     /// Drops songs that left the library. Returns whether anything changed.

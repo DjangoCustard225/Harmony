@@ -70,7 +70,9 @@ final class LinkedFolderTests: XCTestCase {
     }
 
     func testStorageRoundTripsAndOldLibrariesLoad() throws {
-        let folder = LinkedFolder(id: "f", name: "iCloud Music", bookmark: Data([1, 2]), hidden: ["x.mp3"])
+        let folder = LinkedFolder(
+            id: "f", name: "iCloud Music", bookmark: Data([1, 2]), hidden: ["x.mp3"],
+            playlists: ["": "p", "Salsa": "q"])
         let index = LocalLibraryIndex(tracks: [track("a", "Sub/a.flac", folder: "f")], folders: [folder])
         let restored = try JSONDecoder().decode(LocalLibraryIndex.self, from: JSONEncoder().encode(index))
         XCTAssertEqual(restored.folders, [folder])

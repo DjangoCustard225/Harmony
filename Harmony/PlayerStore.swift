@@ -184,13 +184,28 @@ final class PlayerStore: ObservableObject {
         loadCurrent()
     }
 
-    func add(_ song: Song, next: Bool) {
-        if current == nil {
-            play([song])
-            return
-        }
-        queue.append(song, next: next)
+    /// Plays the songs in random order, starting from a random one.
+    func shuffle(_ songs: [Song]) {
+        guard !songs.isEmpty else { return }
+        play(songs, at: Int.random(in: songs.indices), shuffle: true)
     }
+
+    /// Queues the songs right after the current one, in order. With nothing playing they play now.
+    func playNext(_ songs: [Song]) {
+        guard current != nil else { return play(songs) }
+        queue.append(songs, next: true)
+    }
+
+    /// Queues the songs at the end. With nothing playing they play now.
+    func addToQueue(_ songs: [Song]) {
+        guard current != nil else { return play(songs) }
+        queue.append(songs, next: false)
+    }
+
+    /// Removes a song from Up Next; `index` is its position in the queue.
+    func removeFromUpNext(at index: Int) { queue.removeUpcoming(at: [index]) }
+    func clearUpNext() { queue.clearUpcoming() }
+    func toggleShuffle() { queue.toggleShuffle() }
 
     func select(_ index: Int) {
         guard queue.songs.indices.contains(index) else { return }
@@ -252,10 +267,7 @@ final class PlayerStore: ObservableObject {
     }
 
     func previous() {
-        if elapsed > 3 {
-            seek(0)
-        } else if queue.index > 0 {
-            queue.previous()
+        if elapsed <= 3, queue.previous() {
             loadCurrent()
         } else {
             seek(0)

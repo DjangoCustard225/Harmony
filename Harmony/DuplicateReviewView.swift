@@ -26,7 +26,7 @@ struct DuplicateReviewView: View {
     }
     private var warningsTitle: String {
         let count = store.duplicateWarnings.count
-        return "\(count) \(count == 1 ? "file" : "files") couldn’t be checked"
+        return "\(counted(count, "file")) couldn’t be checked"
     }
 
     var body: some View {
@@ -52,7 +52,7 @@ struct DuplicateReviewView: View {
                     removeAll = false; confirming = true
                 } label: {
                     Text(
-                        "Remove \(selected.count) \(selected.count == 1 ? "copy" : "copies") · \(size(selectedTracks))"
+                        "Remove \(counted(selected.count, "copy", "copies")) · \(size(selectedTracks))"
                     )
                     .frame(maxWidth: .infinity)
                 }
@@ -167,7 +167,7 @@ struct DuplicateReviewView: View {
                 Section {
                     ForEach(store.duplicateGroups, id: \.first!.id) { group in groupRows(group) }
                     Button(
-                        "Remove \(extraCopies.count) extra \(extraCopies.count == 1 ? "copy" : "copies") · \(size(extraCopies))",
+                        "Remove \(counted(extraCopies.count, "extra copy", "extra copies")) · \(size(extraCopies))",
                         role: .destructive
                     ) {
                         removeAll = true; confirming = true

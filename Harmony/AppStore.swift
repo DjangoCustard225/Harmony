@@ -72,7 +72,6 @@ final class AppStore {
     }
     private enum ImportSelection {
         case files([URL])
-        case folder(URL)
         /// Links a folder, or reconnects the linked folder with the given ID.
         case link(URL, replacing: String?)
         /// Rescans a linked folder. Quiet rescans (at launch) only report through the library.
@@ -85,10 +84,13 @@ final class AppStore {
     private(set) var playlists: [Playlist] = []
     /// Songs waiting for a name from the "New Playlist" prompt; an empty list makes an empty playlist.
     var newPlaylistRequest: [Song]?
+    /// A song waiting for the user to confirm "Remove from Harmony".
+    var songRemovalRequest: Song?
     /// Bumped whenever `refreshLibrary` reads the index, for views that read it directly.
     private(set) var libraryRevision = 0
-    /// Library songs by ID, for resolving playlists without rebuilding a lookup each time.
+    /// Library songs and albums by ID, so pages and playlists don't search the whole library.
     private var songsByID: [String: Song] = [:]
+    private var albumsByID: [String: Album] = [:]
     let player: PlayerStore
     let artwork: ArtworkCache
     let appearance = ArtworkAppearance()
@@ -111,6 +113,9 @@ final class AppStore {
             refreshLibrary()
         } catch { notice = "Your library couldn't be opened: \(error.localizedDescription)" }
     }
+
+    // MARK: Library
+
     func refreshImportedMetadata(force: Bool = false) async {
         guard !libraryBusy else { return }
         refreshingMetadata = true
@@ -121,8 +126,7 @@ final class AppStore {
             // The launch-time check stays silent; a requested refresh reports files it couldn't read.
             if force, !result.failures.isEmpty {
                 notice =
-                    "Couldn’t refresh \(result.failures.count) song\(result.failures.count == 1 ? "" : "s").\n\n"
-                    + Self.list(result.failures)
+                    "Couldn’t refresh \(counted(result.failures.count, "song")).\n\n" + Self.list(result.failures)
             }
         } catch { notice = "Music metadata couldn't be refreshed: \(error.localizedDescription)" }
     }
@@ -145,7 +149,7 @@ final class AppStore {
             for folder in library.index.folders {
                 summary.merge(await syncFolder(folder.id, in: library))
             }
-            libraryDidChange()
+            if summary.changedLibrary { libraryDidChange() }
             showImportSummary(summary, emptyMessage: "Harmony’s music folder is up to date.")
         } catch {
             if !missing.isEmpty { libraryDidChange() }
@@ -159,12 +163,17 @@ final class AppStore {
         songs = index.songs(sortedBy: songOrder, reversed: songSortReversed)
         songsByID = Dictionary(index.tracks.map { ($0.id, $0.song) }, uniquingKeysWith: { first, _ in first })
         let values = library.albums
+        albumsByID = Dictionary(values.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         artists = LocalLibraryIndex.artists(from: values)
         let dates = Dictionary(grouping: index.tracks, by: { $0.song.albumId ?? "" })
             .mapValues { $0.map(\.added).max() ?? .distantPast }
         let newest = values.sorted { (dates[$0.id] ?? .distantPast) > (dates[$1.id] ?? .distantPast) }
         recentAlbums = Array(newest.prefix(40))
         albums = albumOrder == .newest ? newest : values
+    }
+    /// Writes library changes still waiting from a long import, for example before the app is suspended.
+    func saveLibrary() {
+        do { try library?.flush() } catch { notice = "Your library couldn't be saved: \(error.localizedDescription)" }
     }
     /// `refreshPlayerMetadata` is for tag rereads, which can also replace artwork; imports and
     /// removals only add or drop IDs, so cached artwork stays valid.
@@ -178,11 +187,15 @@ final class AppStore {
         guard let library else { return }
         songs = library.index.songs(sortedBy: songOrder, reversed: songSortReversed)
     }
-    func playAlbum(_ album: Album, shuffle: Bool = false) async {
-        guard let tracks = albums.first(where: { $0.id == album.id })?.songs, !tracks.isEmpty else {
-            return
-        }
-        player.play(tracks, at: shuffle ? Int.random(in: tracks.indices) : 0, shuffle: shuffle)
+    /// The album with this ID as the library has it now, with its songs in disc and track order.
+    func album(_ id: String?) -> Album? { id.flatMap { albumsByID[$0] } }
+    func artist(_ id: String?) -> Artist? { id.flatMap { id in artists.first { $0.id == id } } }
+    /// Songs by the artist, album by album in the library's album order.
+    func songs(by artist: Artist) -> [Song] {
+        albums.filter { $0.artistId == artist.id }.flatMap(\.songs)
+    }
+    func search(_ query: String) -> SearchResults {
+        SearchResults.matching(query, albums: library?.albums ?? [], artists: artists, songs: songs)
     }
 
     // MARK: Playlists
@@ -222,6 +235,7 @@ final class AppStore {
             if pendingArtworkKeys.isEmpty { artworkKeysRevision += 1 }
         }
     }
+
     @discardableResult
     func createPlaylist(name: String, songs: [Song] = []) -> Playlist? {
         changePlaylists { $0.create(name: name, songIDs: songs.map(\.id)) }
@@ -247,11 +261,6 @@ final class AppStore {
             from: offsets, to: destination, entries: entries, storedCount: playlist.songIDs.count)
         changePlaylists { $0.move(from: move.offsets, to: move.destination, in: playlist.id) }
     }
-    func playPlaylist(_ playlist: Playlist, shuffle: Bool = false) {
-        let tracks = songs(in: playlist)
-        guard !tracks.isEmpty else { return }
-        player.play(tracks, at: shuffle ? Int.random(in: tracks.indices) : 0, shuffle: shuffle)
-    }
     @discardableResult
     private func changePlaylists<Result>(_ change: (inout PlaylistCollection) -> Result) -> Result? {
         guard let playlistLibrary else {
@@ -276,12 +285,71 @@ final class AppStore {
         changePlaylists { _ = change(&$0) }
     }
 
+    // MARK: Folder playlists
+
+    /// Linking a folder makes a playlist for each folder of songs in it; set in Music Folders.
+    static let folderPlaylistsKey = "folderPlaylists"
+    private var folderPlaylists: Bool {
+        UserDefaults.standard.object(forKey: Self.folderPlaylistsKey) as? Bool ?? true
+    }
+    /// Keeps a linked folder's playlists in step with its files after a scan: new songs join the
+    /// playlist of the folder they're in (one is made for a new folder), moved songs follow their
+    /// files, and a playlist left empty because its folder is gone is deleted. `setUp` makes
+    /// playlists for a folder that has none, from every song in it; otherwise such a folder is
+    /// left alone, and a playlist the user deleted stays deleted.
+    private func updateFolderPlaylists(
+        _ id: String, after sync: FolderSyncResult, setUp: Bool, in library: LocalMusicLibrary
+    ) {
+        // Playlists that couldn't be read are never overwritten automatically.
+        guard let playlistLibrary, playlistLibrary.loadError == nil, let folder = library.index.folder(id),
+            setUp || !folder.playlists.isEmpty
+        else { return }
+        let tracks = library.index.tracks(inFolder: id)
+        var songs = sync.found
+        if setUp {
+            for track in tracks where songs[track.filename] == nil { songs[track.filename] = track.id }
+        }
+        var collection = playlistLibrary.collection
+        var mapping = folder.playlists
+        for move in sync.moves {
+            let from = FolderPlaylists.folder(of: move.from)
+            guard from != FolderPlaylists.folder(of: move.to) else { continue }
+            if let old = mapping[from] { collection.removeSong(move.trackID, from: old) }
+            songs[move.to] = move.trackID
+        }
+        for group in FolderPlaylists.groups(Array(songs.keys)) {
+            let ids = group.paths.compactMap { songs[$0] }
+            if let playlistID = mapping[group.folder] {
+                collection.addMissing(ids, to: playlistID)
+            } else {
+                let name = FolderPlaylists.name(of: group.folder, in: folder.name)
+                mapping[group.folder] = collection.create(name: name, songIDs: ids).id
+            }
+        }
+        // Folders that no longer hold songs give up their playlists, unless songs were added by hand.
+        let present = Set((tracks.map(\.filename) + folder.skipped + songs.keys).map(FolderPlaylists.folder(of:)))
+        for (path, playlistID) in mapping where !present.contains(path) {
+            guard let playlist = collection.playlist(playlistID) else {
+                mapping[path] = nil
+                continue
+            }
+            if playlist.songIDs.isEmpty {
+                collection.delete(playlistID)
+                mapping[path] = nil
+            }
+        }
+        if collection.playlists != playlistLibrary.collection.playlists {
+            guard changePlaylists({ $0 = collection }) != nil else { return }
+        }
+        do { try library.setPlaylists(mapping, forFolder: id) } catch {
+            notice = "The folder’s playlists couldn’t be saved: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Imports
+
     func importFiles(_ urls: [URL]) async {
         pendingImports.append(.files(urls))
-        await processImports()
-    }
-    func importFolder(_ url: URL) async {
-        pendingImports.append(.folder(url))
         await processImports()
     }
     private func processImports() async {
@@ -301,14 +369,14 @@ final class AppStore {
             }
             switch selection {
             case .files(let urls): summary.merge(await importBatch(urls, into: library))
-            case .folder(let url): summary.merge(await importDirectory(url, into: library))
             case .link(let url, let replacing):
                 // An already linked folder is recognised by its open URL.
                 await library.openLinkedFolders()
                 do {
                     let folder = try library.link(url, replacing: replacing)
                     emptyMessage = "“\(folder.name)” is linked and up to date."
-                    summary.merge(await syncFolder(folder.id, in: library))
+                    let setUp = folderPlaylists && folder.playlists.isEmpty
+                    summary.merge(await syncFolder(folder.id, in: library, setUpPlaylists: setUp))
                 } catch {
                     summary.failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 }
@@ -327,19 +395,16 @@ final class AppStore {
             notice = emptyMessage
             return
         }
-        func count(_ value: Int, _ noun: String, _ plural: String? = nil) -> String {
-            "\(value) \(value == 1 ? noun : plural ?? noun + "s")"
-        }
         var parts = ["Added \(summary.added)."]
-        if summary.duplicates > 0 { parts.append("Skipped \(count(summary.duplicates, "duplicate")).") }
+        if summary.duplicates > 0 { parts.append("Skipped \(counted(summary.duplicates, "duplicate")).") }
         if summary.removedCopies > 0 {
-            parts.append("Removed \(count(summary.removedCopies, "identical copy", "identical copies")).")
+            parts.append("Removed \(counted(summary.removedCopies, "identical copy", "identical copies")).")
         }
-        if summary.moved > 0 { parts.append("Updated \(count(summary.moved, "moved song")).") }
-        if summary.missing > 0 { parts.append("Removed \(count(summary.missing, "missing song")).") }
+        if summary.moved > 0 { parts.append("Updated \(counted(summary.moved, "moved song")).") }
+        if summary.missing > 0 { parts.append("Removed \(counted(summary.missing, "missing song")).") }
         if summary.downloading > 0 {
             parts.append(
-                "Downloading \(count(summary.downloading, "song")) from iCloud; they’ll be added on the next scan.")
+                "Downloading \(counted(summary.downloading, "song")) from iCloud; they’ll be added on the next scan.")
         }
         var message = parts.joined(separator: " ")
         if !summary.failures.isEmpty {
@@ -374,43 +439,13 @@ final class AppStore {
                 summary.failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
+        // Songs are added with deferred saves; write the rest now.
+        do { try library.flush() } catch {
+            summary.failures.append("Your library couldn't be saved: \(error.localizedDescription)")
+        }
         return summary
     }
-    private func importDirectory(_ directory: URL, into library: LocalMusicLibrary) async -> ImportSummary {
-        // The folder picker delivers an app-owned temporary copy in folder mode.
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let access = directory.startAccessingSecurityScopedResource()
-        // Keep the parent grant active until every discovered child has been copied.
-        defer { if access { directory.stopAccessingSecurityScopedResource() } }
-        importProgress = "Finding music in \(directory.lastPathComponent)…"
-        do {
-            let scan = try await Task.detached(priority: .userInitiated) {
-                var coordinationError: NSError?
-                var scanResult: Result<MusicFolderScan, Error>?
-                NSFileCoordinator().coordinate(readingItemAt: directory, options: [], error: &coordinationError) {
-                    url in
-                    scanResult = Result { try MusicFolderScan.scan(url) }
-                }
-                if let error = coordinationError { throw error }
-                guard let scanResult else { throw CocoaError(.fileReadUnknown) }
-                return try scanResult.get()
-            }.value
-            guard !scan.files.isEmpty else {
-                var result = ImportSummary()
-                result.failures =
-                    scan.warnings.isEmpty
-                    ? ["No audio files were found in this folder or its subfolders."] : scan.warnings
-                return result
-            }
-            var result = await importBatch(scan.files, into: library)
-            result.failures.insert(contentsOf: scan.warnings, at: 0)
-            return result
-        } catch {
-            var result = ImportSummary()
-            result.failures = ["\(directory.lastPathComponent): \(error.localizedDescription)"]
-            return result
-        }
-    }
+
     // MARK: Linked folders
 
     /// Linked folders, refreshed with the library.
@@ -456,10 +491,15 @@ final class AppStore {
     func unlinkFolder(_ id: String) {
         guard !libraryBusy else { notice = "Wait for the library operation to finish."; return }
         guard let library else { return }
+        let madePlaylists = library.index.folder(id).map { Array($0.playlists.values) } ?? []
         do {
             let removed = Set(try library.unlink(id).map(\.id))
             player.removeFromQueue(removed)
             syncPlaylists { $0.removeSongs(removed) }
+            // The folder's playlists go too, unless songs from elsewhere were added to them.
+            for playlistID in madePlaylists where playlist(playlistID)?.songIDs.isEmpty == true {
+                changePlaylists { $0.delete(playlistID) }
+            }
             libraryDidChange()
         } catch { notice = "The folder couldn’t be unlinked: \(error.localizedDescription)" }
     }
@@ -468,13 +508,16 @@ final class AppStore {
         do { try library?.showHidden(in: id) } catch { notice = error.localizedDescription; return }
         await rescanFolder(id)
     }
-    private func syncFolder(_ id: String, in library: LocalMusicLibrary) async -> ImportSummary {
+    private func syncFolder(_ id: String, in library: LocalMusicLibrary, setUpPlaylists: Bool = false) async
+        -> ImportSummary
+    {
         var summary = ImportSummary()
         do {
             let result = try await library.syncFolder(id) { self.importProgress = $0 }
             let removed = Set(result.removed.map(\.id))
             player.removeFromQueue(removed)
             syncPlaylists { $0.removeSongs(removed) }
+            updateFolderPlaylists(id, after: result, setUp: setUpPlaylists, in: library)
             summary.added = result.added
             summary.duplicates = result.duplicates
             summary.moved = result.moved
@@ -486,6 +529,8 @@ final class AppStore {
         }
         return summary
     }
+
+    // MARK: Duplicates
 
     /// Returns false when another library operation is running and the scan didn't start.
     @discardableResult func scanDuplicates() async -> Bool {
@@ -542,7 +587,7 @@ final class AppStore {
                         // Linked songs are only hidden, so they free no space.
                         if track.folderID == nil { removedBytes += track.fingerprint?.size ?? 0 }
                     } catch { duplicateWarnings.append("\(track.song.title): \(error.localizedDescription)") }
-                    duplicateProgress = "Removed \(removed) copies"
+                    duplicateProgress = "Removed \(counted(removed, "copy", "copies"))"
                     await Task.yield()
                 }
             }
@@ -552,9 +597,12 @@ final class AppStore {
             duplicateResult =
                 removed == 0
                 ? "No copies removed. The library may have changed."
-                : "Removed \(removed) duplicate\(removed == 1 ? "" : "s") · \(ByteCountFormatter.string(fromByteCount: removedBytes, countStyle: .file)) freed"
+                : "Removed \(counted(removed, "duplicate")) · \(ByteCountFormatter.string(fromByteCount: removedBytes, countStyle: .file)) freed"
         } catch { duplicateWarnings = [error.localizedDescription]; duplicateScanFailed = true }
     }
+
+    // MARK: Songs
+
     /// The indexed track for `id`. Reading it updates views when the library changes.
     func track(_ id: String) -> LocalTrack? {
         _ = libraryRevision
@@ -573,6 +621,14 @@ final class AppStore {
             return false
         }
     }
+    /// What "Remove from Harmony" does to this song's file, for the confirmation.
+    func removalMessage(for song: Song) -> String {
+        guard let folderID = track(song.id)?.folderID else {
+            return "Its file is deleted from Harmony’s music folder."
+        }
+        let name = library?.index.folder(folderID)?.name ?? "its folder"
+        return "The file stays in “\(name)”. You can bring it back from Music Folders in Settings."
+    }
     func removeSong(_ song: Song) {
         guard !libraryBusy else { notice = "Wait for the library operation to finish."; return }
         do {
@@ -582,4 +638,9 @@ final class AppStore {
             libraryDidChange()
         } catch { notice = error.localizedDescription }
     }
+}
+
+/// "1 song", "2 songs": a count with its noun.
+func counted(_ count: Int, _ singular: String, _ plural: String? = nil) -> String {
+    "\(count) \(count == 1 ? singular : plural ?? singular + "s")"
 }

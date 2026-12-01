@@ -4,128 +4,74 @@ import HarmonyCore
 struct AlbumDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
-    private var player: PlayerStore { store.player }
     let album: Album
-    @State private var detail: Album?
-    @State private var songs: [Song] = []
-    @State private var loading = true
-    @State private var message: String?
-    @State private var removed = false
-    @State private var revision = UUID()
-
-    private var displayedAlbum: Album { detail ?? album }
-    private var metadata: String {
-        [
-            (displayedAlbum.genre ?? album.genre)?.trimmingCharacters(in: .whitespacesAndNewlines),
-            (displayedAlbum.year ?? album.year).map(String.init),
-        ]
-        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-    private var artist: Artist? {
-        let credits = displayedAlbum.artists ?? album.artists ?? []
-        let ids = [displayedAlbum.artistId, album.artistId] + credits.map(\.id)
-        guard
-            let id = ids.compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) })
-                .first(where: { !$0.isEmpty })
-        else { return nil }
-        return store.artists.first { $0.id == id }
-            ?? Artist(id: id, name: credits.first { $0.id == id }?.name ?? displayedAlbum.artistName)
-    }
-    private var hasMultipleDiscs: Bool { songs.contains { ($0.discNumber ?? 1) > 1 } }
 
     var body: some View {
+        // Read from the library each time, so edits and removals show while the page is open.
+        let current = store.album(album.id)
+        let shown = current ?? album
+        let songs = current?.songs ?? []
         ScrollView {
             VStack(spacing: 0) {
-                ArtworkHeaderView(id: displayedAlbum.coverArt ?? album.coverArt)
+                ArtworkHeaderView(id: shown.coverArt)
                 VStack(spacing: 24) {
-                    albumHeading
-                    playButton
-                    if removed {
+                    heading(shown)
+                    if current == nil {
                         ContentUnavailableView(
                             "Album removed", systemImage: "square.stack",
                             description: Text("This album is no longer in your library."))
-                    } else if let message {
-                        ErrorState(message: message) { Task { await load() } }
+                    } else {
+                        PlayShuffleButtons(songs: songs)
+                        trackList(songs, albumArtist: shown.artistName)
                     }
-                    if loading {
-                        ProgressView().accessibilityLabel("Loading album")
-                            .frame(maxWidth: .infinity).padding(.vertical, 24)
-                    } else if detail != nil && songs.isEmpty {
-                        ContentUnavailableView("No tracks available", systemImage: "music.note")
-                    }
-                    if !songs.isEmpty { trackList }
                 }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 28)
             }.frame(maxWidth: 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-        .pageBackground()
-        .modifier(ArtworkScrollEdges())
-        .tint(.white)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .artworkPage()
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("Play album", systemImage: "play.fill") { player.play(songs) }
-                    Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                        if player.current == nil {
-                            player.play(songs)
-                        } else {
-                            songs.reversed().forEach { player.add($0, next: true) }
-                        }
-                    }
-                    Button("Add to queue", systemImage: "text.badge.plus") {
-                        songs.forEach { player.add($0, next: false) }
-                    }
-                    AddToPlaylistMenu(songs: songs)
+                    SongCollectionActions(songs: songs)
                 } label: {
                     Image(systemName: "ellipsis").foregroundStyle(.white)
                 }
                 .disabled(songs.isEmpty).accessibilityLabel("Album actions")
             }
         }
-        .task(id: "\(store.sessionID):\(album.id)") { await load() }
     }
 
-    private var albumHeading: some View {
-        VStack(spacing: 8) {
-            Text(displayedAlbum.name).font(.title2.weight(.bold)).foregroundStyle(.white)
+    private func heading(_ album: Album) -> some View {
+        let details = [album.genre?.trimmingCharacters(in: .whitespacesAndNewlines), album.year.map(String.init)]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return VStack(spacing: 8) {
+            Text(album.name).font(.title2.weight(.bold)).foregroundStyle(.white)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-            if let artist {
+            if let artist = artist(of: album) {
                 NavigationLink {
                     ArtistDetailView(artist: artist)
                 } label: {
-                    Text(displayedAlbum.artistName).font(.title3).foregroundStyle(.white.opacity(0.9))
+                    Text(album.artistName).font(.title3).foregroundStyle(.white.opacity(0.9))
                         .frame(minHeight: 44)
                 }.buttonStyle(.plain).accessibilityHint("Open artist page")
             } else {
-                Text(displayedAlbum.artistName).font(.title3).foregroundStyle(.white.opacity(0.9))
+                Text(album.artistName).font(.title3).foregroundStyle(.white.opacity(0.9))
             }
-            if !metadata.isEmpty {
-                Text(metadata).font(.subheadline.weight(.medium)).foregroundStyle(theme.secondary)
+            if !details.isEmpty {
+                Text(details).font(.subheadline.weight(.medium)).foregroundStyle(theme.secondary)
             }
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
     }
 
-    private var playButton: some View {
-        HStack {
-            Spacer(minLength: 0)
-            Button {
-                player.play(songs)
-            } label: {
-                Image(systemName: "play.fill").font(.system(size: 24, weight: .semibold))
-                    .offset(x: 2).frame(width: 44, height: 44)
-            }.buttonStyle(.glass).controlSize(.large).buttonBorderShape(.circle)
-                .foregroundStyle(.white).disabled(songs.isEmpty)
-                .accessibilityLabel("Play album").accessibilityHint("Play songs in album order")
-            Spacer(minLength: 0)
+    private func artist(of album: Album) -> Artist? {
+        guard let id = album.artistId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+            return nil
         }
+        return store.artist(id) ?? Artist(id: id, name: album.artistName)
     }
 
-    private var trackList: some View {
-        let multipleDiscs = hasMultipleDiscs
-        let albumArtist = displayedAlbum.artistName
+    private func trackList(_ songs: [Song], albumArtist: String) -> some View {
+        let multipleDiscs = songs.contains { ($0.discNumber ?? 1) > 1 }
         return LazyVStack(alignment: .leading, spacing: 0) {
             Divider().overlay(theme.border)
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
@@ -138,52 +84,25 @@ struct AlbumDetailView: View {
                         song: song, number: song.track ?? index + 1,
                         showArtist: song.artistName != albumArtist
                     ) {
-                        player.play(songs, at: index)
+                        store.player.play(songs, at: index)
                     }
                     Divider().overlay(theme.border).padding(.leading, 34)
                 }
             }
-            Text(
-                "\(songs.count) \(songs.count == 1 ? "song" : "songs") · \(TimeLabel.duration(songs.reduce(0) { $0 + ($1.duration ?? 0) }))"
-            )
-            .font(.caption).foregroundStyle(theme.secondary).padding(.top, 20)
+            Text(SongSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).padding(.top, 20)
         }
-    }
-
-    private func load() async {
-        guard let library = store.library else { return }
-        let token = UUID()
-        revision = token
-        loading = true
-        message = nil
-        removed = false
-        defer { if revision == token { loading = false } }
-        do {
-            let value = try await library.album(album.id)
-            guard !Task.isCancelled, revision == token else { return }
-            detail = value
-            songs = value.songs
-        } catch LocalLibraryError.missing {
-            // Every song in the album was removed while the page was open.
-            guard revision == token else { return }
-            detail = nil
-            songs = []
-            removed = true
-        } catch { if revision == token { message = error.localizedDescription } }
     }
 }
 
 /// A numbered track row, shared by album and playlist pages.
 struct AlbumTrackRow: View {
     @Environment(\.appTheme) private var theme
-    @Environment(AppStore.self) private var store
     @EnvironmentObject private var interface: PlaybackInterfaceState
-    private var player: PlayerStore { store.player }
     let song: Song
     let number: Int
     let showArtist: Bool
-    /// Adds "Remove from Playlist" to the row's menu.
-    var remove: (() -> Void)? = nil
+    /// An extra "Remove from …" item for the row's menu.
+    var removal: SongRemoval? = nil
     let action: () -> Void
 
     var body: some View {
@@ -208,20 +127,7 @@ struct AlbumTrackRow: View {
                         .foregroundStyle(theme.secondary)
                 }.frame(minHeight: 56).contentShape(Rectangle()).padding(.vertical, 4)
             }.buttonStyle(.plain)
-            Menu {
-                Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                    player.add(song, next: true)
-                }
-                Button("Add to queue", systemImage: "text.badge.plus") { player.add(song, next: false) }
-                AddToPlaylistMenu(songs: [song])
-                if let remove {
-                    Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive, action: remove)
-                }
-                SongFileActions(song: song)
-            } label: {
-                Image(systemName: "ellipsis").font(.body).foregroundStyle(theme.secondary)
-                    .frame(width: 36, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel("Actions for \(song.title)")
+            SongMenu(song: song, removal: removal)
         }
     }
 }

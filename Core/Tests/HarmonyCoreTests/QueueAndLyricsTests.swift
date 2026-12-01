@@ -118,6 +118,55 @@ final class QueueAndLyricsTests: XCTestCase {
         XCTAssertEqual(queue.songs.map(\.id), ["1", "k", "k"])
     }
 
+    func testPreviousWrapsOnlyWithRepeatAll() throws {
+        let songs = try decodeSongs()
+        var queue = PlaybackQueue()
+        queue.replace(songs)
+        XCTAssertFalse(queue.previous())
+        XCTAssertEqual(queue.current?.id, "1")
+        queue.repeatMode = .all
+        XCTAssertTrue(queue.previous())
+        XCTAssertEqual(queue.current?.id, "3")
+        XCTAssertTrue(queue.previous())
+        XCTAssertEqual(queue.current?.id, "2")
+        queue.replace(Array(songs.prefix(1)))
+        queue.repeatMode = .all
+        XCTAssertFalse(queue.previous())
+    }
+
+    func testPlayNextKeepsTheOrderOfSeveralSongs() throws {
+        let songs = try decodeSongs()
+        var queue = PlaybackQueue()
+        queue.replace(songs)
+        queue.append(Array(songs.suffix(2)), next: true)
+        XCTAssertEqual(queue.songs.map(\.id), ["1", "2", "3", "2", "3"])
+        XCTAssertEqual(queue.upcoming.map(\.id), ["2", "3", "2", "3"])
+        queue.append([], next: false)
+        XCTAssertEqual(queue.songs.count, 5)
+    }
+
+    func testRemovingUpcomingSongsKeepsTheCurrentOne() throws {
+        let songs = try decodeSongs()
+        var queue = PlaybackQueue()
+        queue.replace(songs, startingAt: 1)
+        // Earlier songs and the current one can't be removed this way.
+        queue.removeUpcoming(at: [0, 1, 7])
+        XCTAssertEqual(queue.songs.map(\.id), ["1", "2", "3"])
+        queue.removeUpcoming(at: [2])
+        XCTAssertEqual(queue.songs.map(\.id), ["1", "2"])
+        XCTAssertEqual(queue.current?.id, "2")
+        XCTAssertTrue(queue.upcoming.isEmpty)
+
+        // Shuffled: cleared songs don't come back when shuffle is turned off.
+        queue.replace(songs, startingAt: 0, shuffle: true)
+        XCTAssertEqual(queue.current?.id, "1")
+        queue.clearUpcoming()
+        XCTAssertEqual(queue.songs.map(\.id), ["1"])
+        queue.toggleShuffle()
+        XCTAssertEqual(queue.songs.map(\.id), ["1"])
+        XCTAssertEqual(queue.current?.id, "1")
+    }
+
     private func decodeSongs() throws -> [Song] {
         try JSONDecoder().decode(
             [Song].self,

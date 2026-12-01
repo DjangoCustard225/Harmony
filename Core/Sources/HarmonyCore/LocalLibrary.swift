@@ -266,6 +266,15 @@ public struct LocalLibraryIndex: Codable, Sendable {
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     public func search(_ query: String) -> SearchResults {
+        let albums = albums
+        return SearchResults.matching(query, albums: albums, artists: Self.artists(from: albums), songs: songs)
+    }
+}
+
+extension SearchResults {
+    /// Albums, artists and songs matching `query`, ignoring case and accents. Matching songs are
+    /// listed by title; albums and artists keep the given order.
+    public static func matching(_ query: String, albums: [Album], artists: [Artist], songs: [Song]) -> SearchResults {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return SearchResults() }
         return SearchResults(
@@ -277,6 +286,7 @@ public struct LocalLibraryIndex: Codable, Sendable {
                 $0.title.localizedStandardContains(term) || $0.artistName.localizedStandardContains(term)
                     || ($0.albumArtist?.localizedStandardContains(term) ?? false)
                     || ($0.album?.localizedStandardContains(term) ?? false)
-            })
+            }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
     }
 }

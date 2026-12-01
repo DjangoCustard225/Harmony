@@ -8,10 +8,10 @@ struct ArtistDetailView: View {
     let artist: Artist
     @State private var loading = true
     @State private var showsAbout = false
-    private var albums: [Album] { store.albums.filter { $0.artistId == artist.id } }
     private var profile: ArtistProfile? { enabled ? store.artistProfiles.cached(artist) : nil }
 
     var body: some View {
+        let albums = store.albums.filter { $0.artistId == artist.id }
         ScrollView {
             VStack(spacing: 0) {
                 ArtworkHeaderView(id: nil, artist: artist)
@@ -19,6 +19,7 @@ struct ArtistDetailView: View {
                     Text(artist.name).font(.title2.weight(.bold))
                         .multilineTextAlignment(.center).frame(maxWidth: .infinity)
                         .accessibilityAddTraits(.isHeader)
+                    if !albums.isEmpty { PlayShuffleButtons(songs: store.songs(by: artist)) }
                     VStack(alignment: .leading, spacing: 12) {
                         if let biography = profile?.biography {
                             Button {
@@ -48,25 +49,25 @@ struct ArtistDetailView: View {
                             Button("Retry") { Task { await load(force: true) } }
                         }
                     }
-                    VStack(alignment: .leading, spacing: 16) {
-                        SectionTitle(title: "Albums")
-                        AlbumGrid(albums: albums)
+                    if !albums.isEmpty {
+                        VStack(alignment: .leading, spacing: 16) {
+                            SectionTitle(title: "Albums")
+                            AlbumGrid(albums: albums)
+                        }
                     }
                 }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 28)
             }.frame(maxWidth: 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
-        }.ignoresSafeArea(.container, edges: .top)
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline).pageBackground()
-            .modifier(ArtworkScrollEdges()).tint(.white)
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .task(id: "\(artist.id):\(enabled)") { await load() }
-            .sheet(isPresented: $showsAbout) {
-                if let profile {
-                    ArtistAboutSheet(profile: profile)
-                        .presentationDetents([.medium, .large])
-                        .presentationDragIndicator(.visible)
-                }
+        }
+        .artworkPage()
+        .task(id: "\(artist.id):\(enabled)") { await load() }
+        .sheet(isPresented: $showsAbout) {
+            if let profile {
+                ArtistAboutSheet(profile: profile)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
+        }
     }
     private func load(force: Bool = false) async {
         loading = true

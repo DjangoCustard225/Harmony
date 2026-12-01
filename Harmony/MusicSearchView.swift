@@ -8,7 +8,8 @@ struct MusicSearchView: View {
     @Binding var query: String
     @State private var results = SearchResults()
     @State private var filter = SearchFilter.all
-    @State private var loading = false
+    /// True while typing pauses before a search; earlier results stay up meanwhile.
+    @State private var searching = false
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private enum SearchFilter: String, CaseIterable {
         case all = "All", albums = "Albums", artists = "Artists", songs = "Tracks"
@@ -30,11 +31,12 @@ struct MusicSearchView: View {
                         Picker("Search filter", selection: $filter) {
                             ForEach(SearchFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented)
-                        if !results.isEmpty { resultContent }
-                        if loading {
+                        if !visibleResultsEmpty {
+                            resultContent
+                        } else if searching {
                             ProgressView().accessibilityLabel("Searching").frame(maxWidth: .infinity)
                                 .padding(.vertical, 20)
-                        } else if visibleResultsEmpty {
+                        } else {
                             ContentUnavailableView.search(text: term).padding(.top, 24)
                         }
                     }.padding(16)
@@ -45,15 +47,16 @@ struct MusicSearchView: View {
         .navigationTitle("Search").pageBackground()
         // Searching again after a library change drops removed songs from the results.
         .task(id: "\(store.sessionID):\(term)") {
-            results = SearchResults()
-            loading = !term.isEmpty
-            guard !term.isEmpty else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(350))
-                try Task.checkCancellation()
-                results = store.library?.index.search(term) ?? SearchResults()
-                loading = false
-            } catch { /* A newer query owns the search state after cancellation. */  }
+            guard !term.isEmpty else {
+                results = SearchResults()
+                searching = false
+                return
+            }
+            searching = true
+            // Wait for a pause in typing; a newer query cancels this one and owns the state.
+            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+            results = store.search(term)
+            searching = false
         }
     }
 
@@ -74,11 +77,14 @@ struct MusicSearchView: View {
             if filter == .all { SectionTitle(title: "Artists") }
             LazyVStack(spacing: 0) {
                 ForEach(results.artists) { artist in
-                    NavigationLink {
-                        ArtistDetailView(artist: artist)
-                    } label: {
-                        ArtistRow(artist: artist)
-                    }.buttonStyle(.plain)
+                    VStack(spacing: 0) {
+                        NavigationLink {
+                            ArtistDetailView(artist: artist)
+                        } label: {
+                            ArtistRow(artist: artist)
+                        }.buttonStyle(.plain)
+                        Divider().overlay(theme.border).padding(.leading, 74)
+                    }
                 }
             }
         }
@@ -88,7 +94,7 @@ struct MusicSearchView: View {
                 ForEach(Array(results.songs.enumerated()), id: \.element.id) { index, song in
                     VStack(spacing: 0) {
                         SongRow(song: song) { player.play(results.songs, at: index) }
-                        Divider().overlay(theme.border)
+                        Divider().overlay(theme.border).padding(.leading, 66)
                     }
                 }
             }

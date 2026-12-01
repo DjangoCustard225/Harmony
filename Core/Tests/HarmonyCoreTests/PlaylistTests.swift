@@ -25,6 +25,24 @@ final class PlaylistTests: XCTestCase {
         XCTAssertEqual(playlists.playlists.map(\.id), [named.id])
     }
 
+    func testAddMissingSkipsSongsAlreadyThere() {
+        var collection = PlaylistCollection()
+        let playlist = collection.create(name: "Folder", songIDs: ["a", "b"])
+        collection.addMissing(["b", "c", "c", "a", "d"], to: playlist.id)
+        XCTAssertEqual(collection.playlist(playlist.id)?.songIDs, ["a", "b", "c", "d"])
+        collection.addMissing(["x"], to: "missing")
+        XCTAssertEqual(collection.playlists.count, 1)
+    }
+
+    func testRemoveSongTakesEveryEntryFromOnePlaylist() {
+        var collection = PlaylistCollection()
+        let first = collection.create(name: "One", songIDs: ["a", "b", "a"])
+        let second = collection.create(name: "Two", songIDs: ["a"])
+        collection.removeSong("a", from: first.id)
+        XCTAssertEqual(collection.playlist(first.id)?.songIDs, ["b"])
+        XCTAssertEqual(collection.playlist(second.id)?.songIDs, ["a"])
+    }
+
     func testAddRemoveAndMoveKeepOrder() {
         var playlists = PlaylistCollection()
         let id = playlists.create(name: "Mix", songIDs: ["a", "b"], now: start).id
