@@ -3,16 +3,7 @@ import HarmonyCore
 
 private enum PlayerSheet: Equatable, Identifiable {
     case lyrics, queue
-    case album(Album)
-    case artist(Artist)
-    var id: String {
-        switch self {
-        case .lyrics: "lyrics"
-        case .queue: "queue"
-        case .album(let album): "album:\(album.id)"
-        case .artist(let artist): "artist:\(artist.id)"
-        }
-    }
+    var id: Self { self }
 }
 
 struct NowPlayingView: View {
@@ -53,7 +44,7 @@ struct NowPlayingView: View {
                                 if let albumName = song.album, !albumName.isEmpty {
                                     Button {
                                         if let destination = store.album(song.albumId) ?? Album(song: song) {
-                                            presentedSheet = .album(destination)
+                                            open(.album(destination))
                                         }
                                     } label: {
                                         Text(albumName).font(.body).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
@@ -101,8 +92,6 @@ struct NowPlayingView: View {
                 switch sheet {
                 case .lyrics: LyricsView()
                 case .queue: PlayerQueueSheet()
-                case .album(let album): PlayerDetailSheet { AlbumDetailView(album: album) }
-                case .artist(let artist): PlayerDetailSheet { ArtistDetailView(artist: artist) }
                 }
             }.environment(store).environmentObject(player).presentationDragIndicator(.visible)
         }
@@ -145,7 +134,7 @@ struct NowPlayingView: View {
     }
 
     private var bottomControls: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 24) {
             Button {
                 presentedSheet = .lyrics
             } label: {
@@ -157,14 +146,6 @@ struct NowPlayingView: View {
             }
             .foregroundStyle(.white.opacity(0.8))
             .accessibilityLabel("Lyrics").accessibilityHint("Open lyrics")
-            Button {
-                player.toggleShuffle()
-            } label: {
-                Image(systemName: "shuffle").font(.title3)
-                    .foregroundStyle(interface.queue.shuffled ? theme.accent : .white.opacity(0.7))
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Shuffle").accessibilityValue(interface.queue.shuffled ? "On" : "Off")
             Button {
                 player.cycleRepeat()
             } label: {
@@ -183,10 +164,16 @@ struct NowPlayingView: View {
             }
             .foregroundStyle(.white.opacity(0.8))
             .accessibilityLabel("Queue").accessibilityHint("Open play queue")
-        }.buttonStyle(.plain).frame(maxWidth: 340)
+        }.buttonStyle(.plain).frame(maxWidth: 300)
     }
 
     private func close() { onClose(0) }
+
+    /// Closes the player, then the current tab slides the page in.
+    private func open(_ page: LibraryPage) {
+        store.pageRequest = page
+        close()
+    }
 
     /// The page for the song's artist: the library artist with that name, or else the album's artist.
     private func openArtist(_ song: Song) {
@@ -198,6 +185,6 @@ struct NowPlayingView: View {
             artistError = "This song has no artist metadata."
             return
         }
-        presentedSheet = .artist(artist)
+        open(.artist(artist))
     }
 }

@@ -14,13 +14,10 @@ public struct LinkedFolder: Codable, Identifiable, Equatable, Sendable {
     /// Paths whose files are copies of songs already in the library. Rescans leave them out, so
     /// they aren't checked again each time, until a song is removed and one of them may be needed.
     public var skipped: [String]
-    /// Playlists made from this folder, by playlist folder (see `FolderPlaylists`), kept in step
-    /// with its songs. Empty when the folder was linked without them.
-    public var playlists: [String: String]
 
     public init(
         id: String = UUID().uuidString, name: String, bookmark: Data, added: Date = Date(), lastScan: Date? = nil,
-        hidden: [String] = [], skipped: [String] = [], playlists: [String: String] = [:]
+        hidden: [String] = [], skipped: [String] = []
     ) {
         self.id = id
         self.name = name
@@ -29,10 +26,9 @@ public struct LinkedFolder: Codable, Identifiable, Equatable, Sendable {
         self.lastScan = lastScan
         self.hidden = hidden
         self.skipped = skipped
-        self.playlists = playlists
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, bookmark, added, lastScan, hidden, skipped, playlists }
+    private enum CodingKeys: String, CodingKey { case id, name, bookmark, added, lastScan, hidden, skipped }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -42,7 +38,6 @@ public struct LinkedFolder: Codable, Identifiable, Equatable, Sendable {
         lastScan = try container.decodeIfPresent(Date.self, forKey: .lastScan)
         hidden = try container.decodeIfPresent([String].self, forKey: .hidden) ?? []
         skipped = try container.decodeIfPresent([String].self, forKey: .skipped) ?? []
-        playlists = try container.decodeIfPresent([String: String].self, forKey: .playlists) ?? [:]
     }
 }
 

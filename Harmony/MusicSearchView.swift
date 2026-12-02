@@ -55,7 +55,9 @@ struct MusicSearchView: View {
             searching = true
             // Wait for a pause in typing; a newer query cancels this one and owns the state.
             guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
-            results = store.search(term)
+            let found = await store.search(term)
+            guard !Task.isCancelled else { return }
+            results = found
             searching = false
         }
     }

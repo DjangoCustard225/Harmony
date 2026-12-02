@@ -1,7 +1,7 @@
 import Foundation
 import HarmonyCore
 
-/// Stores playlists in Playlists.json next to the music library's own index.
+/// Stores playlists in Playlists.json next to the music library's own index (see `LibraryLocations`).
 @MainActor
 final class PlaylistLibrary {
     private let file: URL
@@ -10,12 +10,7 @@ final class PlaylistLibrary {
     private(set) var loadError: Error?
 
     init() throws {
-        let root = try FileManager.default.url(
-            for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )
-        .appendingPathComponent("Music", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        file = root.appendingPathComponent("Playlists.json")
+        file = LibraryLocations.playlists
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         do {
             collection = try JSONDecoder().decode(PlaylistCollection.self, from: Data(contentsOf: file))

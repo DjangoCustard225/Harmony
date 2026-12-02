@@ -21,8 +21,13 @@ struct LibraryHomeView: View {
                 link("Songs", symbol: "music.note") { LibraryView(category: .songs) }
                 Divider().overlay(theme.border).padding(.leading, 48)
                 link("Playlists", symbol: "music.note.list") { PlaylistsView() }
+                Divider().overlay(theme.border).padding(.leading, 48)
+                link("Favorites", symbol: "star") { FavoritesView() }
                 Divider().overlay(theme.border)
-                if store.recentAlbums.isEmpty {
+                if !store.isLibraryLoaded {
+                    // Shown only while a large library is read at launch.
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                } else if store.recentAlbums.isEmpty {
                     LibraryEmptyState(
                         title: "No music yet", symbol: "music.note",
                         message: "Import songs from Files or link a music folder to start listening."

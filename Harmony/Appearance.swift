@@ -148,14 +148,16 @@ final class ArtworkAppearance: ObservableObject {
         // Opening/closing the player must not reapply an identical palette to the native accessory.
         if library === appliedLibrary, coverArt == appliedCoverArt, image != nil { return }
         let image = await cache.image(id: coverArt, library: library, size: 1200)
+        // Sampling the cover's colours draws it into a small bitmap, which is kept off the main thread.
+        let theme = await Task.detached(priority: .userInitiated) { image.map(AppTheme.init) }.value
         guard revision == request, !Task.isCancelled else { return }
         appliedLibrary = library
         appliedCoverArt = coverArt
-        apply(image, reduceMotion: reduceMotion)
+        apply(image, theme: theme, reduceMotion: reduceMotion)
     }
 
-    private func apply(_ image: UIImage?, reduceMotion: Bool) {
-        let theme = image.map(AppTheme.init) ?? .fallback
+    private func apply(_ image: UIImage?, theme: AppTheme? = nil, reduceMotion: Bool) {
+        let theme = theme ?? .fallback
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) {
             self.image = image
             self.theme = theme

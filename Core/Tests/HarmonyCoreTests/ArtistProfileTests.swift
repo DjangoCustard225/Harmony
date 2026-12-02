@@ -13,7 +13,7 @@ final class ArtistProfileTests: XCTestCase {
         XCTAssertEqual(profile.name, "Benny Blanco")
         XCTAssertEqual(profile.biography, "Producer & songwriter.\n\nBiography.")
         XCTAssertEqual(profile.photoURL?.absoluteString, "https://r2.theaudiodb.com/artist.jpg")
-        XCTAssertEqual(profile.biographyCredit?.url.absoluteString, "https://www.theaudiodb.com/artist/123")
+        XCTAssertEqual(profile.biographyCredit?.name, "TheAudioDB")
         XCTAssertEqual(profile.photoCredit?.name, "TheAudioDB")
     }
     func testBiographyEntitiesDecodeOnceIncludingNumericForms() throws {
@@ -53,11 +53,9 @@ final class ArtistProfileTests: XCTestCase {
     func testLegacyCacheDropsUnsupportedSourcesButRetainsAudioDBFields() throws {
         let old = ArtistProfile(
             name: "Test", biography: "Old biography",
-            biographyCredit: ArtistProfileCredit(
-                name: "Wikipedia", url: URL(string: "https://en.wikipedia.org/wiki/Test")!),
+            biographyCredit: ArtistProfileCredit(name: "Wikipedia"),
             photoURL: URL(string: "https://r2.theaudiodb.com/photo.jpg")!,
-            photoCredit: ArtistProfileCredit(
-                name: "TheAudioDB", url: URL(string: "https://www.theaudiodb.com/artist/1")!))
+            photoCredit: ArtistProfileCredit(name: "TheAudioDB"))
         let retained = try XCTUnwrap(old.musicServiceSourcesOnly)
         XCTAssertNil(retained.biography)
         XCTAssertEqual(retained.photoURL, old.photoURL)
@@ -172,7 +170,7 @@ final class ArtistProfileTests: XCTestCase {
         let restored = try JSONDecoder().decode(ArtistProfile.self, from: JSONEncoder().encode(profile))
         XCTAssertEqual(restored.biography, profile.biography)
         XCTAssertEqual(restored.photoURL, profile.photoURL)
-        XCTAssertEqual(restored.photoCredit?.url, profile.photoCredit?.url)
+        XCTAssertEqual(restored.photoCredit?.name, profile.photoCredit?.name)
     }
 }
 

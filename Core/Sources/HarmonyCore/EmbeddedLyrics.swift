@@ -1,7 +1,7 @@
 import Foundation
 
 public enum EmbeddedLyrics {
-    public static func parse(_ text: String, artist: String? = nil, title: String? = nil) -> StructuredLyrics {
+    public static func parse(_ text: String) -> StructuredLyrics {
         let rows = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             .components(separatedBy: "\n")
         var lines: [LyricLine] = []
@@ -39,10 +39,9 @@ public enum EmbeddedLyrics {
                 if $0.element.start == $1.element.start { return $0.offset < $1.offset }
                 return ($0.element.start ?? 0) < ($1.element.start ?? 0)
             }.map(\.element)
-            return StructuredLyrics(
-                displayArtist: artist, displayTitle: title, synced: true, offset: offset, line: sorted)
+            return StructuredLyrics(synced: true, offset: offset, line: sorted)
         }
-        return StructuredLyrics(displayArtist: artist, displayTitle: title, line: plain)
+        return StructuredLyrics(line: plain)
     }
     private static func timestamp(_ text: String) -> Double? {
         let parts = text.split(separator: ":", omittingEmptySubsequences: false)

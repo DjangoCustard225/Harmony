@@ -5,6 +5,7 @@ struct AlbumDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     let album: Album
+    @State private var showingInfo = false
 
     var body: some View {
         // Read from the library each time, so edits and removals show while the page is open.
@@ -21,7 +22,9 @@ struct AlbumDetailView: View {
                             "Album removed", systemImage: "square.stack",
                             description: Text("This album is no longer in your library."))
                     } else {
-                        PlayShuffleButtons(songs: songs)
+                        PlaybackButtons(songs: songs) {
+                            FavoriteButton(id: album.id, kind: .album)
+                        }
                         trackList(songs, albumArtist: shown.artistName)
                     }
                 }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 28)
@@ -29,10 +32,18 @@ struct AlbumDetailView: View {
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
         .artworkPage()
+        .sheet(isPresented: $showingInfo) {
+            CollectionInfoView(
+                title: shown.name, songs: songs,
+                details: [
+                    ("Artist", shown.artistName), ("Genre", shown.genre), ("Year", shown.year.map(String.init)),
+                ])
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     SongCollectionActions(songs: songs)
+                    Button("Album Info", systemImage: "info.circle") { showingInfo = true }
                 } label: {
                     Image(systemName: "ellipsis").foregroundStyle(.white)
                 }

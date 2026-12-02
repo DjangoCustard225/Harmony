@@ -8,6 +8,7 @@ struct ArtistDetailView: View {
     let artist: Artist
     @State private var loading = true
     @State private var showsAbout = false
+    @State private var showingInfo = false
     private var profile: ArtistProfile? { enabled ? store.artistProfiles.cached(artist) : nil }
 
     var body: some View {
@@ -19,7 +20,12 @@ struct ArtistDetailView: View {
                     Text(artist.name).font(.title2.weight(.bold))
                         .multilineTextAlignment(.center).frame(maxWidth: .infinity)
                         .accessibilityAddTraits(.isHeader)
-                    if !albums.isEmpty { PlayShuffleButtons(songs: store.songs(by: artist)) }
+                    if !albums.isEmpty {
+                        let songs = store.songs(by: artist)
+                        PlaybackButtons(songs: songs) {
+                            FavoriteButton(id: artist.id, kind: .artist)
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 12) {
                         if let biography = profile?.biography {
                             Button {
@@ -60,7 +66,27 @@ struct ArtistDetailView: View {
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
         .artworkPage()
+        .toolbar {
+            if !albums.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        SongCollectionActions(songs: store.songs(by: artist))
+                        Button("Artist Info", systemImage: "info.circle") { showingInfo = true }
+                    } label: {
+                        Image(systemName: "ellipsis").foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("Artist actions")
+                }
+            }
+        }
         .task(id: "\(artist.id):\(enabled)") { await load() }
+        .sheet(isPresented: $showingInfo) {
+            let songs = store.songs(by: artist)
+            let genres = Set(albums.compactMap(\.genre)).sorted().joined(separator: ", ")
+            CollectionInfoView(
+                title: artist.name, songs: songs,
+                details: [("Albums", String(albums.count)), ("Genres", genres)])
+        }
         .sheet(isPresented: $showsAbout) {
             if let profile {
                 ArtistAboutSheet(profile: profile)

@@ -19,12 +19,41 @@ public struct TrackMetadata: Codable, Sendable {
     private func values(for names: [String]) -> [String] {
         for name in names {
             let key = Self.normalized(name)
-            let values = tags.keys.sorted().filter { Self.normalized($0) == key }
+            // Albums read a year and genre from every song, so only the matching keys are sorted.
+            let values = tags.keys.filter { Self.matches($0, key) }.sorted()
                 .flatMap { tags[$0] ?? [] }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             if !values.isEmpty { return values }
         }
         return []
     }
+    /// Whether `tag` normalizes to `key` (already normalized). ASCII names, which is nearly all of
+    /// them, are compared byte by byte without building a new string.
+    private static func matches(_ tag: String, _ key: String) -> Bool {
+        var expected = key.utf8.makeIterator()
+        for byte in tag.utf8 {
+            let upper: UInt8
+            switch byte {
+            case UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"): upper = byte
+            case UInt8(ascii: "a")...UInt8(ascii: "z"): upper = byte - 32
+            case 0x80...: return normalized(tag) == key
+            default: continue
+            }
+            guard expected.next() == upper else { return false }
+        }
+        return expected.next() == nil
+    }
+    /// The tags without copies the reader once kept under each format's own key (such as
+    /// "ID3/TPE1" beside "ARTIST"). Lookups never use those keys, and they doubled the library's size.
+    public func compacted() -> TrackMetadata {
+        guard hasFormatKeys else { return self }
+        let known = Set(tags.filter { !Self.isFormatKey($0.key) }.values.joined())
+        var copy = self
+        copy.tags = tags.filter { !Self.isFormatKey($0.key) || !$0.value.allSatisfy(known.contains) }
+        return copy
+    }
+    var hasFormatKeys: Bool { tags.keys.contains(where: Self.isFormatKey) }
+    private static func isFormatKey(_ key: String) -> Bool { key.utf8.contains(UInt8(ascii: "/")) }
+
     public func text(_ names: String...) -> String? {
         let result = values(for: names)
         return result.isEmpty ? nil : result.joined(separator: "; ")

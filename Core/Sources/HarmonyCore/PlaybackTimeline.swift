@@ -1,7 +1,7 @@
 import Foundation
 
 /// The displayed clock stays at the requested position until the matching seek settles.
-/// Media callbacks from a superseded seek cannot move it or add listening time.
+/// Media callbacks from a superseded seek cannot move it.
 public struct PlaybackTimeline: Sendable {
     public struct Seek: Equatable, Sendable {
         public let id: UUID
@@ -10,9 +10,7 @@ public struct PlaybackTimeline: Sendable {
 
     public private(set) var elapsed: Double = 0
     public private(set) var duration: Double = 0
-    public private(set) var listeningTime: Double = 0
     public private(set) var pendingSeek: Seek?
-    private var previousTime: Double?
     private var hasReliableDuration = false
 
     public init() {}
@@ -46,7 +44,6 @@ public struct PlaybackTimeline: Sendable {
         let seek = Seek(id: UUID(), target: bounded(seconds))
         pendingSeek = seek
         elapsed = seek.target
-        previousTime = nil
         return seek
     }
 
@@ -54,23 +51,14 @@ public struct PlaybackTimeline: Sendable {
     public mutating func completeSeek(_ seek: Seek, at seconds: Double) -> Bool {
         guard pendingSeek == seek else { return false }
         pendingSeek = nil
-        if seconds.isFinite {
-            elapsed = bounded(seconds)
-            previousTime = elapsed
-        }
+        if seconds.isFinite { elapsed = bounded(seconds) }
         return true
     }
 
     @discardableResult
-    public mutating func tick(at seconds: Double, isPlaying: Bool) -> Bool {
+    public mutating func tick(at seconds: Double) -> Bool {
         guard pendingSeek == nil, seconds.isFinite else { return false }
-        let position = bounded(seconds)
-        if let previousTime {
-            let delta = position - previousTime
-            if isPlaying, delta > 0, delta < 2 { listeningTime += delta }
-        }
-        previousTime = position
-        elapsed = position
+        elapsed = bounded(seconds)
         return true
     }
 

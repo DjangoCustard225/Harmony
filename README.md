@@ -29,7 +29,7 @@ Harmony keeps your music on your device. Import audio files, browse your library
 
 Open Harmony and choose **Import music** in Settings. Imported songs are copied to the app and stay available offline. Use **Refresh library** to find audio files already in Harmony’s Music folder.
 
-To play a folder where it is, such as one in iCloud Drive, link it in **Settings → Music folders**. Harmony keeps it up to date and makes a playlist for each folder of songs inside it.
+To play a folder where it is, such as one in iCloud Drive, link it in **Settings → Music folders**. Harmony keeps it up to date.
 
 Harmony skips files with identical contents. Use **Review duplicates** in Settings to choose which existing duplicate copies to remove.
 

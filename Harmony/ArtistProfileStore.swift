@@ -7,7 +7,7 @@ import HarmonyCore
 @MainActor
 @Observable
 final class ArtistProfileStore {
-    private struct Entry: Codable {
+    private struct Entry: Codable, Sendable {
         let profile: ArtistProfile?
         let fetched: Date
         let providerVersion: Int?
@@ -21,39 +21,56 @@ final class ArtistProfileStore {
     @ObservationIgnored private var photoTasks: [String: Task<UIImage?, Never>] = [:]
     @ObservationIgnored private let images = NSCache<NSString, UIImage>()
     @ObservationIgnored private let directory: URL?
+    /// Reading saved profiles, which happens off the main thread after launch.
+    @ObservationIgnored private var restoring: Task<Void, Never>?
+    /// The latest write of Profiles.json; each one waits for the one before.
+    @ObservationIgnored private var persisting: Task<Void, Never>?
 
     init() {
         directory = try? FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask,
             appropriateFor: nil, create: true
         ).appendingPathComponent("ArtistProfiles", isDirectory: true)
-        if let directory {
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            if let data = try? Data(contentsOf: directory.appendingPathComponent("Profiles.json")),
-                let saved = try? JSONDecoder().decode([String: Entry].self, from: data)
-            {
-                for entry in saved.values {
-                    if let profile = entry.profile, let url = profile.photoURL,
-                        profile.musicServiceSourcesOnly?.photoURL != url
-                    {
-                        let key = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }
-                            .joined()
-                        try? FileManager.default.removeItem(at: directory.appendingPathComponent(key + ".image"))
-                    }
-                }
-                entries = saved.mapValues {
-                    Entry(
-                        profile: $0.profile?.musicServiceSourcesOnly, fetched: $0.fetched,
-                        providerVersion: $0.providerVersion)
-                }
-                persist()
-            }
-        }
         images.totalCostLimit = 30 * 1024 * 1024
+        guard let directory else { return }
+        restoring = Task { [weak self] in
+            let saved = await Task.detached(priority: .utility) { Self.restore(from: directory) }.value
+            guard let self, let saved else { return }
+            // Profiles fetched while the file was read are newer.
+            entries = saved.entries.merging(entries) { _, fetched in fetched }
+            if saved.changed { persist() }
+        }
+    }
+    /// Reads saved profiles, keeping only text and photos from music services. Photos that are
+    /// dropped are deleted; `changed` says the file needs writing again.
+    private nonisolated static func restore(from directory: URL) -> (entries: [String: Entry], changed: Bool)? {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent("Profiles.json")),
+            let saved = try? JSONDecoder().decode([String: Entry].self, from: data)
+        else { return nil }
+        var changed = false
+        let entries = saved.mapValues { entry in
+            let allowed = entry.profile?.musicServiceSourcesOnly
+            if allowed?.biography != entry.profile?.biography { changed = true }
+            if let url = entry.profile?.photoURL, allowed?.photoURL != url {
+                changed = true
+                let key = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(key + ".image"))
+            }
+            return Entry(profile: allowed, fetched: entry.fetched, providerVersion: entry.providerVersion)
+        }
+        return (entries, changed)
     }
     private func persist() {
-        if let directory, let data = try? JSONEncoder().encode(entries) {
-            try? data.write(to: directory.appendingPathComponent("Profiles.json"), options: .atomic)
+        guard let directory else { return }
+        let entries = entries, previous = persisting
+        persisting = Task {
+            await previous?.value
+            await Task.detached(priority: .utility) {
+                if let data = try? JSONEncoder().encode(entries) {
+                    try? data.write(to: directory.appendingPathComponent("Profiles.json"), options: .atomic)
+                }
+            }.value
         }
     }
     private func key(for artist: Artist) -> String { ArtistProfileClient.normalized(artist.name) }
@@ -61,6 +78,7 @@ final class ArtistProfileStore {
     func error(_ artist: Artist) -> String? { errors[key(for: artist)] }
 
     func load(_ artist: Artist, musicBrainzID: String?, force: Bool = false) async -> ArtistProfile? {
+        await restoring?.value
         let key = key(for: artist)
         guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { return nil }
         if !force, let entry = entries[key], entry.providerVersion == Self.providerVersion,

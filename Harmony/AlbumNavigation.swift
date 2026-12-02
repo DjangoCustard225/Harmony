@@ -6,16 +6,39 @@ extension EnvironmentValues {
     @Entry var openAlbum: ((Album) -> Void)? = nil
 }
 
-/// A navigation stack with one stable route for opening albums from menus.
+/// An album or artist page asked for from outside a tab's navigation stack, such as the player.
+enum LibraryPage: Hashable {
+    case album(Album)
+    case artist(Artist)
+}
+
+/// A tab's navigation stack, with stable routes for opening albums from menus and pages the
+/// player asks for (see `AppStore.pageRequest`).
 struct AlbumNavigationStack<Root: View>: View {
+    @Environment(AppStore.self) private var store
     @State private var path = NavigationPath()
+    /// Whether this stack's tab is showing with the player closed, so a requested page slides in
+    /// where it can be seen.
+    var isActive: Bool
     @ViewBuilder var root: Root
 
     var body: some View {
         NavigationStack(path: $path) {
             root.navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
+                .navigationDestination(for: Artist.self) { ArtistDetailView(artist: $0) }
         }
         .environment(\.openAlbum) { path.append($0) }
+        .onChange(of: store.pageRequest, initial: true) { openRequestedPage() }
+        .onChange(of: isActive) { openRequestedPage() }
+    }
+
+    private func openRequestedPage() {
+        guard isActive, let page = store.pageRequest else { return }
+        store.pageRequest = nil
+        switch page {
+        case .album(let album): path.append(album)
+        case .artist(let artist): path.append(artist)
+        }
     }
 }
 

@@ -70,9 +70,7 @@ final class LinkedFolderTests: XCTestCase {
     }
 
     func testStorageRoundTripsAndOldLibrariesLoad() throws {
-        let folder = LinkedFolder(
-            id: "f", name: "iCloud Music", bookmark: Data([1, 2]), hidden: ["x.mp3"],
-            playlists: ["": "p", "Salsa": "q"])
+        let folder = LinkedFolder(id: "f", name: "iCloud Music", bookmark: Data([1, 2]), hidden: ["x.mp3"])
         let index = LocalLibraryIndex(tracks: [track("a", "Sub/a.flac", folder: "f")], folders: [folder])
         let restored = try JSONDecoder().decode(LocalLibraryIndex.self, from: JSONEncoder().encode(index))
         XCTAssertEqual(restored.folders, [folder])
@@ -85,6 +83,9 @@ final class LinkedFolderTests: XCTestCase {
         XCTAssertNil(legacy.tracks.first?.folderID)
         let oldFolder = #"{"id":"f","name":"M","bookmark":"AQI=","added":0}"#
         XCTAssertEqual(try JSONDecoder().decode(LinkedFolder.self, from: Data(oldFolder.utf8)).hidden, [])
+        // Folders saved while folder playlists existed still load.
+        let withPlaylists = #"{"id":"f","name":"M","bookmark":"AQI=","added":0,"playlists":{"":"p"}}"#
+        XCTAssertEqual(try JSONDecoder().decode(LinkedFolder.self, from: Data(withPlaylists.utf8)).name, "M")
     }
 
     func testScanReportsICloudPlaceholdersAndSkipsHiddenItems() throws {

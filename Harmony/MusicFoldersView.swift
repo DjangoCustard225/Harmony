@@ -5,7 +5,6 @@ import HarmonyCore
 struct MusicFoldersView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
-    @AppStorage(AppStore.folderPlaylistsKey) private var folderPlaylists = true
     @State private var unlinking: LinkedFolder?
 
     var body: some View {
@@ -23,14 +22,6 @@ struct MusicFoldersView: View {
                         + "New, moved and deleted files are picked up when you open Harmony. "
                         + "For iCloud Drive, choose Keep Downloaded on the folder in Files so songs play offline. "
                         + "Harmony never changes or deletes files in a linked folder.")
-            }
-            .listRowBackground(theme.surface)
-            Section {
-                Toggle("Make Playlists from Folders", isOn: $folderPlaylists).tint(theme.switchTint)
-            } footer: {
-                Text(
-                    "Linking a folder makes a playlist for each folder of songs inside it, named after that folder, "
-                        + "and keeps it up to date as files change.")
             }
             .listRowBackground(theme.surface)
             if store.importing || store.refreshingLibrary {

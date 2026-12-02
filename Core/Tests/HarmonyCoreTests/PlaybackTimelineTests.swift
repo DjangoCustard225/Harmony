@@ -4,26 +4,25 @@ import XCTest
 final class PlaybackTimelineTests: XCTestCase {
     func testForwardSeekDoesNotSnapBackWhileMediaIsSeeking() throws {
         var timeline = track()
-        timeline.tick(at: 20, isPlaying: true)
+        timeline.tick(at: 20)
         let seek = try XCTUnwrap(timeline.beginSeek(to: 120))
         XCTAssertEqual(timeline.elapsed, 120)
-        XCTAssertFalse(timeline.tick(at: 20.5, isPlaying: true))
-        XCTAssertFalse(timeline.tick(at: 21, isPlaying: true))
+        XCTAssertFalse(timeline.tick(at: 20.5))
+        XCTAssertFalse(timeline.tick(at: 21))
         XCTAssertEqual(timeline.elapsed, 120)
         XCTAssertTrue(timeline.completeSeek(seek, at: 120.1))
-        timeline.tick(at: 120.6, isPlaying: true)
+        timeline.tick(at: 120.6)
         XCTAssertEqual(timeline.elapsed, 120.6)
-        XCTAssertEqual(timeline.listeningTime, 0.5, accuracy: 0.0001)
     }
 
     func testBackwardSeekCannotBeOverwrittenByOldProgress() throws {
         var timeline = track()
-        timeline.tick(at: 160, isPlaying: true)
+        timeline.tick(at: 160)
         let seek = try XCTUnwrap(timeline.beginSeek(to: 30))
-        XCTAssertFalse(timeline.tick(at: 160.5, isPlaying: true))
+        XCTAssertFalse(timeline.tick(at: 160.5))
         XCTAssertEqual(timeline.elapsed, 30)
         timeline.completeSeek(seek, at: 30)
-        timeline.tick(at: 30.5, isPlaying: true)
+        timeline.tick(at: 30.5)
         XCTAssertEqual(timeline.elapsed, 30.5)
     }
 
@@ -46,7 +45,6 @@ final class PlaybackTimelineTests: XCTestCase {
         XCTAssertFalse(timeline.completeSeek(old, at: 190))
         XCTAssertEqual(timeline.elapsed, 0)
         XCTAssertEqual(timeline.duration, 80)
-        XCTAssertEqual(timeline.listeningTime, 0)
         XCTAssertNil(timeline.pendingSeek)
         let new = try XCTUnwrap(timeline.beginSeek(to: 40))
         XCTAssertFalse(timeline.completeSeek(old, at: 190))
@@ -55,35 +53,22 @@ final class PlaybackTimelineTests: XCTestCase {
 
     func testInterruptedSeekReconcilesToActualPosition() throws {
         var timeline = track()
-        timeline.tick(at: 10, isPlaying: false)
+        timeline.tick(at: 10)
         let seek = try XCTUnwrap(timeline.beginSeek(to: 120))
         timeline.completeSeek(seek, at: 10)
         XCTAssertNil(timeline.pendingSeek)
         XCTAssertEqual(timeline.elapsed, 10)
-        timeline.tick(at: 10.5, isPlaying: true)
-        XCTAssertEqual(timeline.listeningTime, 0.5)
+        timeline.tick(at: 10.5)
     }
 
-    func testPausedSeekingDoesNotCountAsListening() throws {
+    func testPausedSeekingSettlesAtTheTarget() throws {
         var timeline = track()
-        timeline.tick(at: 10, isPlaying: false)
+        timeline.tick(at: 10)
         let seek = try XCTUnwrap(timeline.beginSeek(to: 180))
         timeline.completeSeek(seek, at: 180)
-        timeline.tick(at: 180, isPlaying: false)
-        timeline.tick(at: 180, isPlaying: false)
+        timeline.tick(at: 180)
+        timeline.tick(at: 180)
         XCTAssertEqual(timeline.elapsed, 180)
-        XCTAssertEqual(timeline.listeningTime, 0)
-    }
-
-    func testOnlyContinuousPlaybackAccumulatesListeningTime() {
-        var timeline = track()
-        timeline.tick(at: 10, isPlaying: true)
-        timeline.tick(at: 10.5, isPlaying: true)
-        timeline.tick(at: 70, isPlaying: true)
-        timeline.tick(at: 20, isPlaying: true)
-        timeline.tick(at: 20.5, isPlaying: false)
-        timeline.tick(at: 21, isPlaying: true)
-        XCTAssertEqual(timeline.listeningTime, 1)
     }
 
     func testSeekBoundsAndNonFiniteValues() throws {
@@ -96,14 +81,14 @@ final class PlaybackTimelineTests: XCTestCase {
         XCTAssertEqual(end.target, 240)
         timeline.completeSeek(end, at: 240.3)
         XCTAssertEqual(timeline.elapsed, 240)
-        XCTAssertFalse(timeline.tick(at: .nan, isPlaying: true))
-        XCTAssertFalse(timeline.tick(at: .infinity, isPlaying: true))
+        XCTAssertFalse(timeline.tick(at: .nan))
+        XCTAssertFalse(timeline.tick(at: .infinity))
         XCTAssertEqual(timeline.elapsed, 240)
     }
 
     func testServerDurationDoesNotChangeAfterSeekingAStream() {
         var timeline = track()
-        timeline.tick(at: 100, isPlaying: true)
+        timeline.tick(at: 100)
         timeline.updateAssetDuration(110)
         timeline.updateAssetDuration(600)
         XCTAssertEqual(timeline.duration, 240)
@@ -135,7 +120,7 @@ final class PlaybackTimelineTests: XCTestCase {
 
     func testInvalidPreciseDurationsPreserveTheCurrentTimeline() {
         var timeline = track()
-        timeline.tick(at: 180, isPlaying: true)
+        timeline.tick(at: 180)
         for value in [Double.nan, .infinity, -1, 0] { timeline.updatePreciseDuration(value) }
         XCTAssertEqual(timeline.duration, 240)
         XCTAssertEqual(timeline.elapsed, 180)
@@ -143,17 +128,16 @@ final class PlaybackTimelineTests: XCTestCase {
 
     func testPreciseDurationDuringSeekPreservesRequestAndSettlesAtActualTime() throws {
         var timeline = track()
-        timeline.tick(at: 20, isPlaying: true)
+        timeline.tick(at: 20)
         let seek = try XCTUnwrap(timeline.beginSeek(to: 220))
         timeline.updatePreciseDuration(210.5)
         XCTAssertEqual(timeline.pendingSeek, seek)
         XCTAssertEqual(timeline.elapsed, 210.5)
-        XCTAssertFalse(timeline.tick(at: 20.1, isPlaying: true))
+        XCTAssertFalse(timeline.tick(at: 20.1))
         XCTAssertTrue(timeline.completeSeek(seek, at: 209.9))
         XCTAssertEqual(timeline.elapsed, 209.9)
-        timeline.tick(at: 210, isPlaying: true)
+        timeline.tick(at: 210)
         XCTAssertEqual(timeline.elapsed, 210)
-        XCTAssertEqual(timeline.listeningTime, 0.1, accuracy: 0.0001)
     }
 
     func testReplacingTrackClearsPreciseDurationAndItsBounds() {

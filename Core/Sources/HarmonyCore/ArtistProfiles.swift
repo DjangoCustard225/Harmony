@@ -3,15 +3,10 @@ import Foundation
     import FoundationNetworking
 #endif
 
+/// The service a biography or photo came from.
 public struct ArtistProfileCredit: Codable, Sendable {
     public var name: String
-    public var url: URL
-    public var author: String?
-    public var license: String?
-    public var licenseURL: URL?
-    public init(name: String, url: URL, author: String? = nil, license: String? = nil, licenseURL: URL? = nil) {
-        self.name = name; self.url = url; self.author = author; self.license = license; self.licenseURL = licenseURL
-    }
+    public init(name: String) { self.name = name }
 }
 
 public struct ArtistProfile: Codable, Sendable {
@@ -161,9 +156,7 @@ public actor ArtistProfileClient {
         let picture_xl: String?
         let picture_big: String?
         let picture_medium: String?
-        var credit: ArtistProfileCredit {
-            ArtistProfileCredit(name: "Deezer", url: URL(string: "https://www.deezer.com/artist/\(id)")!)
-        }
+        var credit: ArtistProfileCredit { ArtistProfileCredit(name: "Deezer") }
         var profile: ArtistProfile {
             let photo = [picture_xl, picture_big, picture_medium].compactMap { ArtistProfileClient.https($0) }
                 .first { !$0.absoluteString.contains("/images/artist//") }
@@ -213,12 +206,11 @@ public actor ArtistProfileClient {
                     return expected.lowercased() == actual.lowercased()
                 }
                 return true
-            }), let id = record.idArtist, id.allSatisfy(\.isNumber), !id.isEmpty,
-            let source = URL(string: "https://www.theaudiodb.com/artist/" + id)
+            }), let id = record.idArtist, id.allSatisfy(\.isNumber), !id.isEmpty
         else { return nil }
         let photo = https(record.strArtistThumb) ?? https(record.strArtistWideThumb)
         let bio = plain(record.strBiographyEN) ?? plain(record.strBiography)
-        let credit = ArtistProfileCredit(name: "TheAudioDB", url: source)
+        let credit = ArtistProfileCredit(name: "TheAudioDB")
         return ArtistProfile(
             name: record.strArtist ?? name, biography: bio, biographyCredit: bio == nil ? nil : credit,
             photoURL: photo, photoCredit: photo == nil ? nil : credit)

@@ -296,6 +296,8 @@ struct HostedPlayerView: View {
             .environment(store).environmentObject(store.player).environmentObject(appearance)
             .environmentObject(store.player.interface)
             .environment(\.appTheme, appearance.theme).environment(\.colorScheme, .dark)
+            // The player and its sheets show no scroll bars, like the rest of the app.
+            .scrollIndicators(.never)
             .tint(appearance.theme.accent).ignoresSafeArea()
             .task(id: "\(store.sessionID):\(interface.current?.coverArt ?? "")") {
                 await appearance.update(

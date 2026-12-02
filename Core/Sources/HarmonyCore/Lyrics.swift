@@ -10,20 +10,11 @@ public struct LyricLine: Codable, Hashable, Sendable {
 }
 
 public struct StructuredLyrics: Codable, Hashable, Sendable {
-    public let displayArtist: String?
-    public let displayTitle: String?
-    public let lang: String?
     public let synced: Bool
     public let offset: Double?
     public let line: [LyricLine]
 
-    public init(
-        displayArtist: String? = nil, displayTitle: String? = nil, lang: String? = nil,
-        synced: Bool = false, offset: Double? = nil, line: [LyricLine]
-    ) {
-        self.displayArtist = displayArtist
-        self.displayTitle = displayTitle
-        self.lang = lang
+    public init(synced: Bool = false, offset: Double? = nil, line: [LyricLine]) {
         self.synced = synced
         self.offset = offset
         self.line = line
@@ -33,7 +24,7 @@ public struct StructuredLyrics: Codable, Hashable, Sendable {
 
     public func activeLineIndex(at seconds: Double) -> Int? {
         guard synced, seconds.isFinite else { return nil }
-        // OpenSubsonic positive offsets advance the lyrics, so add them to playback time.
+        // A positive LRC offset shows lines earlier, so it's added to playback time.
         let milliseconds = seconds * 1000 + (offset ?? 0)
         return line.lastIndex { ($0.start ?? .infinity) <= milliseconds }
     }

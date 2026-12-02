@@ -442,7 +442,7 @@ final class PlayerStore: ObservableObject {
     private func tick() {
         guard current != nil, let item = player.currentItem, item.status == .readyToPlay else { return }
         refreshTiming(for: item)
-        guard timeline.tick(at: item.currentTime().seconds, isPlaying: player.timeControlStatus == .playing) else {
+        guard timeline.tick(at: item.currentTime().seconds) else {
             return
         }
         publishTimeline()

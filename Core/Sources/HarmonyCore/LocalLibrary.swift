@@ -19,7 +19,7 @@ public struct LocalTrack: Codable, Identifiable, Sendable {
     public private(set) var artworkFilename: String?
     public private(set) var lyrics: String?
     public let added: Date
-    public let metadata: TrackMetadata?
+    public private(set) var metadata: TrackMetadata?
     public let originalFilename: String?
     public let metadataVersion: Int?
     public private(set) var fingerprint: FileFingerprint?
@@ -50,19 +50,17 @@ public struct LocalTrack: Codable, Identifiable, Sendable {
         let albumID = Self.key([albumPerformer, albumName])
         self.song = Song(
             id: id, title: Self.clean(title) ?? "Untitled", artist: performer,
-            displayAlbumArtist: nil, albumArtists: nil, albumArtist: albumPerformer,
+            albumArtist: albumPerformer,
             album: albumName, albumId: albumID, artistId: artistID,
             coverArt: artworkFilename == nil ? nil : id, duration: duration, track: track,
-            discNumber: disc, suffix: URL(fileURLWithPath: filename).pathExtension,
-            bitRate: metadata.flatMap { value in
-                guard let size = value.fileSize, let seconds = value.duration, seconds > 0 else { return nil }
-                return Int(Double(size) * 8 / seconds / 1000)
-            }, size: metadata?.fileSize, starred: nil)
+            discNumber: disc, suffix: URL(fileURLWithPath: filename).pathExtension)
         self.filename = filename
         self.artworkFilename = artworkFilename
-        self.lyrics = lyrics
         self.added = added
+        let metadata = metadata?.compacted()
         self.metadata = metadata
+        // Lyrics the tags already hold aren't stored twice; `lyrics` only keeps ones they lack.
+        self.lyrics = lyrics == metadata?.lyrics ? nil : lyrics
         self.originalFilename = originalFilename
         self.metadataVersion = metadataVersion
         self.fingerprint = fingerprint
@@ -116,6 +114,15 @@ public struct LocalTrack: Codable, Identifiable, Sendable {
         song.coverArt = id
     }
     fileprivate mutating func setFingerprint(_ value: FileFingerprint?) { fingerprint = value }
+    /// Whether this track holds copies that older versions stored (see `TrackMetadata.compacted`).
+    fileprivate var needsCompaction: Bool {
+        guard let metadata else { return false }
+        return metadata.hasFormatKeys || (lyrics != nil && lyrics == metadata.lyrics)
+    }
+    fileprivate mutating func compact() {
+        metadata = metadata?.compacted()
+        if lyrics != nil, lyrics == metadata?.lyrics { lyrics = nil }
+    }
     private static func clean(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
         return value
@@ -131,7 +138,10 @@ public struct LocalTrack: Codable, Identifiable, Sendable {
 }
 
 public struct LocalLibraryIndex: Codable, Sendable {
-    public private(set) var tracks: [LocalTrack]
+    public private(set) var tracks: [LocalTrack] { didSet { tracksVersion = UUID() } }
+    /// Changes whenever `tracks` does (but not for folder changes), so caches built from the
+    /// tracks can tell whether they're still current. Not saved.
+    public private(set) var tracksVersion = UUID()
     public private(set) var folders: [LinkedFolder]
     public init(tracks: [LocalTrack] = [], folders: [LinkedFolder] = []) {
         self.tracks = tracks
@@ -144,6 +154,13 @@ public struct LocalLibraryIndex: Codable, Sendable {
         tracks = try container.decode([LocalTrack].self, forKey: .tracks)
         // Libraries saved before linked folders existed have no "folders" key.
         folders = try container.decodeIfPresent([LinkedFolder].self, forKey: .folders) ?? []
+    }
+
+    /// Drops tag and lyrics copies that older versions saved; returns whether anything changed.
+    public mutating func compact() -> Bool {
+        let stale = tracks.indices.filter { tracks[$0].needsCompaction }
+        for position in stale { tracks[position].compact() }
+        return !stale.isEmpty
     }
 
     public func folder(_ id: String) -> LinkedFolder? { folders.first { $0.id == id } }
@@ -248,12 +265,12 @@ public struct LocalLibraryIndex: Codable, Sendable {
             let first = ordered[0]
             return Album(
                 id: id, name: first.album ?? "Unknown album", artist: first.albumArtist ?? first.artistName,
-                displayArtist: nil, artists: nil, artistId: first.artistId,
-                coverArt: ordered.compactMap(\.coverArt).first, songCount: ordered.count,
+                artistId: first.artistId,
+                coverArt: ordered.compactMap(\.coverArt).first,
                 duration: ordered.reduce(0) { $0 + ($1.duration ?? 0) },
-                year: entries.compactMap(\.year).first,
-                genre: entries.compactMap(\.genre).first,
-                starred: nil, song: ordered)
+                year: entries.lazy.compactMap(\.year).first,
+                genre: entries.lazy.compactMap(\.genre).first,
+                song: ordered)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     public var artists: [Artist] { Self.artists(from: albums) }
@@ -262,7 +279,7 @@ public struct LocalLibraryIndex: Codable, Sendable {
         Dictionary(grouping: albums, by: { $0.artistId ?? "" }).map { id, albums in
             Artist(
                 id: id, name: albums[0].artistName, coverArt: albums.compactMap(\.coverArt).first,
-                albumCount: albums.count, album: albums)
+                album: albums)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     public func search(_ query: String) -> SearchResults {

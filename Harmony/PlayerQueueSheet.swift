@@ -38,10 +38,25 @@ private struct PlayerQueueView: View {
         let queue = interface.queue
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if !queue.upcoming.isEmpty {
-                    Text("\(counted(queue.upcoming.count, "song")) up next")
-                        .font(.caption).foregroundStyle(theme.secondary).padding(.bottom, 4)
+                HStack {
+                    Text(queue.upcoming.isEmpty ? "Up next" : "\(counted(queue.upcoming.count, "song")) up next")
+                        .font(.caption).foregroundStyle(theme.secondary)
+                    Spacer()
+                    Button {
+                        player.toggleShuffle()
+                    } label: {
+                        Label("Shuffle", systemImage: "shuffle").font(.subheadline.weight(.semibold))
+                            .foregroundStyle(queue.shuffled ? .black : .white)
+                            .padding(.horizontal, 14).frame(height: 36)
+                            .glassEffect(
+                                queue.shuffled ? .regular.tint(.white).interactive() : .regular.interactive(),
+                                in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(interface.current == nil)
+                    .accessibilityValue(queue.shuffled ? "On" : "Off")
                 }
+                .padding(.bottom, 8)
                 if let song = interface.current {
                     HStack(spacing: 10) {
                         ArtworkView(id: song.coverArt, size: 192).frame(width: 60, height: 60)
@@ -79,6 +94,6 @@ private struct PlayerQueueView: View {
                     }
                 }
             }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
-        }.scrollIndicators(.hidden).scrollEdgeEffectStyle(.soft, for: .all)
+        }.scrollEdgeEffectStyle(.soft, for: .all)
     }
 }

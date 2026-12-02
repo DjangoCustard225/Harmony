@@ -109,7 +109,7 @@ struct PlaylistsView: View {
     }
 }
 
-private struct PlaylistRow: View {
+struct PlaylistRow: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     let playlist: Playlist

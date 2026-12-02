@@ -1,7 +1,6 @@
 import AVFoundation
 import HarmonyCore
 
-@MainActor
 enum LocalMetadataReader {
     static let version = 1
     static func read(_ url: URL) async throws -> TrackMetadata {
@@ -54,8 +53,8 @@ enum LocalMetadataReader {
                 identifier?.rawValue ?? item.commonKey?.rawValue ?? String(describing: item.key ?? "tag" as NSString)
             let key = identifier.flatMap { identifiers[$0] } ?? rawKey
             if let text = try? await item.load(.stringValue), !text.isEmpty {
+                // Mapped tags are kept only under their common name; see `TrackMetadata.compacted`.
                 native.append(text, for: key)
-                if key != rawKey { native.append(text, for: rawKey) }
             } else if key == "TRACKNUMBER" || key == "DISCNUMBER",
                 let data = try? await item.load(.dataValue), data.count >= 6
             {

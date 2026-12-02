@@ -11,6 +11,7 @@ struct PlaylistDetailView: View {
     @State private var confirmingDelete = false
     @State private var addingSongs = false
     @State private var editing = false
+    @State private var showingInfo = false
 
     private var playlist: Playlist? { store.playlist(playlistID) }
 
@@ -29,7 +30,9 @@ struct PlaylistDetailView: View {
                 ArtworkHeaderView(id: nil, mosaic: store.playlistCovers(songs))
                 VStack(spacing: 24) {
                     heading(playlist)
-                    PlayShuffleButtons(songs: songs)
+                    PlaybackButtons(songs: songs) {
+                        FavoriteButton(id: playlist.id, kind: .playlist)
+                    }
                     if entries.isEmpty { emptyPlaylist } else { trackList(playlist, entries: entries) }
                 }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 28)
             }.frame(maxWidth: 640).frame(maxWidth: .infinity)
@@ -41,6 +44,14 @@ struct PlaylistDetailView: View {
         }
         .sheet(isPresented: $addingSongs) { PlaylistSongPicker(playlist: playlist) }
         .sheet(isPresented: $editing) { PlaylistEditor(playlistID: playlist.id) }
+        .sheet(isPresented: $showingInfo) {
+            CollectionInfoView(
+                title: playlist.name, songs: songs,
+                details: [
+                    ("Created", playlist.created.formatted(date: .abbreviated, time: .omitted)),
+                    ("Updated", playlist.modified.formatted(date: .abbreviated, time: .omitted)),
+                ])
+        }
         .playlistNameAlert(
             "Rename Playlist", item: $renaming, initialName: { $0.name }, confirmTitle: "Save"
         ) { playlist, name in
@@ -92,6 +103,7 @@ struct PlaylistDetailView: View {
         Menu {
             SongCollectionActions(songs: songs)
             Section {
+                Button("Playlist Info", systemImage: "info.circle") { showingInfo = true }
                 Button("Add Songs", systemImage: "plus") { addingSongs = true }
                 Button("Edit Order", systemImage: "arrow.up.arrow.down") { editing = true }
                     .disabled(songs.isEmpty)

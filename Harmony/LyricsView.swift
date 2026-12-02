@@ -163,12 +163,7 @@ struct LyricsView: View {
     }
 
     private func versionLabel(_ index: Int) -> String {
-        let value = versions[index]
-        let code = value.lang?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let language =
-            ["", "und", "xxx"].contains(code.lowercased())
-            ? "Lyrics" : Locale.current.localizedString(forLanguageCode: code) ?? code
-        return "\(language) · \(value.synced ? "Synced" : "Text") · \(index + 1)"
+        "Lyrics · \(versions[index].synced ? "Synced" : "Text") · \(index + 1)"
     }
 
     private func load() async {

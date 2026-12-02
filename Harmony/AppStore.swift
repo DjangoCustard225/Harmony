@@ -17,7 +17,7 @@ final class AppStore {
     {
         didSet {
             UserDefaults.standard.set(albumOrder.rawValue, forKey: "albumOrder")
-            refreshLibrary()
+            albums = albumOrder == .newest ? catalog.newestAlbums : catalog.albums
         }
     }
     var songOrder = SongSortOrder(rawValue: UserDefaults.standard.string(forKey: "songSortOrder") ?? "") ?? .title {
@@ -84,13 +84,20 @@ final class AppStore {
     private(set) var playlists: [Playlist] = []
     /// Songs waiting for a name from the "New Playlist" prompt; an empty list makes an empty playlist.
     var newPlaylistRequest: [Song]?
+    /// Starred albums, artists and playlists, saved in Favorites.json beside the library.
+    private(set) var favorites = Favorites()
+    /// A page the player asked to open. The current tab pushes it once the player has closed.
+    var pageRequest: LibraryPage?
     /// A song waiting for the user to confirm "Remove from Harmony".
     var songRemovalRequest: Song?
     /// Bumped whenever `refreshLibrary` reads the index, for views that read it directly.
     private(set) var libraryRevision = 0
-    /// Library songs and albums by ID, so pages and playlists don't search the whole library.
-    private var songsByID: [String: Song] = [:]
-    private var albumsByID: [String: Album] = [:]
+    /// The library grouped and sorted for its pages, with songs and albums by ID so pages and
+    /// playlists don't search the whole library.
+    private var catalog = LibraryCatalog()
+    /// False until the library has been read, which happens off the main thread after launch.
+    private(set) var isLibraryLoaded = false
+    @ObservationIgnored private var loading: Task<Void, Never>?
     let player: PlayerStore
     let artwork: ArtworkCache
     let appearance = ArtworkAppearance()
@@ -100,23 +107,59 @@ final class AppStore {
         let artwork = ArtworkCache()
         self.artwork = artwork
         self.player = PlayerStore(artwork: artwork)
+        // Earlier versions kept these beside the music, where Files showed them.
+        do { try LibraryLocations.moveSavedData() } catch {
+            notice = "Harmony’s folders couldn’t be set up: \(error.localizedDescription)"
+        }
         let playlistLibrary = try? PlaylistLibrary()
         self.playlistLibrary = playlistLibrary
         playlists = playlistLibrary?.collection.playlists ?? []
         if let error = playlistLibrary?.loadError {
             notice = "Your playlists couldn't be read: \(error.localizedDescription)"
         }
-        do {
-            let library = try LocalMusicLibrary()
-            self.library = library
-            player.configure(library: library)
-            refreshLibrary()
-        } catch { notice = "Your library couldn't be opened: \(error.localizedDescription)" }
+        favorites =
+            (try? Data(contentsOf: LibraryLocations.favorites)).flatMap {
+                try? JSONDecoder().decode(Favorites.self, from: $0)
+            } ?? Favorites()
+        // Reading a large library takes a moment, so the first screen doesn't wait for it.
+        loading = Task { await loadLibrary() }
     }
 
     // MARK: Library
 
+    /// Reads the library and sorts it for its pages off the main thread.
+    private func loadLibrary() async {
+        let order = songOrder, reversed = songSortReversed
+        do {
+            let (stored, catalog) = try await Task.detached(priority: .userInitiated) {
+                let stored = try LocalMusicLibrary.read()
+                return (stored, LibraryCatalog(index: stored.index, songOrder: order, reversed: reversed))
+            }.value
+            let library = LocalMusicLibrary(stored)
+            library.onSaveFailure = { [weak self] error in
+                self?.notice = "Your library couldn't be saved: \(error.localizedDescription)"
+            }
+            self.library = library
+            player.configure(library: library)
+            libraryRevision += 1
+            apply(catalog)
+            // The order may have changed while the library was read.
+            if songOrder != order || songSortReversed != reversed { refreshSongOrder() }
+        } catch { notice = "Your library couldn't be opened: \(error.localizedDescription)" }
+        isLibraryLoaded = true
+    }
+    /// Waits until the library has been read; library work started before then waits here.
+    func waitUntilLoaded() async { await loading?.value }
+    /// Opens linked folders, then catches up with changes made while Harmony was closed.
+    func launch() async {
+        await waitUntilLoaded()
+        await library?.openLinkedFolders()
+        await refreshImportedMetadata()
+        await rescanLinkedFolders()
+    }
+
     func refreshImportedMetadata(force: Bool = false) async {
+        await waitUntilLoaded()
         guard !libraryBusy else { return }
         refreshingMetadata = true
         defer { refreshingMetadata = false; Task { await processImports() } }
@@ -131,6 +174,7 @@ final class AppStore {
         } catch { notice = "Music metadata couldn't be refreshed: \(error.localizedDescription)" }
     }
     func refreshLibraryFromDisk() async {
+        await waitUntilLoaded()
         guard !libraryBusy, let library else { return }
         await library.openLinkedFolders()
         refreshingLibrary = true
@@ -139,7 +183,7 @@ final class AppStore {
         do {
             importProgress = "Finding music…"
             // Songs deleted from the folder in Files would otherwise only fail when played.
-            missing = try library.removeMissingFiles()
+            missing = try await library.removeMissingFiles()
             player.removeFromQueue(Set(missing.map(\.id)))
             syncPlaylists { $0.removeSongs(Set(missing.map(\.id))) }
             let scan = try await library.filesForRefresh()
@@ -158,22 +202,37 @@ final class AppStore {
     }
     func refreshLibrary() {
         guard let library else { return }
-        let index = library.index
         libraryRevision += 1
-        songs = index.songs(sortedBy: songOrder, reversed: songSortReversed)
-        songsByID = Dictionary(index.tracks.map { ($0.id, $0.song) }, uniquingKeysWith: { first, _ in first })
-        let values = library.albums
-        albumsByID = Dictionary(values.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        artists = LocalLibraryIndex.artists(from: values)
-        let dates = Dictionary(grouping: index.tracks, by: { $0.song.albumId ?? "" })
-            .mapValues { $0.map(\.added).max() ?? .distantPast }
-        let newest = values.sorted { (dates[$0.id] ?? .distantPast) > (dates[$1.id] ?? .distantPast) }
-        recentAlbums = Array(newest.prefix(40))
-        albums = albumOrder == .newest ? newest : values
+        apply(LibraryCatalog(index: library.index, songOrder: songOrder, reversed: songSortReversed))
     }
-    /// Writes library changes still waiting from a long import, for example before the app is suspended.
+    private func apply(_ catalog: LibraryCatalog) {
+        self.catalog = catalog
+        songs = catalog.songs
+        artists = catalog.artists
+        recentAlbums = Array(catalog.newestAlbums.prefix(40))
+        albums = albumOrder == .newest ? catalog.newestAlbums : catalog.albums
+    }
+    /// Writes library changes still waiting, for example from a long import, before the app is
+    /// suspended. The write runs in the background, so the app asks for time to finish it.
     func saveLibrary() {
-        do { try library?.flush() } catch { notice = "Your library couldn't be saved: \(error.localizedDescription)" }
+        guard let library else { return }
+        library.flush()
+        if savingInBackground == .invalid {
+            // The handler runs on the main thread when the time runs out.
+            savingInBackground = UIApplication.shared.beginBackgroundTask(withName: "Save library") {
+                MainActor.assumeIsolated { self.endBackgroundSave() }
+            }
+        }
+        Task {
+            await library.waitForWrites()
+            endBackgroundSave()
+        }
+    }
+    @ObservationIgnored private var savingInBackground = UIBackgroundTaskIdentifier.invalid
+    private func endBackgroundSave() {
+        guard savingInBackground != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(savingInBackground)
+        savingInBackground = .invalid
     }
     /// `refreshPlayerMetadata` is for tag rereads, which can also replace artwork; imports and
     /// removals only add or drop IDs, so cached artwork stays valid.
@@ -185,25 +244,46 @@ final class AppStore {
     }
     private func refreshSongOrder() {
         guard let library else { return }
-        songs = library.index.songs(sortedBy: songOrder, reversed: songSortReversed)
+        catalog.sortSongs(library.index, by: songOrder, reversed: songSortReversed)
+        songs = catalog.songs
     }
     /// The album with this ID as the library has it now, with its songs in disc and track order.
-    func album(_ id: String?) -> Album? { id.flatMap { albumsByID[$0] } }
+    func album(_ id: String?) -> Album? { id.flatMap { catalog.albumsByID[$0] } }
     func artist(_ id: String?) -> Artist? { id.flatMap { id in artists.first { $0.id == id } } }
     /// Songs by the artist, album by album in the library's album order.
     func songs(by artist: Artist) -> [Song] {
         albums.filter { $0.artistId == artist.id }.flatMap(\.songs)
     }
-    func search(_ query: String) -> SearchResults {
-        SearchResults.matching(query, albums: library?.albums ?? [], artists: artists, songs: songs)
+    /// Searches off the main thread, since matching every song takes a moment in a large library.
+    func search(_ query: String) async -> SearchResults {
+        let albums = catalog.albums, artists = artists, songs = songs
+        return await Task.detached(priority: .userInitiated) {
+            SearchResults.matching(query, albums: albums, artists: artists, songs: songs)
+        }.value
     }
+
+    // MARK: Favorites
+
+    func isFavorite(_ id: String, as kind: Favorites.Kind) -> Bool { favorites.contains(id, as: kind) }
+    func toggleFavorite(_ id: String, as kind: Favorites.Kind) {
+        var updated = favorites
+        updated.toggle(id, as: kind)
+        do {
+            try JSONEncoder().encode(updated).write(to: LibraryLocations.favorites, options: .atomic)
+            favorites = updated
+        } catch { notice = "Your favorites couldn't be saved: \(error.localizedDescription)" }
+    }
+    /// Favorites still in the library, most recently starred first.
+    var favoriteAlbums: [Album] { favorites.albums.reversed().compactMap { album($0) } }
+    var favoriteArtists: [Artist] { favorites.artists.reversed().compactMap { artist($0) } }
+    var favoritePlaylists: [Playlist] { favorites.playlists.reversed().compactMap { playlist($0) } }
 
     // MARK: Playlists
 
     func playlist(_ id: String) -> Playlist? { playlists.first { $0.id == id } }
     /// Entries whose songs are still in the library; songs removed elsewhere are hidden.
     func entries(in playlist: Playlist) -> [PlaylistEntry] {
-        PlaylistCollection.entries(in: playlist, songs: songsByID)
+        PlaylistCollection.entries(in: playlist, songs: catalog.songsByID)
     }
     func songs(in playlist: Playlist) -> [Song] { entries(in: playlist).map(\.song) }
     /// Up to four different covers from the most recently added songs, newest first, for a
@@ -285,67 +365,6 @@ final class AppStore {
         changePlaylists { _ = change(&$0) }
     }
 
-    // MARK: Folder playlists
-
-    /// Linking a folder makes a playlist for each folder of songs in it; set in Music Folders.
-    static let folderPlaylistsKey = "folderPlaylists"
-    private var folderPlaylists: Bool {
-        UserDefaults.standard.object(forKey: Self.folderPlaylistsKey) as? Bool ?? true
-    }
-    /// Keeps a linked folder's playlists in step with its files after a scan: new songs join the
-    /// playlist of the folder they're in (one is made for a new folder), moved songs follow their
-    /// files, and a playlist left empty because its folder is gone is deleted. `setUp` makes
-    /// playlists for a folder that has none, from every song in it; otherwise such a folder is
-    /// left alone, and a playlist the user deleted stays deleted.
-    private func updateFolderPlaylists(
-        _ id: String, after sync: FolderSyncResult, setUp: Bool, in library: LocalMusicLibrary
-    ) {
-        // Playlists that couldn't be read are never overwritten automatically.
-        guard let playlistLibrary, playlistLibrary.loadError == nil, let folder = library.index.folder(id),
-            setUp || !folder.playlists.isEmpty
-        else { return }
-        let tracks = library.index.tracks(inFolder: id)
-        var songs = sync.found
-        if setUp {
-            for track in tracks where songs[track.filename] == nil { songs[track.filename] = track.id }
-        }
-        var collection = playlistLibrary.collection
-        var mapping = folder.playlists
-        for move in sync.moves {
-            let from = FolderPlaylists.folder(of: move.from)
-            guard from != FolderPlaylists.folder(of: move.to) else { continue }
-            if let old = mapping[from] { collection.removeSong(move.trackID, from: old) }
-            songs[move.to] = move.trackID
-        }
-        for group in FolderPlaylists.groups(Array(songs.keys)) {
-            let ids = group.paths.compactMap { songs[$0] }
-            if let playlistID = mapping[group.folder] {
-                collection.addMissing(ids, to: playlistID)
-            } else {
-                let name = FolderPlaylists.name(of: group.folder, in: folder.name)
-                mapping[group.folder] = collection.create(name: name, songIDs: ids).id
-            }
-        }
-        // Folders that no longer hold songs give up their playlists, unless songs were added by hand.
-        let present = Set((tracks.map(\.filename) + folder.skipped + songs.keys).map(FolderPlaylists.folder(of:)))
-        for (path, playlistID) in mapping where !present.contains(path) {
-            guard let playlist = collection.playlist(playlistID) else {
-                mapping[path] = nil
-                continue
-            }
-            if playlist.songIDs.isEmpty {
-                collection.delete(playlistID)
-                mapping[path] = nil
-            }
-        }
-        if collection.playlists != playlistLibrary.collection.playlists {
-            guard changePlaylists({ $0 = collection }) != nil else { return }
-        }
-        do { try library.setPlaylists(mapping, forFolder: id) } catch {
-            notice = "The folder’s playlists couldn’t be saved: \(error.localizedDescription)"
-        }
-    }
-
     // MARK: Imports
 
     func importFiles(_ urls: [URL]) async {
@@ -353,6 +372,7 @@ final class AppStore {
         await processImports()
     }
     private func processImports() async {
+        await waitUntilLoaded()
         guard !libraryBusy, !pendingImports.isEmpty, let library else { return }
         importing = true
         defer { importing = false; importShowsProgress = false; importProgress = "" }
@@ -375,8 +395,7 @@ final class AppStore {
                 do {
                     let folder = try library.link(url, replacing: replacing)
                     emptyMessage = "“\(folder.name)” is linked and up to date."
-                    let setUp = folderPlaylists && folder.playlists.isEmpty
-                    summary.merge(await syncFolder(folder.id, in: library, setUpPlaylists: setUp))
+                    summary.merge(await syncFolder(folder.id, in: library))
                 } catch {
                     summary.failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 }
@@ -439,10 +458,9 @@ final class AppStore {
                 summary.failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
-        // Songs are added with deferred saves; write the rest now.
-        do { try library.flush() } catch {
-            summary.failures.append("Your library couldn't be saved: \(error.localizedDescription)")
-        }
+        // Songs are added with batched saves; write the rest now.
+        library.flush()
+        LibraryLocations.removeEmptyInbox()
         return summary
     }
 
@@ -467,6 +485,7 @@ final class AppStore {
         await processImports()
     }
     func rescanFolder(_ id: String) async {
+        await waitUntilLoaded()
         await library?.openLinkedFolders()
         pendingImports.append(.sync(id, quiet: false))
         await processImports()
@@ -474,6 +493,7 @@ final class AppStore {
     /// Picks up changes made in Files while Harmony was away. Folders scanned within the last
     /// `minimumInterval` are skipped, so returning to the app often stays cheap.
     func rescanLinkedFolders(minimumInterval: TimeInterval = 120) async {
+        await waitUntilLoaded()
         guard let library else { return }
         await library.openLinkedFolders()
         let queued = pendingImports.contains {
@@ -491,15 +511,10 @@ final class AppStore {
     func unlinkFolder(_ id: String) {
         guard !libraryBusy else { notice = "Wait for the library operation to finish."; return }
         guard let library else { return }
-        let madePlaylists = library.index.folder(id).map { Array($0.playlists.values) } ?? []
         do {
             let removed = Set(try library.unlink(id).map(\.id))
             player.removeFromQueue(removed)
             syncPlaylists { $0.removeSongs(removed) }
-            // The folder's playlists go too, unless songs from elsewhere were added to them.
-            for playlistID in madePlaylists where playlist(playlistID)?.songIDs.isEmpty == true {
-                changePlaylists { $0.delete(playlistID) }
-            }
             libraryDidChange()
         } catch { notice = "The folder couldn’t be unlinked: \(error.localizedDescription)" }
     }
@@ -508,16 +523,13 @@ final class AppStore {
         do { try library?.showHidden(in: id) } catch { notice = error.localizedDescription; return }
         await rescanFolder(id)
     }
-    private func syncFolder(_ id: String, in library: LocalMusicLibrary, setUpPlaylists: Bool = false) async
-        -> ImportSummary
-    {
+    private func syncFolder(_ id: String, in library: LocalMusicLibrary) async -> ImportSummary {
         var summary = ImportSummary()
         do {
             let result = try await library.syncFolder(id) { self.importProgress = $0 }
             let removed = Set(result.removed.map(\.id))
             player.removeFromQueue(removed)
             syncPlaylists { $0.removeSongs(removed) }
-            updateFolderPlaylists(id, after: result, setUp: setUpPlaylists, in: library)
             summary.added = result.added
             summary.duplicates = result.duplicates
             summary.moved = result.moved
@@ -534,6 +546,7 @@ final class AppStore {
 
     /// Returns false when another library operation is running and the scan didn't start.
     @discardableResult func scanDuplicates() async -> Bool {
+        await waitUntilLoaded()
         guard !libraryBusy, let library else { return false }
         reviewingDuplicates = true
         duplicateResult = nil
@@ -553,6 +566,7 @@ final class AppStore {
     }
     /// A nil selection removes every duplicate after a fresh scan, keeping the oldest copy.
     func removeDuplicates(_ ids: Set<String>? = nil) async {
+        await waitUntilLoaded()
         guard !libraryBusy, let library, ids?.isEmpty != true else { return }
         reviewingDuplicates = true
         removingDuplicates = true

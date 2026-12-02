@@ -104,7 +104,7 @@ final class LocalLibraryTests: XCTestCase {
         let album = try XCTUnwrap(library.albums.first { $0.artistName == "Band" })
         XCTAssertEqual(album.songs.map(\.id), ["1", "2", "3"])
         XCTAssertEqual(album.duration, 180)
-        XCTAssertEqual(album.songCount, 3)
+        XCTAssertEqual(album.songs.count, 3)
         XCTAssertEqual(album.coverArt, "2")
         XCTAssertEqual(library.artists.first { $0.name == "Band" }?.albums.map(\.id), [album.id])
     }
@@ -152,7 +152,7 @@ final class LocalLibraryTests: XCTestCase {
         let b = LocalTrack(id: "b", filename: "b", title: "B", artist: "Band", album: "Album")
         var library = LocalLibraryIndex(tracks: [a, b])
         library.remove("a")
-        XCTAssertEqual(library.albums[0].songCount, 1)
+        XCTAssertEqual(library.albums[0].songs.count, 1)
         XCTAssertEqual(library.songs.map(\.id), ["b"])
         library.remove("b")
         XCTAssertTrue(library.albums.isEmpty)

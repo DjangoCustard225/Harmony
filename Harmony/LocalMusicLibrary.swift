@@ -22,24 +22,33 @@ struct MetadataRefreshResult {
     var failures: [String] = []
 }
 
-struct FolderSyncResult {
-    struct Move {
-        let trackID: String
-        let from: String
-        let to: String
+/// A song the launch-time metadata check may need to reread.
+private struct MetadataCheck: Sendable {
+    let track: LocalTrack
+    let url: URL
+    let needsMetadata: Bool
+    let artwork: URL?
+    var artworkMissing = false
+    /// Looks at the files; nil when the song's file is gone or nothing needs doing.
+    func checked() -> MetadataCheck? {
+        var check = self
+        check.artworkMissing = artwork.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false
+        guard needsMetadata || check.artworkMissing, FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        return check
     }
+}
+
+struct FolderSyncResult {
     var added = 0
     var duplicates = 0
     /// iCloud songs asked to download; they're added by a later scan.
     var downloading = 0
     var removed: [LocalTrack] = []
     var failures: [String] = []
-    /// New files by path in the folder, each with its library song: the one added, or the copy of
-    /// it the library already had.
-    var found: [String: String] = [:]
     /// Songs whose files were moved or renamed inside the folder.
-    var moves: [Move] = []
-    var moved: Int { moves.count }
+    var moved = 0
 }
 
 /// Owns imported copies, and indexes linked folders where they are. Imported songs never depend on
@@ -47,17 +56,23 @@ struct FolderSyncResult {
 @MainActor
 final class LocalMusicLibrary {
     private let root: URL
-    private var manifest: URL { root.appendingPathComponent("Library.json") }
+    private var manifest: URL { LibraryLocations.index }
+    /// Where a cover saved from a song's tags is. Covers are kept apart from the music, so Files
+    /// shows only songs in Harmony's folder.
+    private func artworkFile(_ name: String) -> URL { LibraryLocations.artwork.appendingPathComponent(name) }
     /// When the index was last written, and whether changes made since are waiting for `flush()`.
     private var lastSaved = Date.distantPast
     private var unsaved = false
+    /// The latest write, which runs after the one before it; see `write()`.
+    private var writing: Task<Void, Never>?
+    private var writeGeneration = 0
+    /// Told when writing the index fails. The changes stay in memory and the next save retries.
+    var onSaveFailure: (@MainActor (Error) -> Void)?
     /// Linked folders by ID, with security-scoped access held for as long as the app runs.
     private var folderURLs: [String: URL] = [:]
-    private(set) var index = LocalLibraryIndex() {
-        didSet {
-            albumCache = nil
-            trackCache = nil
-        }
+    private(set) var index: LocalLibraryIndex {
+        // Folder changes, such as a rescan's time, leave the songs' lookup table as it is.
+        didSet { if index.tracksVersion != oldValue.tracksVersion { trackCache = nil } }
     }
     private var trackCache: [String: LocalTrack]?
     /// The track for `id`. Looked up per cover and per play, so it's indexed once per change.
@@ -67,42 +82,86 @@ final class LocalMusicLibrary {
         trackCache = value
         return value[id]
     }
-    private var albumCache: [Album]?
     /// Artwork content hashes by song ID, so identical covers saved per song compare equal.
     private var artworkKeys: [String: String] = [:]
-    /// Grouping the library into albums sorts every track, so it's done once per change.
-    var albums: [Album] {
-        if let albumCache { return albumCache }
-        let value = index.albums
-        albumCache = value
-        return value
+
+    /// A saved library as read from disk, before it's opened on the main actor.
+    struct Stored: Sendable {
+        let index: LocalLibraryIndex
+        /// Copies kept by older versions were dropped, so the file should be written again.
+        let compacted: Bool
     }
-    init() throws {
-        root = try FileManager.default.url(
-            for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )
-        .appendingPathComponent("Music", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        if FileManager.default.fileExists(atPath: manifest.path) {
-            index = try JSONDecoder().decode(LocalLibraryIndex.self, from: Data(contentsOf: manifest))
+    /// Reads the saved index. Decoding a large library takes a while, so this runs off the main thread.
+    /// Call `LibraryLocations.moveSavedData()` first.
+    nonisolated static func read() throws -> Stored {
+        LibraryLocations.moveSavedArtwork()
+        let manifest = LibraryLocations.index
+        guard FileManager.default.fileExists(atPath: manifest.path) else {
+            return Stored(index: LocalLibraryIndex(), compacted: false)
         }
+        var index = try JSONDecoder().decode(LocalLibraryIndex.self, from: Data(contentsOf: manifest))
+        let compacted = index.compact()
+        return Stored(index: index, compacted: compacted)
     }
-    /// Writes the index. A `deferred` save, used while adding many songs, writes at most every few
-    /// seconds, since each write encodes the whole library; `flush()` writes what's left.
-    private func save(_ value: LocalLibraryIndex, deferred: Bool = false) throws {
-        if deferred, Date().timeIntervalSince(lastSaved) < 3 {
-            index = value
-            unsaved = true
-            return
-        }
-        try JSONEncoder().encode(value).write(to: manifest, options: .atomic)
+    init(_ stored: Stored) {
+        root = LibraryLocations.music
+        index = stored.index
+        if stored.compacted { write() }
+    }
+
+    private enum SaveTiming {
+        case now
+        /// While adding many songs: at most every few seconds, since each write encodes the whole
+        /// library. `flush()` writes what's left.
+        case batched
+        /// For changes that are cheap to lose, such as when a folder was last scanned: written with
+        /// the next save, or by `flush()` when the app leaves the foreground.
+        case later
+    }
+    /// Updates the index and writes it off the main thread.
+    private func save(_ value: LocalLibraryIndex, _ timing: SaveTiming = .now) {
         index = value
-        lastSaved = Date()
-        unsaved = false
+        unsaved = true
+        switch timing {
+        case .now: write()
+        case .batched: if Date().timeIntervalSince(lastSaved) >= 3 { write() }
+        case .later: break
+        }
     }
-    /// Writes changes left by deferred saves.
-    func flush() throws {
-        if unsaved { try save(index) }
+    /// Writes changes left by batched and later saves.
+    func flush() {
+        if unsaved { write() }
+    }
+    /// Waits for writes already started, for example before the app is suspended.
+    func waitForWrites() async {
+        var current = writing
+        while let task = current {
+            await task.value
+            current = writing == task ? nil : writing
+        }
+    }
+    /// Encodes and writes the index on a background thread. Writes run in order, and one that a
+    /// newer save replaces before it starts is skipped, since the newer one writes the same changes.
+    private func write() {
+        unsaved = false
+        lastSaved = Date()
+        writeGeneration += 1
+        let generation = writeGeneration
+        let previous = writing
+        let manifest = manifest
+        writing = Task {
+            await previous?.value
+            guard generation == writeGeneration else { return }
+            let value = index
+            do {
+                try await Task.detached(priority: .utility) {
+                    try JSONEncoder().encode(value).write(to: manifest, options: .atomic)
+                }.value
+            } catch {
+                unsaved = true
+                onSaveFailure?(error)
+            }
+        }
     }
 
     // MARK: Linked folders
@@ -142,7 +201,7 @@ final class LocalMusicLibrary {
                 folderURLs[result.folder.id] = result.url
                 if let renewed = result.renewed { updated.updateFolder(renewed) }
             }
-            if updated.folders != index.folders { try? save(updated) }
+            if updated.folders != index.folders { save(updated) }
             foldersOpened = true
         }
         opening = task
@@ -180,7 +239,7 @@ final class LocalMusicLibrary {
     }
 
     /// Links a folder the user picked. Picking an already linked folder, or reconnecting one with
-    /// `replacing`, keeps its songs and playlists.
+    /// `replacing`, keeps its songs.
     func link(_ url: URL, replacing id: String? = nil) throws -> LinkedFolder {
         if url.standardizedFileURL.resolvingSymlinksInPath() == root.standardizedFileURL.resolvingSymlinksInPath()
             || MusicFolderScan.relativePath(of: url, in: root) != nil
@@ -199,12 +258,9 @@ final class LocalMusicLibrary {
             var folder = existing ?? LinkedFolder(name: url.lastPathComponent, bookmark: bookmark)
             folder.bookmark = bookmark
             folder.name = url.lastPathComponent
-            // Linking again checks known copies again, so their songs are reported (and reach the
-            // folder's playlists) like any other file.
-            folder.skipped = []
             var updated = index
             updated.addFolder(folder)
-            try save(updated)
+            save(updated)
             if let previous = folderURLs[folder.id], previous != url { previous.stopAccessingSecurityScopedResource() }
             folderURLs[folder.id] = url
             return folder
@@ -218,19 +274,10 @@ final class LocalMusicLibrary {
     func unlink(_ id: String) throws -> [LocalTrack] {
         var updated = index
         let removed = updated.removeFolder(id)
-        try save(updated)
+        save(updated)
         folderURLs.removeValue(forKey: id)?.stopAccessingSecurityScopedResource()
         deleteArtwork(of: removed)
         return removed
-    }
-
-    /// Remembers the playlists made from a linked folder.
-    func setPlaylists(_ playlists: [String: String], forFolder id: String) throws {
-        guard var folder = index.folder(id), folder.playlists != playlists else { return }
-        folder.playlists = playlists
-        var updated = index
-        updated.updateFolder(folder)
-        try save(updated)
     }
 
     /// Lets songs removed from Harmony come back on the next scan.
@@ -240,7 +287,7 @@ final class LocalMusicLibrary {
         folder.skipped = []
         var updated = index
         updated.updateFolder(folder)
-        try save(updated)
+        save(updated)
     }
 
     /// Brings the index in line with a linked folder: adds new files, follows moved or renamed ones
@@ -270,14 +317,13 @@ final class LocalMusicLibrary {
                     missing.removeAll { $0.id == source.id }
                     var updated = index
                     updated.replace(source.moved(to: path))
-                    try save(updated, deferred: true)
-                    result.moves.append(.init(trackID: source.id, from: source.filename, to: path))
+                    save(updated, .batched)
+                    result.moved += 1
                     continue
                 }
                 let added = try await addTrack(
                     id: UUID().uuidString, file: file, filename: path, originalFilename: file.lastPathComponent,
                     fingerprint: fingerprint, folderID: id)
-                result.found[path] = added.trackID
                 switch added {
                 case .added: result.added += 1
                 case .duplicate:
@@ -304,7 +350,9 @@ final class LocalMusicLibrary {
             scanned.skipped = scanned.skipped.filter(present.contains) + skipped
             updated.updateFolder(scanned)
         }
-        try save(updated)
+        // A rescan that changed no songs only records when it ran, which needn't be written now.
+        let changedSongs = !missing.isEmpty || result.added > 0 || result.moved > 0
+        save(updated, changedSongs ? .now : .later)
         deleteArtwork(of: missing)
         result.removed = missing
         return result
@@ -312,7 +360,7 @@ final class LocalMusicLibrary {
 
     private func deleteArtwork(of tracks: [LocalTrack]) {
         for artwork in tracks.compactMap(\.artworkFilename) {
-            try? FileManager.default.removeItem(at: root.appendingPathComponent(artwork))
+            try? FileManager.default.removeItem(at: artworkFile(artwork))
         }
     }
 
@@ -376,7 +424,7 @@ final class LocalMusicLibrary {
     ) async throws -> MusicImportResult {
         let artworkName = id + ".artwork"
         var committed = false
-        defer { if !committed { try? FileManager.default.removeItem(at: root.appendingPathComponent(artworkName)) } }
+        defer { if !committed { try? FileManager.default.removeItem(at: artworkFile(artworkName)) } }
         let fingerprint: FileFingerprint
         if let known { fingerprint = known } else { fingerprint = try await Self.fingerprint(file) }
         if let existing = track(matching: fingerprint) { return .duplicate(of: existing.id) }
@@ -387,7 +435,7 @@ final class LocalMusicLibrary {
         let metadata = try await LocalMetadataReader.read(file)
         var artworkFilename: String?
         if let data = await embeddedArtwork(in: file) {
-            try data.write(to: root.appendingPathComponent(artworkName), options: .atomic)
+            try data.write(to: artworkFile(artworkName), options: .atomic)
             artworkFilename = artworkName
         }
         let entry = LocalTrack(
@@ -400,7 +448,7 @@ final class LocalMusicLibrary {
         )
         var updated = index
         updated.append(entry)
-        try save(updated, deferred: true)
+        save(updated, .batched)
         committed = true
         return .added(id)
     }
@@ -439,19 +487,22 @@ final class LocalMusicLibrary {
     }
 
     /// Drops songs whose files were deleted from Harmony's folder (for example in the Files app).
-    func removeMissingFiles() throws -> [LocalTrack] {
+    func removeMissingFiles() async throws -> [LocalTrack] {
         // Never treat an unreadable folder as an empty one.
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
         // Linked folders are checked by their own scans.
-        let missing = index.tracks(inFolder: nil).filter {
-            !FileManager.default.fileExists(atPath: root.appendingPathComponent($0.filename).path)
-        }
-        guard !missing.isEmpty else { return [] }
+        let tracks = index.tracks(inFolder: nil), root = root
+        let missing = await Task.detached(priority: .userInitiated) {
+            tracks.filter { !FileManager.default.fileExists(atPath: root.appendingPathComponent($0.filename).path) }
+        }.value
+        // Songs removed while the files were checked are already gone.
+        let current = missing.filter { track($0.id) != nil }
+        guard !current.isEmpty else { return [] }
         var updated = index
-        for track in missing { updated.remove(track.id) }
-        try save(updated)
-        deleteArtwork(of: missing)
-        return missing
+        for track in current { updated.remove(track.id) }
+        save(updated)
+        deleteArtwork(of: current)
+        return current
     }
 
     /// Updates legacy and changed files without loading their contents into memory.
@@ -479,7 +530,7 @@ final class LocalMusicLibrary {
                 failures.append("\(track.originalFilename ?? track.filename): \(error.localizedDescription)")
             }
         }
-        if changed { try save(updated) }
+        if changed { save(updated) }
         return failures
     }
 
@@ -538,20 +589,24 @@ final class LocalMusicLibrary {
     func refreshImportedMetadata(force: Bool = false) async throws -> MetadataRefreshResult {
         var result = MetadataRefreshResult()
         var updated = index
-        for track in index.tracks {
-            guard let url = url(for: track), FileManager.default.fileExists(atPath: url.path) else { continue }
+        let candidates = index.tracks.compactMap { track -> MetadataCheck? in
             let needsMetadata = force || track.metadataVersion != LocalMetadataReader.version
-            let artworkMissing =
-                track.artworkFilename.map {
-                    !FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path)
-                } ?? false
-            guard needsMetadata || artworkMissing else { continue }
+            guard needsMetadata || track.artworkFilename != nil, let url = url(for: track) else { return nil }
+            return MetadataCheck(
+                track: track, url: url, needsMetadata: needsMetadata,
+                artwork: track.artworkFilename.map(artworkFile))
+        }
+        // Checking thousands of files at launch would stall scrolling, so it's done off the main thread.
+        let due = await Task.detached(priority: .utility) { candidates.compactMap { $0.checked() } }.value
+        for check in due {
+            let track = check.track, url = check.url
+            let needsMetadata = check.needsMetadata, artworkMissing = check.artworkMissing
             do {
                 // Missing artwork that can't be recovered is cleared so it isn't retried on every launch.
                 var artworkFilename = artworkMissing ? nil : track.artworkFilename
                 if let data = await embeddedArtwork(in: url) {
                     let filename = track.id + ".artwork"
-                    try data.write(to: root.appendingPathComponent(filename), options: .atomic)
+                    try data.write(to: artworkFile(filename), options: .atomic)
                     artworkFilename = filename
                 }
                 let song = track.song
@@ -585,7 +640,7 @@ final class LocalMusicLibrary {
         }
         if result.changed {
             artworkKeys = [:]
-            try save(updated)
+            save(updated)
         }
         return result
     }
@@ -595,7 +650,7 @@ final class LocalMusicLibrary {
         guard let track = track(id) else { throw LocalLibraryError.missing }
         var updated = index
         updated.replace(track.editing(fields))
-        try save(updated)
+        save(updated)
     }
 
     /// Deletes an imported copy. A linked song is only hidden: its file stays in the folder.
@@ -604,22 +659,22 @@ final class LocalMusicLibrary {
         if track.folderID != nil {
             var updated = index
             updated.hide(id)
-            try save(updated)
+            save(updated)
             deleteArtwork(of: [track])
             return
         }
         let previous = index
         var updated = index
         updated.remove(id)
-        try save(updated)
+        save(updated)
         let file = root.appendingPathComponent(track.filename)
         do {
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
         } catch {
-            try save(previous)
+            save(previous)
             throw error
         }
-        if let art = track.artworkFilename { try? FileManager.default.removeItem(at: root.appendingPathComponent(art)) }
+        if let art = track.artworkFilename { try? FileManager.default.removeItem(at: artworkFile(art)) }
     }
     func fileURL(_ id: String) throws -> URL {
         guard let track = track(id) else { throw LocalLibraryError.missing }
@@ -644,13 +699,9 @@ final class LocalMusicLibrary {
         guard FileManager.default.fileExists(atPath: url.path) else { throw LocalLibraryError.missing }
         return url
     }
-    func artwork(_ id: String) async throws -> Data {
-        guard let filename = track(id)?.artworkFilename else {
-            throw LocalLibraryError.missing
-        }
-        let url = root.appendingPathComponent(filename)
-        // Keep file reads off the main actor while artwork scrolls into view.
-        return try await Task.detached(priority: .userInitiated) { try Data(contentsOf: url) }.value
+    /// Where the song's saved cover is, or nil when it has none.
+    func artworkURL(_ id: String) -> URL? {
+        track(id)?.artworkFilename.map(artworkFile)
     }
     /// Identifies a song's cover by its image data. Songs from one album each save their own copy
     /// of the cover, so their IDs differ while the picture is the same.
@@ -659,7 +710,7 @@ final class LocalMusicLibrary {
     func loadArtworkKey(_ id: String) async -> String? {
         if let key = artworkKeys[id] { return key }
         guard let filename = track(id)?.artworkFilename else { return nil }
-        let url = root.appendingPathComponent(filename)
+        let url = artworkFile(filename)
         let key = await Task.detached(priority: .utility) {
             (try? Data(contentsOf: url)).map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
         }.value
@@ -673,7 +724,7 @@ final class LocalMusicLibrary {
             for text in track.metadata?.values(key) ?? [] where !texts.contains(text) { texts.append(text) }
         }
         if texts.isEmpty, let text = track.lyrics, !text.isEmpty { texts = [text] }
-        return texts.map { EmbeddedLyrics.parse($0, artist: song.artistName, title: song.title) }.filter(\.hasContent)
+        return texts.map { EmbeddedLyrics.parse($0) }.filter(\.hasContent)
     }
 
 }

@@ -154,29 +154,54 @@ struct SongCollectionActions: View {
     }
 }
 
-/// The round play and shuffle buttons under an album, playlist or artist heading.
-struct PlayShuffleButtons: View {
+/// The controls under an album, playlist or artist heading, laid out like Apple Music's: a round
+/// shuffle button, a wide white Play button and a round `trailing` button, all Liquid Glass.
+struct PlaybackButtons<Trailing: View>: View {
     @Environment(AppStore.self) private var store
     let songs: [Song]
+    /// The round button on the right, such as a `FavoriteButton`.
+    @ViewBuilder var trailing: Trailing
+
     var body: some View {
-        HStack(spacing: 20) {
-            button("play.fill", label: "Play", nudge: 2) { store.player.play(songs) }
-            button("shuffle", label: "Shuffle") { store.player.shuffle(songs) }
+        GlassEffectContainer {
+            HStack(spacing: 16) {
+                Group {
+                    Button {
+                        store.player.shuffle(songs)
+                    } label: {
+                        GlassCircle(symbol: "shuffle")
+                    }
+                    .accessibilityLabel("Shuffle")
+                    Button {
+                        store.player.play(songs)
+                    } label: {
+                        Label("Play", systemImage: "play.fill")
+                            .font(.title3.weight(.semibold)).foregroundStyle(.black)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(width: 176, height: GlassCircle.side)
+                            .contentShape(.capsule)
+                            .glassEffect(.regular.tint(.white).interactive(), in: .capsule)
+                    }
+                }
+                // Nothing to play yet; the trailing button stays available, for example on an empty playlist.
+                .disabled(songs.isEmpty).opacity(songs.isEmpty ? 0.5 : 1)
+                trailing
+            }
+            .buttonStyle(.plain)
         }
         .frame(maxWidth: .infinity)
-        .disabled(songs.isEmpty)
     }
+}
 
-    private func button(_ symbol: String, label: String, nudge: CGFloat = 0, action: @escaping () -> Void)
-        -> some View
-    {
-        Button(action: action) {
-            // The play triangle sits optically centered with a small nudge.
-            Image(systemName: symbol).font(.system(size: 22, weight: .semibold))
-                .offset(x: nudge).frame(width: 44, height: 44)
-        }
-        .buttonStyle(.glass).controlSize(.large).buttonBorderShape(.circle).foregroundStyle(.white)
-        .accessibilityLabel(label)
+/// A round Liquid Glass button face with a symbol, used beside the Play button.
+struct GlassCircle: View {
+    static let side: CGFloat = 56
+    let symbol: String
+    var body: some View {
+        Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(.white)
+            .frame(width: Self.side, height: Self.side)
+            .contentShape(.circle)
+            .glassEffect(.regular.interactive(), in: .circle)
     }
 }
 
@@ -279,24 +304,32 @@ struct SongMenu: View {
 
 /// "Add to Playlist" submenu: existing playlists, newest first, plus a new one.
 struct AddToPlaylistMenu: View {
-    @Environment(AppStore.self) private var store
     let songs: [Song]
     var body: some View {
         Menu {
-            Button("New Playlist…", systemImage: "plus") { store.newPlaylistRequest = songs }
-            if !store.playlists.isEmpty {
-                Section {
-                    ForEach(store.playlists.reversed()) { playlist in
-                        Button(playlist.name, systemImage: "music.note.list") {
-                            store.addToPlaylist(songs, playlist)
-                        }
-                    }
-                }
-            }
+            AddToPlaylistItems(songs: songs)
         } label: {
             Label("Add to Playlist", systemImage: "music.note.list")
         }
         .disabled(songs.isEmpty)
+    }
+}
+
+/// The choices inside an "Add to Playlist" menu.
+struct AddToPlaylistItems: View {
+    @Environment(AppStore.self) private var store
+    let songs: [Song]
+    var body: some View {
+        Button("New Playlist…", systemImage: "plus") { store.newPlaylistRequest = songs }
+        if !store.playlists.isEmpty {
+            Section {
+                ForEach(store.playlists.reversed()) { playlist in
+                    Button(playlist.name, systemImage: "music.note.list") {
+                        store.addToPlaylist(songs, playlist)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -347,20 +380,5 @@ struct SectionTitle: View {
     let title: String
     var body: some View {
         Text(title).font(.title3.weight(.bold)).frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// A load failure in the same centred style as the empty states, with a way to retry.
-struct ErrorState: View {
-    let message: String
-    let retry: () -> Void
-    var body: some View {
-        ContentUnavailableView {
-            Label("Couldn’t load your music", systemImage: "exclamationmark.triangle")
-        } description: {
-            Text(message)
-        } actions: {
-            Button("Try again", action: retry).buttonStyle(.glass)
-        }
     }
 }

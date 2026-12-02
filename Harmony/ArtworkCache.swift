@@ -1,4 +1,5 @@
 import UIKit
+import ImageIO
 import HarmonyCore
 
 @MainActor
@@ -19,16 +20,10 @@ final class ArtworkCache {
         if let image = cache.object(forKey: key as NSString) { return image }
         if let task = tasks[key] { return await task.value }
         let generation = generation
+        let url = library.artworkURL(id)
         let task = Task<UIImage?, Never> {
-            let data = try? await library.artwork(id)
-            guard let data, !Task.isCancelled,
-                let source = UIImage(data: data)
-            else { return nil }
-            // UIKit decodes and downsamples asynchronously before the image reaches a frame.
-            // Bound the decoded size of embedded artwork.
-            let prepared = await source.byPreparingThumbnail(ofSize: CGSize(width: size, height: size))
-            guard !Task.isCancelled else { return nil }
-            return prepared ?? source
+            guard let url else { return nil }
+            return await Task.detached(priority: .userInitiated) { Self.thumbnail(of: url, size: size) }.value
         }
         tasks[key] = task
         let result = await task.value
@@ -40,6 +35,21 @@ final class ArtworkCache {
             cache.setObject(result, forKey: key as NSString, cost: cost)
         }
         return result
+    }
+
+    /// Reads and decodes the cover at no more than `size` pixels a side. ImageIO scales while it
+    /// decodes, so a large embedded cover is never held at full size, and nothing is left to decode
+    /// when the image is first drawn.
+    private nonisolated static func thumbnail(of url: URL, size: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: size,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
     }
 
     private func key(id: String, size: Int) -> String {
