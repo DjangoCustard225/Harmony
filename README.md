@@ -8,6 +8,15 @@
   <img src="https://img.shields.io/badge/iOS-27%2B-007AFF?style=flat-square" alt="Requires iOS 27 or later">
 </p>
 
+<p align="center">
+  <a href="https://testflight.apple.com/join/Bq62DwAp">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/testflight-dark.svg">
+      <img src="docs/testflight-light.svg" height="56" alt="Join the beta on TestFlight">
+    </picture>
+  </a>
+</p>
+
 Harmony keeps your music on your device. Import audio files, browse your library and listen offline.
 
 ## Screenshots
@@ -20,7 +29,7 @@ Harmony keeps your music on your device. Import audio files, browse your library
 ## What you can do
 
 - Browse and sort songs, albums and artists.
-- Make playlists, or get one for each folder of a linked music folder.
+- Make playlists, and star albums, artists and playlists as favorites.
 - Read embedded tags and synced or plain lyrics.
 - See artist photos and biographies when online.
 - Play MP3, AAC/M4A, ALAC, FLAC, WAV and AIFF files supported by iOS.
