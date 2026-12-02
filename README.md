@@ -12,7 +12,7 @@
   <a href="https://testflight.apple.com/join/Bq62DwAp">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/testflight-dark.svg">
-      <img src="docs/testflight-light.svg" height="56" alt="Join the beta on TestFlight">
+      <img src="docs/testflight-light.svg" height="52" alt="Join the beta on TestFlight">
     </picture>
   </a>
 </p>
