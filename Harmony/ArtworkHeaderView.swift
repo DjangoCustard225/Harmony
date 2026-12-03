@@ -135,3 +135,102 @@ struct ArtworkMosaic: View {
         .clipped()
     }
 }
+
+/// The top of an album or playlist page, laid out like Apple Music: the cover as a card below the
+/// navigation bar. The page behind it takes the cover's colour (see `CoverPageBackground`).
+struct CoverHeaderView: View {
+    let id: String?
+    /// Cover IDs for a split cover, used instead of `id` when there are at least two.
+    var mosaic: [String] = []
+
+    var body: some View {
+        cover
+            // About 65% of an iPhone's width, at most 280 points.
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 280)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay {
+                // A faint light outline, so the cover stands out on dark pages.
+                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.1))
+            }
+            .shadow(color: .black.opacity(0.2), radius: 14, y: 8)
+            .padding(.horizontal, 68)
+            // Clears the status bar and the navigation bar's buttons.
+            .padding(.top, 127)
+            .padding(.bottom, 18)
+            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var cover: some View {
+        if mosaic.count > 1 {
+            ArtworkMosaic(ids: mosaic)
+        } else {
+            ArtworkView(id: mosaic.first ?? id, size: 1200, cornerRadius: 0, bordered: false)
+        }
+    }
+}
+
+/// Fills an album or playlist page with a colour taken from its cover, as Apple Music does.
+struct CoverPageBackground: ViewModifier {
+    @Environment(AppStore.self) private var store
+    @Environment(\.appTheme) private var theme
+    let id: String?
+    @State private var color: Color?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.appTheme, theme.onCoverColor)
+            .background { (color ?? .black).ignoresSafeArea() }
+            .task(id: "\(store.sessionID):\(id ?? "")") {
+                guard let id, let library = store.library,
+                    let image = await store.artwork.image(id: id, library: library, size: 600)
+                else {
+                    color = nil
+                    return
+                }
+                let value = await Task.detached(priority: .userInitiated) { CoverColor.page(from: image) }.value
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.25)) { color = value }
+            }
+    }
+}
+
+enum CoverColor {
+    /// The cover's background colour: the average of its outer edge, which is usually the backdrop
+    /// the artwork sits on, darkened the way Apple Music does. Vivid edges keep more of their
+    /// colour (a navy stays navy); pale or white edges become a dark slate; a black edge stays black.
+    static func page(from image: UIImage) -> Color? {
+        guard let source = image.cgImage else { return nil }
+        let side = 24
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard
+                let context = CGContext(
+                    data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+            else { return false }
+            context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return nil }
+        var total: (r: Double, g: Double, b: Double) = (0, 0, 0)
+        var count = 0.0
+        for y in 0..<side {
+            for x in 0..<side where x < 2 || y < 2 || x >= side - 2 || y >= side - 2 {
+                let offset = (y * side + x) * 4
+                total.r += Double(pixels[offset])
+                total.g += Double(pixels[offset + 1])
+                total.b += Double(pixels[offset + 2])
+                count += 1
+            }
+        }
+        let average = UIColor(
+            red: total.r / count / 255, green: total.g / count / 255, blue: total.b / count / 255, alpha: 1)
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
+        average.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+        let tinted = min(1, saturation * 1.5)
+        return Color(hue: hue, saturation: tinted, brightness: min(brightness, 0.2 + 0.12 * tinted))
+    }
+}

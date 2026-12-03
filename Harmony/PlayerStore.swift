@@ -12,6 +12,8 @@ final class PlaybackInterfaceState: ObservableObject {
     @Published fileprivate(set) var isPlaying = false
     @Published fileprivate(set) var buffering = false
     @Published fileprivate(set) var error: String?
+    /// The playing audio's levels, which drive the visualizer beside the playing song.
+    let levels = AudioLevelMeter()
 }
 
 @MainActor
@@ -395,6 +397,7 @@ final class PlayerStore: ObservableObject {
             if autoplay && pendingStart == nil { player.play() }
             updateNowPlaying()
             loadPreciseTiming(asset: asset, item: item, playbackID: playbackID)
+            meterAudio(of: asset, item: item)
             if let id = song.coverArt {
                 loadArtwork(id: id, library: library, playbackID: playbackID)
             }
@@ -410,6 +413,17 @@ final class PlayerStore: ObservableObject {
             // Linked-folder problems say what to do (reconnect the folder, or wait for iCloud).
             fail(error.localizedDescription)
         } catch { fail("Playback could not start. Check that the imported file is still available.") }
+    }
+
+    /// Feeds the item's audio to the visualizer. It's set once the audio track has loaded, which
+    /// doesn't interrupt playback.
+    private func meterAudio(of asset: AVAsset, item: AVPlayerItem) {
+        let meter = interface.levels
+        meter.reset()
+        Task { [weak item] in
+            guard let track = try? await asset.loadTracks(withMediaType: .audio).first, let item else { return }
+            item.audioMix = meter.audioMix(for: track)
+        }
     }
 
     private func loadPreciseTiming(asset: AVAsset, item: AVPlayerItem, playbackID: UUID) {

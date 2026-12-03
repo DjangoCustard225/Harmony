@@ -27,17 +27,20 @@ struct PlaylistDetailView: View {
         let songs = entries.map(\.song)
         return ScrollView {
             VStack(spacing: 0) {
-                ArtworkHeaderView(id: nil, mosaic: store.playlistCovers(songs))
+                CoverHeaderView(id: nil, mosaic: store.playlistCovers(songs))
                 VStack(spacing: 24) {
-                    heading(playlist)
-                    PlaybackButtons(songs: songs) {
-                        FavoriteButton(id: playlist.id, kind: .playlist)
+                    VStack(spacing: 16) {
+                        heading(playlist)
+                        PlaybackButtons(songs: songs) {
+                            FavoriteButton(id: playlist.id, kind: .playlist)
+                        }
                     }
                     if entries.isEmpty { emptyPlaylist } else { trackList(playlist, entries: entries) }
                 }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 28)
             }.frame(maxWidth: 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
+        .modifier(CoverPageBackground(id: store.playlistCovers(songs).first))
         .artworkPage()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { actions(playlist, songs: songs) }
@@ -70,11 +73,11 @@ struct PlaylistDetailView: View {
     }
 
     private func heading(_ playlist: Playlist) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             Text(playlist.name).font(.title2.weight(.bold)).foregroundStyle(.white)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             Text("Updated \(playlist.modified.formatted(date: .abbreviated, time: .omitted))")
-                .font(.subheadline.weight(.medium)).foregroundStyle(theme.secondary)
+                .font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
     }
 
@@ -92,7 +95,7 @@ struct PlaylistDetailView: View {
                     ) {
                         store.player.play(songs, at: index)
                     }
-                    Divider().overlay(theme.border).padding(.leading, 34)
+                    Divider().overlay(theme.border).padding(.leading, 38)
                 }
             }
             Text(SongSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).padding(.top, 20)

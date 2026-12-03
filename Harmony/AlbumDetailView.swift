@@ -14,23 +14,28 @@ struct AlbumDetailView: View {
         let songs = current?.songs ?? []
         ScrollView {
             VStack(spacing: 0) {
-                ArtworkHeaderView(id: shown.coverArt)
+                CoverHeaderView(id: shown.coverArt)
                 VStack(spacing: 24) {
-                    heading(shown)
+                    VStack(spacing: 16) {
+                        heading(shown)
+                        if current != nil {
+                            PlaybackButtons(songs: songs) {
+                                FavoriteButton(id: album.id, kind: .album)
+                            }
+                        }
+                    }
                     if current == nil {
                         ContentUnavailableView(
                             "Album removed", systemImage: "square.stack",
                             description: Text("This album is no longer in your library."))
                     } else {
-                        PlaybackButtons(songs: songs) {
-                            FavoriteButton(id: album.id, kind: .album)
-                        }
                         trackList(songs, albumArtist: shown.artistName)
                     }
                 }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 28)
             }.frame(maxWidth: 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
+        .modifier(CoverPageBackground(id: shown.coverArt))
         .artworkPage()
         .sheet(isPresented: $showingInfo) {
             CollectionInfoView(
@@ -55,7 +60,8 @@ struct AlbumDetailView: View {
     private func heading(_ album: Album) -> some View {
         let details = [album.genre?.trimmingCharacters(in: .whitespacesAndNewlines), album.year.map(String.init)]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(spacing: 8) {
+        // Spaced and sized like Apple Music's album header.
+        return VStack(spacing: 0) {
             Text(album.name).font(.title2.weight(.bold)).foregroundStyle(.white)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             if let artist = artist(of: album) {
@@ -63,13 +69,13 @@ struct AlbumDetailView: View {
                     ArtistDetailView(artist: artist)
                 } label: {
                     Text(album.artistName).font(.title3).foregroundStyle(.white.opacity(0.9))
-                        .frame(minHeight: 44)
-                }.buttonStyle(.plain).accessibilityHint("Open artist page")
+                }.buttonStyle(.plain).padding(.top, 4).accessibilityHint("Open artist page")
             } else {
-                Text(album.artistName).font(.title3).foregroundStyle(.white.opacity(0.9))
+                Text(album.artistName).font(.title3).foregroundStyle(.white.opacity(0.9)).padding(.top, 4)
             }
             if !details.isEmpty {
-                Text(details).font(.subheadline.weight(.medium)).foregroundStyle(theme.secondary)
+                Text(details).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
+                    .padding(.top, 10)
             }
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
     }
@@ -97,7 +103,7 @@ struct AlbumDetailView: View {
                     ) {
                         store.player.play(songs, at: index)
                     }
-                    Divider().overlay(theme.border).padding(.leading, 34)
+                    Divider().overlay(theme.border).padding(.leading, 38)
                 }
             }
             Text(SongSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).padding(.top, 20)
@@ -126,9 +132,9 @@ struct AlbumTrackRow: View {
                         } else {
                             Text(String(number)).foregroundStyle(theme.secondary).monospacedDigit()
                         }
-                    }.font(.body).frame(width: 24)
+                    }.font(.body).frame(width: 28)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(song.title).font(.body.weight(.medium))
+                        Text(song.title).font(.body)
                             .foregroundStyle(interface.current?.id == song.id ? theme.accent : .white).lineLimit(2)
                         if showArtist {
                             Text(song.artistName).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
@@ -136,7 +142,8 @@ struct AlbumTrackRow: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     Text(TimeLabel.clock(Double(song.duration ?? 0))).font(.caption).monospacedDigit()
                         .foregroundStyle(theme.secondary)
-                }.frame(minHeight: 56).contentShape(Rectangle()).padding(.vertical, 4)
+                    // 54-point rows, as in Apple Music.
+                }.frame(minHeight: 46).contentShape(Rectangle()).padding(.vertical, 4)
             }.buttonStyle(.plain)
             SongMenu(song: song, removal: removal)
         }
