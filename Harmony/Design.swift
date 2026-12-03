@@ -85,8 +85,8 @@ private struct ArtworkPlaceholder: View {
                 with: .linearGradient(
                     Gradient(colors: [theme.elevated, theme.surface]), startPoint: .zero,
                     endPoint: CGPoint(x: size.width, y: size.height)))
-            context.stroke(circle(side * 0.72), with: .color(.white.opacity(0.06)), lineWidth: side * 0.10)
-            context.stroke(circle(side * 0.54), with: .color(.white.opacity(0.10)), lineWidth: 1)
+            context.stroke(circle(side * 0.72), with: .color(.primary.opacity(0.06)), lineWidth: side * 0.10)
+            context.stroke(circle(side * 0.54), with: .color(.primary.opacity(0.10)), lineWidth: 1)
             context.fill(circle(side * 0.30), with: .color(.black.opacity(0.35)))
             let note = context.resolve(
                 Text(Image(systemName: "music.note")).font(.system(size: max(1, side * 0.14), weight: .medium))
@@ -110,6 +110,8 @@ struct AlbumCard: View {
 }
 
 struct AlbumGrid: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.appTheme) private var theme
     @Environment(\.openAlbum) private var openAlbum
     let albums: [Album]
     var body: some View {
@@ -124,12 +126,15 @@ struct AlbumGrid: View {
                     AlbumCard(album: album)
                 }
                 .buttonStyle(.plain)
-                .overlay {
-                    // Takes over touches so a tap on the long-press preview opens the album. The
-                    // link underneath still serves VoiceOver.
+                .contextMenu {
+                    // Tapping a custom preview only closes the menu, so this opens the album instead.
                     if let openAlbum {
-                        AlbumContextMenu(album: album) { openAlbum(album) }.accessibilityHidden(true)
+                        Button("Go to Album", systemImage: "info.circle") { openAlbum(album) }
                     }
+                    SongCollectionActions(songs: store.album(album.id)?.songs ?? album.songs)
+                } preview: {
+                    // Previews are drawn outside this view, so hand them what the artwork needs.
+                    AlbumPreview(album: album).environment(store).environment(\.appTheme, theme)
                 }
             }
         }
@@ -222,6 +227,8 @@ extension View {
             .modifier(ArtworkScrollEdges())
             .tint(.white)
             .toolbarBackground(.hidden, for: .navigationBar)
+            // Drawn over artwork and cover colours, so these pages stay dark in light mode.
+            .environment(\.colorScheme, .dark)
     }
 }
 
@@ -250,7 +257,7 @@ struct PlayingIndicator: View {
                     Capsule()
                         .fill(
                             LinearGradient(
-                                colors: [.white.opacity(0.9), theme.playerPrimary.mix(with: .white, by: 0.15)],
+                                colors: [Color.primary.opacity(0.9), theme.playerPrimary.mix(with: .white, by: 0.15)],
                                 startPoint: .top, endPoint: .bottom)
                         )
                         // At rest a bar is as tall as it is wide: a dot.
@@ -305,7 +312,7 @@ struct SongRow: View {
                     ArtworkView(id: song.coverArt, size: 192).frame(width: 56, height: 56)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(song.title).font(.subheadline.weight(.medium)).foregroundStyle(
-                            interface.current?.id == song.id ? theme.accent : .white
+                            interface.current?.id == song.id ? theme.accent : .primary
                         ).lineLimit(2)
                         Text(song.artistName).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -336,19 +343,25 @@ struct SongMenu: View {
     var showsAlbum = true
     var body: some View {
         Menu {
-            Section {
-                if showsAlbum, let album = store.album(song.albumId) {
-                    Button("Go to Album", systemImage: "square.stack") { store.pageRequest = .album(album) }
-                }
-                if let artist = store.artistPage(for: song) {
-                    Button("Go to Artist", systemImage: "music.microphone") { store.pageRequest = .artist(artist) }
-                }
-            }
             Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
                 store.player.playNext([song])
             }
             Button("Add to Queue", systemImage: "text.badge.plus") { store.player.addToQueue([song]) }
             AddToPlaylistMenu(songs: [song])
+            let album = showsAlbum ? store.album(song.albumId) : nil
+            let artist = store.artistPage(for: song)
+            if album != nil || artist != nil {
+                Menu {
+                    if let album {
+                        Button("Album", systemImage: "square.stack") { store.pageRequest = .album(album) }
+                    }
+                    if let artist {
+                        Button("Artist", systemImage: "music.microphone") { store.pageRequest = .artist(artist) }
+                    }
+                } label: {
+                    Label("Go to", systemImage: "arrow.forward.circle")
+                }
+            }
             if let removal {
                 Button(removal.title, systemImage: "minus.circle", role: .destructive, action: removal.action)
             }

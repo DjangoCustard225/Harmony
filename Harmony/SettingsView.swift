@@ -4,6 +4,7 @@ struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
     @AppStorage("artistDetailsEnabled") private var artistDetails = true
+    @AppStorage("appearance") private var appearance = AppearanceMode.dark
 
     var body: some View {
         List {
@@ -41,6 +42,13 @@ struct SettingsView: View {
                     Label("Review duplicates", systemImage: "square.on.square")
                 }.disabled(store.libraryBusy)
                 LibraryProgressRow()
+            }.listRowBackground(theme.surface)
+
+            Section("Appearance") {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
             }.listRowBackground(theme.surface)
 
             Section {

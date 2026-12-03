@@ -33,7 +33,7 @@ struct LibraryHomeView: View {
                         message: "Import songs from Files or link a music folder to start listening."
                     ).padding(.top, 40)
                 } else {
-                    Text("Recently Added").font(.title2.weight(.bold)).foregroundStyle(.white)
+                    Text("Recently Added").font(.title2.weight(.bold)).foregroundStyle(.primary)
                         .accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 28).padding(.bottom, 14)
@@ -52,7 +52,7 @@ struct LibraryHomeView: View {
         NavigationLink(destination: destination) {
             HStack(spacing: 16) {
                 Image(systemName: symbol).font(.title3).foregroundStyle(theme.secondary).frame(width: 32)
-                Text(title).font(.title3).foregroundStyle(.white)
+                Text(title).font(.title3).foregroundStyle(.primary)
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(theme.secondary)
             }
@@ -184,7 +184,7 @@ struct ArtistRow: View {
         HStack(spacing: 10) {
             ArtistPortraitView(artist: artist, cornerRadius: 32, size: 192)
                 .frame(width: 64, height: 64).clipShape(Circle())
-            Text(artist.name).font(.headline).foregroundStyle(.white)
+            Text(artist.name).font(.headline).foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.vertical, 4).contentShape(Rectangle())
     }

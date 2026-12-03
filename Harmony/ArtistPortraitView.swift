@@ -21,9 +21,9 @@ struct ArtistPortraitView: View {
                     Image(uiImage: shown).resizable().scaledToFill()
                 } else {
                     ZStack {
-                        Color.white.opacity(0.06)
+                        Color.primary.opacity(0.06)
                         Image(systemName: "person.fill").resizable().scaledToFit()
-                            .foregroundStyle(.white.opacity(0.25)).padding(24)
+                            .foregroundStyle(.primary.opacity(0.25)).padding(24)
                     }
                 }
             }.clipShape(RoundedRectangle(cornerRadius: cornerRadius))

@@ -4,6 +4,7 @@ import HarmonyCore
 @main
 struct HarmonyApp: App {
     @State private var store = AppStore()
+    @AppStorage("appearance") private var appearance = AppearanceMode.dark
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -11,7 +12,8 @@ struct HarmonyApp: App {
                 .environmentObject(store.player)
                 .environmentObject(store.player.interface)
                 .environmentObject(store.appearance)
-                .preferredColorScheme(.dark)
+                .onAppear { appearance.apply() }
+                .onChange(of: appearance) { _, mode in mode.apply() }
                 // No scroll bars anywhere; this reaches every scroll view and list, sheets included.
                 .scrollIndicators(.never)
         }
@@ -71,7 +73,7 @@ struct RootView: View {
             // Song menus in the player's sheets present their own prompts.
             .songPrompts(isActive: !interface.expanded)
             .environment(\.appTheme, appearance.theme.oled)
-            .tint(appearance.theme.accent)
+            .tint(appearance.theme.oled.accent)
             .task(id: "\(interface.expanded):\(store.sessionID):\(interface.current?.coverArt ?? "")") {
                 guard !interface.expanded else { return }
                 await appearance.update(
