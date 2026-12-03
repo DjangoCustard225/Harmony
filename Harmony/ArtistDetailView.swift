@@ -9,7 +9,7 @@ struct ArtistDetailView: View {
     @State private var loading = true
     @State private var showsAbout = false
     @State private var showingInfo = false
-    private var profile: ArtistProfile? { enabled ? store.artistProfiles.cached(artist) : nil }
+    private var biography: ArtistBiography? { enabled ? store.artistProfiles.biography(artist) : nil }
 
     var body: some View {
         let albums = store.albums.filter { $0.artistId == artist.id }
@@ -26,11 +26,11 @@ struct ArtistDetailView: View {
                             FavoriteButton(id: artist.id, kind: .artist)
                         }
                     }
-                    if let biography = profile?.biography {
+                    if let biography {
                         Button {
                             showsAbout = true
                         } label: {
-                            Text(biography).font(.callout).foregroundStyle(theme.secondary)
+                            Text(biography.text).font(.callout).foregroundStyle(theme.secondary)
                                 .lineSpacing(4).lineLimit(2).multilineTextAlignment(.leading)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
@@ -76,8 +76,8 @@ struct ArtistDetailView: View {
                 details: [("Albums", String(albums.count)), ("Genres", genres)])
         }
         .sheet(isPresented: $showsAbout) {
-            if let profile {
-                ArtistAboutSheet(profile: profile)
+            if let biography {
+                ArtistAboutSheet(biography: biography)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
@@ -87,20 +87,32 @@ struct ArtistDetailView: View {
         loading = true
         defer { loading = false }
         guard enabled else { return }
-        _ = await store.artistProfiles.load(artist, force: force)
+        async let photo = store.artistProfiles.load(artist, force: force)
+        await store.artistProfiles.loadBiography(artist, force: force)
+        _ = await photo
     }
 }
 
 private struct ArtistAboutSheet: View {
-    let profile: ArtistProfile
+    @Environment(\.appTheme) private var theme
+    let biography: ArtistBiography
 
     var body: some View {
         ScrollView {
-            if let biography = profile.biography {
-                Text(biography).font(.body).lineSpacing(5).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 24)
+            VStack(alignment: .leading, spacing: 20) {
+                Text(biography.text).font(.body).lineSpacing(5).textSelection(.enabled)
+                // Wikipedia's text is shared under CC BY-SA, which asks for a link back and the licence.
+                Text(credit).font(.footnote).foregroundStyle(theme.secondary).tint(.white)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 24)
         }
+    }
+
+    private var credit: AttributedString {
+        let article = biography.articleURL.map { "[Wikipedia](\($0.absoluteString))" } ?? "Wikipedia"
+        let markdown =
+            "From \(article), available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)."
+        return (try? AttributedString(markdown: markdown)) ?? AttributedString("From Wikipedia, under CC BY-SA 4.0.")
     }
 }

@@ -6,11 +6,6 @@ public struct AppleMusicArtistRecord: Sendable, Equatable {
     public let name: String
     /// A photo URL with `{w}` and `{h}` placeholders for the size.
     public let artworkTemplate: String?
-    public let biography: String?
-
-    public init(id: String, name: String, artworkTemplate: String?, biography: String?) {
-        self.id = id; self.name = name; self.artworkTemplate = artworkTemplate; self.biography = biography
-    }
 
     public func photoURL(size: Int) -> URL? {
         guard let artworkTemplate else { return nil }
@@ -22,12 +17,8 @@ public struct AppleMusicArtistRecord: Sendable, Equatable {
     }
 
     public var profile: ArtistProfile? {
-        let credit = ArtistProfileCredit(name: "Apple Music")
-        let photo = photoURL(size: 1200)
-        let profile = ArtistProfile(
-            name: name, biography: biography, biographyCredit: biography == nil ? nil : credit,
-            photoURL: photo, photoCredit: photo == nil ? nil : credit)
-        return profile.hasContent ? profile : nil
+        guard let photo = photoURL(size: 1200) else { return nil }
+        return ArtistProfile(name: name, photoURL: photo, photoCredit: ArtistProfileCredit(name: "Apple Music"))
     }
 }
 
@@ -46,15 +37,6 @@ public enum AppleMusicCatalog {
         return parts?.url
     }
 
-    /// An artist's catalogue page. `withBio` also asks for the About text Apple Music shows,
-    /// which isn't sent unless requested.
-    public static func artistURL(storefront: String, id: String, withBio: Bool = true) -> URL? {
-        var parts = URLComponents(string: "https://api.music.apple.com/v1/catalog/")
-        parts?.path += storefront + "/artists/" + id
-        if withBio { parts?.queryItems = [URLQueryItem(name: "extend", value: "artistBio")] }
-        return parts?.url
-    }
-
     /// The first artist in a search response whose name matches `name`. Search ranks by
     /// relevance, so this is the best-known artist with that name.
     public static func bestArtist(inSearch data: Data, name: String) throws -> AppleMusicArtistRecord? {
@@ -67,30 +49,18 @@ public enum AppleMusicCatalog {
             .compactMap(\.record).first { ArtistProfileText.normalized($0.name) == key }
     }
 
-    /// The artist in a catalogue artist response.
-    public static func artist(inResource data: Data) throws -> AppleMusicArtistRecord? {
-        try JSONDecoder().decode(Page.self, from: data).data?.compactMap(\.record).first
-    }
-
     private struct Page: Decodable { let data: [Resource]? }
     private struct Resource: Decodable {
         struct Attributes: Decodable {
             struct Artwork: Decodable { let url: String? }
-            struct Notes: Decodable { let standard: String?; let short: String? }
             let name: String?
             let artwork: Artwork?
-            let artistBio: String?
-            let editorialNotes: Notes?
         }
         let id: String?
         let attributes: Attributes?
         var record: AppleMusicArtistRecord? {
             guard let id, !id.isEmpty, let name = attributes?.name else { return nil }
-            let notes = attributes?.editorialNotes
-            return AppleMusicArtistRecord(
-                id: id, name: name, artworkTemplate: attributes?.artwork?.url,
-                biography: ArtistProfileText.plain(attributes?.artistBio) ?? ArtistProfileText.plain(notes?.standard)
-                    ?? ArtistProfileText.plain(notes?.short))
+            return AppleMusicArtistRecord(id: id, name: name, artworkTemplate: attributes?.artwork?.url)
         }
     }
 }

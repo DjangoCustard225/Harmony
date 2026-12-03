@@ -1,33 +1,31 @@
 import Foundation
 
-/// The service a biography or photo came from.
+/// The service a photo came from.
 public struct ArtistProfileCredit: Codable, Sendable {
     public var name: String
     public init(name: String) { self.name = name }
 }
 
+/// An artist's photo from Apple Music.
 public struct ArtistProfile: Codable, Sendable {
     public var name: String
-    public var biography: String?
-    public var biographyCredit: ArtistProfileCredit?
     public var photoURL: URL?
     public var photoCredit: ArtistProfileCredit?
-    public init(
-        name: String, biography: String? = nil, biographyCredit: ArtistProfileCredit? = nil,
-        photoURL: URL? = nil, photoCredit: ArtistProfileCredit? = nil
-    ) {
-        self.name = name; self.biography = biography; self.biographyCredit = biographyCredit
-        self.photoURL = photoURL; self.photoCredit = photoCredit
+    public init(name: String, photoURL: URL? = nil, photoCredit: ArtistProfileCredit? = nil) {
+        self.name = name; self.photoURL = photoURL; self.photoCredit = photoCredit
     }
-    /// Remove fields from providers that Harmony no longer uses when reading older caches.
-    public var musicServiceSourcesOnly: ArtistProfile? {
-        let allowed: Set<String> = ["Apple Music"]
-        var result = self
-        if !allowed.contains(biographyCredit?.name ?? "") { result.biography = nil; result.biographyCredit = nil }
-        if !allowed.contains(photoCredit?.name ?? "") { result.photoURL = nil; result.photoCredit = nil }
-        return result.hasContent ? result : nil
+    /// Drops photos from services Harmony no longer uses when reading older caches.
+    public var supportedSourcesOnly: ArtistProfile? {
+        photoURL != nil && photoCredit?.name == "Apple Music" ? self : nil
     }
-    public var hasContent: Bool { biography != nil || photoURL != nil }
+}
+
+/// The opening of an artist's Wikipedia article.
+public struct ArtistBiography: Codable, Sendable, Equatable {
+    public var text: String
+    /// The article, which Wikipedia's licence asks to link back to.
+    public var articleURL: URL?
+    public init(text: String, articleURL: URL?) { self.text = text; self.articleURL = articleURL }
 }
 
 /// Text helpers for artist lookups.
