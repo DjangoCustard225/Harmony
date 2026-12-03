@@ -43,6 +43,7 @@ struct LibraryHomeView: View {
             .padding(.horizontal, 16).padding(.vertical, 12)
             .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
+        .scrollIndicators(.never)
         .navigationTitle("Library")
         .pageBackground()
     }
@@ -86,6 +87,7 @@ struct LibraryView: View {
                     content.padding(.horizontal, 16).padding(.vertical, 12)
                         .background { NativeScrollToTop().frame(width: 0, height: 0) }
                 }
+                .scrollIndicators(.never)
             }
         }
         .navigationTitle(category.title)

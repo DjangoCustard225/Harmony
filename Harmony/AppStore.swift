@@ -514,7 +514,7 @@ final class AppStore {
         do {
             let removed = Set(try library.unlink(id).map(\.id))
             player.removeFromQueue(removed)
-            syncPlaylists { $0.removeSongs(removed) }
+            // Playlists keep these songs, hidden until the folder is linked again (see RetiredTrack).
             libraryDidChange()
         } catch { notice = "The folder couldn’t be unlinked: \(error.localizedDescription)" }
     }

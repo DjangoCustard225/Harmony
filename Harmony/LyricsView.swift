@@ -43,6 +43,7 @@ struct LyricsView: View {
                         .padding(.horizontal, horizontalPadding).padding(.vertical, 16)
                         .frame(maxWidth: .infinity)
                 }
+                .scrollIndicators(.never)
                 .contentMargins(
                     .bottom, lyrics?.synced == true ? geometry.size.height * (1 - lyricAnchor.y) : 0,
                     for: .scrollContent

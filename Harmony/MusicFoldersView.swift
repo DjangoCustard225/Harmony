@@ -28,6 +28,7 @@ struct MusicFoldersView: View {
                 Section { LibraryProgressRow() }.listRowBackground(theme.surface)
             }
         }
+        .scrollIndicators(.never)
         .navigationTitle("Music Folders").navigationBarTitleDisplayMode(.inline)
         .pageBackground()
         .confirmationDialog(

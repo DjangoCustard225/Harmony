@@ -54,6 +54,21 @@ final class LinkedFolderTests: XCTestCase {
         XCTAssertTrue(index.folders.isEmpty)
     }
 
+    func testUnlinkedSongsGetTheirIDsBackWhenTheFolderReturns() throws {
+        var index = LocalLibraryIndex(
+            tracks: [track("a", "a.flac", folder: "f", hash: "alpha"), track("own", "b.flac", folder: nil)],
+            folders: [LinkedFolder(id: "f", name: "Music", bookmark: Data())])
+        _ = index.removeFolder("f")
+        XCTAssertEqual(index.retiredID(for: print("alpha")), "a")
+        XCTAssertNil(index.retiredID(for: print("own")))
+        // Saved and loaded, as between unlinking and linking again.
+        index = try JSONDecoder().decode(LocalLibraryIndex.self, from: JSONEncoder().encode(index))
+        XCTAssertEqual(index.retiredID(for: print("alpha")), "a")
+        index.append(track("a", "a.flac", folder: "g", hash: "alpha"))
+        XCTAssertNil(index.retiredID(for: print("alpha")))
+        XCTAssertTrue(index.retired.isEmpty)
+    }
+
     func testSkippedCopiesAreLeftOutUntilASongIsRemoved() {
         var index = LocalLibraryIndex(
             tracks: [track("own", "a.flac", folder: nil), track("b", "b.flac", folder: "f")],

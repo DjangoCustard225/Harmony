@@ -54,6 +54,7 @@ struct FavoritesView: View {
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .background { NativeScrollToTop().frame(width: 0, height: 0) }
                 }
+                .scrollIndicators(.never)
             }
         }
         .navigationTitle("Favorites")

@@ -137,23 +137,33 @@ public struct LocalTrack: Codable, Identifiable, Sendable {
     }
 }
 
+/// A song whose folder was unlinked, remembered by its file's contents so that linking the folder
+/// again gives the song back its ID, and with it its places in playlists and favourites.
+public struct RetiredTrack: Codable, Equatable, Sendable {
+    public let id: String
+    public let fingerprint: FileFingerprint
+}
+
 public struct LocalLibraryIndex: Codable, Sendable {
     public private(set) var tracks: [LocalTrack] { didSet { tracksVersion = UUID() } }
     /// Changes whenever `tracks` does (but not for folder changes), so caches built from the
     /// tracks can tell whether they're still current. Not saved.
     public private(set) var tracksVersion = UUID()
     public private(set) var folders: [LinkedFolder]
-    public init(tracks: [LocalTrack] = [], folders: [LinkedFolder] = []) {
+    public private(set) var retired: [RetiredTrack]
+    public init(tracks: [LocalTrack] = [], folders: [LinkedFolder] = [], retired: [RetiredTrack] = []) {
         self.tracks = tracks
         self.folders = folders
+        self.retired = retired
     }
 
-    private enum CodingKeys: String, CodingKey { case tracks, folders }
+    private enum CodingKeys: String, CodingKey { case tracks, folders, retired }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         tracks = try container.decode([LocalTrack].self, forKey: .tracks)
         // Libraries saved before linked folders existed have no "folders" key.
         folders = try container.decodeIfPresent([LinkedFolder].self, forKey: .folders) ?? []
+        retired = try container.decodeIfPresent([RetiredTrack].self, forKey: .retired) ?? []
     }
 
     /// Drops tag and lyrics copies that older versions saved; returns whether anything changed.
@@ -178,8 +188,19 @@ public struct LocalLibraryIndex: Codable, Sendable {
         let removed = tracks(inFolder: id)
         tracks.removeAll { $0.folderID == id }
         folders.removeAll { $0.id == id }
+        let remembered = removed.compactMap { track in
+            track.fingerprint.map { RetiredTrack(id: track.id, fingerprint: $0) }
+        }
+        let ids = Set(remembered.map(\.id))
+        retired = retired.filter { !ids.contains($0.id) } + remembered
         if !removed.isEmpty { retrySkipped() }
         return removed
+    }
+    /// The ID an unlinked song with these contents had, for the same file coming back.
+    public func retiredID(for fingerprint: FileFingerprint) -> String? {
+        retired.first {
+            $0.fingerprint.size == fingerprint.size && $0.fingerprint.sha256 == fingerprint.sha256
+        }?.id
     }
     /// Removes a linked song from the index and remembers its path, so rescans don't add it back.
     public mutating func hide(_ trackID: String) {
@@ -190,7 +211,10 @@ public struct LocalLibraryIndex: Codable, Sendable {
         updateFolder(folder)
         remove(trackID)
     }
-    public mutating func append(_ track: LocalTrack) { tracks.append(track) }
+    public mutating func append(_ track: LocalTrack) {
+        tracks.append(track)
+        retired.removeAll { $0.id == track.id }
+    }
     public mutating func remove(_ id: String) {
         guard tracks.contains(where: { $0.id == id }) else { return }
         tracks.removeAll { $0.id == id }

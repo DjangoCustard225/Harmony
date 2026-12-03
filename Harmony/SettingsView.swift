@@ -47,6 +47,7 @@ struct SettingsView: View {
                 Toggle("Fetch artist info", isOn: $artistDetails).tint(theme.switchTint)
             }.listRowBackground(theme.surface)
         }
+        .scrollIndicators(.never)
         .listSectionSpacing(.compact).navigationTitle("Settings").pageBackground()
     }
 }

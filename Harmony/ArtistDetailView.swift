@@ -53,6 +53,7 @@ struct ArtistDetailView: View {
             }.frame(maxWidth: 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
+        .scrollIndicators(.never)
         .artworkPage()
         .toolbar {
             if !albums.isEmpty {
@@ -102,5 +103,6 @@ private struct ArtistAboutSheet: View {
                     .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 24)
             }
         }
+        .scrollIndicators(.never)
     }
 }

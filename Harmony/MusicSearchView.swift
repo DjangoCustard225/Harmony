@@ -42,6 +42,7 @@ struct MusicSearchView: View {
                     }.padding(16)
                         .background { NativeScrollToTop().frame(width: 0, height: 0) }
                 }
+                .scrollIndicators(.never)
             }
         }
         .navigationTitle("Search").pageBackground()

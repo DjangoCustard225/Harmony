@@ -38,6 +38,7 @@ struct TrackInfoView: View {
                 ContentUnavailableView("Track no longer available", systemImage: "music.note")
             }
         }
+        .scrollIndicators(.never)
         .navigationTitle("Track Info").navigationBarTitleDisplayMode(.inline).pageBackground()
         .toolbar {
             if track != nil {
@@ -115,6 +116,7 @@ private struct TrackEditView: View {
                     }.listRowBackground(theme.surface)
                 }
             }
+            .scrollIndicators(.never)
             .scrollContentBackground(.hidden)
             .navigationTitle("Edit Track").navigationBarTitleDisplayMode(.inline)
             .pageBackground()

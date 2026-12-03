@@ -51,6 +51,7 @@ struct CollectionInfoView: View {
                     .listRowBackground(theme.surface)
                 }
             }
+            .scrollIndicators(.never)
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .pageBackground()
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } } }

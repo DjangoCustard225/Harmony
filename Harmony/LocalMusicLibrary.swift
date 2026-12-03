@@ -321,9 +321,10 @@ final class LocalMusicLibrary {
                     result.moved += 1
                     continue
                 }
+                // A song from a folder that was unlinked and linked again keeps its old ID.
                 let added = try await addTrack(
-                    id: UUID().uuidString, file: file, filename: path, originalFilename: file.lastPathComponent,
-                    fingerprint: fingerprint, folderID: id)
+                    id: index.retiredID(for: fingerprint) ?? UUID().uuidString, file: file, filename: path,
+                    originalFilename: file.lastPathComponent, fingerprint: fingerprint, folderID: id)
                 switch added {
                 case .added: result.added += 1
                 case .duplicate:

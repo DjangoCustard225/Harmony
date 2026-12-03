@@ -105,6 +105,7 @@ struct PlaylistsView: View {
                 }
             }
         }
+        .scrollIndicators(.never)
         .listStyle(.plain)
     }
 }

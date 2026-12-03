@@ -40,6 +40,7 @@ struct PlaylistDetailView: View {
             }.frame(maxWidth: 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
+        .scrollIndicators(.never)
         .modifier(CoverPageBackground(id: store.playlistCovers(songs).first))
         .artworkPage()
         .toolbar {
@@ -163,6 +164,7 @@ private struct PlaylistEditor: View {
                         .onDelete { store.removeFromPlaylist(playlist, at: $0, entries: entries) }
                         .onMove { store.movePlaylistSongs(playlist, from: $0, to: $1, entries: entries) }
                     }
+                    .scrollIndicators(.never)
                     .listStyle(.plain)
                     .environment(\.editMode, .constant(.active))
                     .navigationTitle(playlist.name)
@@ -207,7 +209,7 @@ private struct PlaylistSongPicker: View {
                 } else if results.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else {
-                    List(results) { song in row(song) }.listStyle(.plain)
+                    List(results) { song in row(song) }.scrollIndicators(.never).listStyle(.plain)
                 }
             }
             .searchable(text: $query, prompt: "Songs, artists, albums")

@@ -94,6 +94,6 @@ private struct PlayerQueueView: View {
                     }
                 }
             }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
-        }.scrollEdgeEffectStyle(.soft, for: .all)
+        }.scrollIndicators(.never).scrollEdgeEffectStyle(.soft, for: .all)
     }
 }

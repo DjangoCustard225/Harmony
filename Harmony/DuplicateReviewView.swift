@@ -140,6 +140,7 @@ struct DuplicateReviewView: View {
                     Text(warning).font(.subheadline).foregroundStyle(theme.secondary)
                 }.listRowBackground(theme.surface)
             }
+            .scrollIndicators(.never)
             .navigationTitle(warningsTitle).navigationBarTitleDisplayMode(.inline)
             .pageBackground()
         }
@@ -194,6 +195,7 @@ struct DuplicateReviewView: View {
                 }.listRowBackground(theme.surface)
             }
         }
+        .scrollIndicators(.never)
     }
 
     @ViewBuilder private func groupRows(_ group: [LocalTrack]) -> some View {

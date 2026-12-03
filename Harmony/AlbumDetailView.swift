@@ -35,6 +35,7 @@ struct AlbumDetailView: View {
             }.frame(maxWidth: 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
+        .scrollIndicators(.never)
         .modifier(CoverPageBackground(id: shown.coverArt))
         .artworkPage()
         .sheet(isPresented: $showingInfo) {
