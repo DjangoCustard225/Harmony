@@ -250,6 +250,12 @@ final class AppStore {
     /// The album with this ID as the library has it now, with its songs in disc and track order.
     func album(_ id: String?) -> Album? { id.flatMap { catalog.albumsByID[$0] } }
     func artist(_ id: String?) -> Artist? { id.flatMap { id in artists.first { $0.id == id } } }
+    /// The page for a song's artist: the library artist with that name, or else the album's artist.
+    func artistPage(for song: Song) -> Artist? {
+        artists.first { $0.name.localizedCaseInsensitiveCompare(song.artistName) == .orderedSame }
+            ?? artist(song.artistId)
+            ?? song.artistId.map { Artist(id: $0, name: song.albumArtist ?? song.artistName) }
+    }
     /// Songs by the artist, album by album in the library's album order.
     func songs(by artist: Artist) -> [Song] {
         albums.filter { $0.artistId == artist.id }.flatMap(\.songs)

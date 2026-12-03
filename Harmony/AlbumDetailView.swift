@@ -100,7 +100,7 @@ struct AlbumDetailView: View {
                     }
                     AlbumTrackRow(
                         song: song, number: song.track ?? index + 1,
-                        showArtist: song.artistName != albumArtist
+                        showArtist: song.artistName != albumArtist, showsAlbum: false
                     ) {
                         store.player.play(songs, at: index)
                     }
@@ -121,6 +121,8 @@ struct AlbumTrackRow: View {
     let showArtist: Bool
     /// An extra "Remove from …" item for the row's menu.
     var removal: SongRemoval? = nil
+    /// Whether the menu offers "Go to Album"; off on the album's own page.
+    var showsAlbum = true
     let action: () -> Void
 
     var body: some View {
@@ -146,7 +148,7 @@ struct AlbumTrackRow: View {
                     // 54-point rows, as in Apple Music.
                 }.frame(minHeight: 46).contentShape(Rectangle()).padding(.vertical, 4)
             }.buttonStyle(.plain)
-            SongMenu(song: song, removal: removal)
+            SongMenu(song: song, removal: removal, showsAlbum: showsAlbum)
         }
     }
 }

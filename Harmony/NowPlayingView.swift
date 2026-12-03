@@ -175,13 +175,8 @@ struct NowPlayingView: View {
         close()
     }
 
-    /// The page for the song's artist: the library artist with that name, or else the album's artist.
     private func openArtist(_ song: Song) {
-        let named = store.artists.first { $0.name.localizedCaseInsensitiveCompare(song.artistName) == .orderedSame }
-        let albumArtist =
-            store.artist(song.artistId)
-            ?? song.artistId.map { Artist(id: $0, name: song.albumArtist ?? song.artistName) }
-        guard let artist = named ?? albumArtist else {
+        guard let artist = store.artistPage(for: song) else {
             artistError = "This song has no artist metadata."
             return
         }

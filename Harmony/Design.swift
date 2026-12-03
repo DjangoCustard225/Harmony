@@ -110,8 +110,6 @@ struct AlbumCard: View {
 }
 
 struct AlbumGrid: View {
-    @Environment(AppStore.self) private var store
-    @Environment(\.appTheme) private var theme
     @Environment(\.openAlbum) private var openAlbum
     let albums: [Album]
     var body: some View {
@@ -126,15 +124,12 @@ struct AlbumGrid: View {
                     AlbumCard(album: album)
                 }
                 .buttonStyle(.plain)
-                .contextMenu {
-                    // Tapping a custom preview only closes the menu, so this opens the album instead.
+                .overlay {
+                    // Takes over touches so a tap on the long-press preview opens the album. The
+                    // link underneath still serves VoiceOver.
                     if let openAlbum {
-                        Button("Go to Album", systemImage: "info.circle") { openAlbum(album) }
+                        AlbumContextMenu(album: album) { openAlbum(album) }.accessibilityHidden(true)
                     }
-                    SongCollectionActions(songs: store.album(album.id)?.songs ?? album.songs)
-                } preview: {
-                    // Previews are drawn outside this view, so hand them what the artwork needs.
-                    AlbumPreview(album: album).environment(store).environment(\.appTheme, theme)
                 }
             }
         }
@@ -337,8 +332,18 @@ struct SongMenu: View {
     @Environment(AppStore.self) private var store
     let song: Song
     var removal: SongRemoval? = nil
+    /// Off on the song's own album page.
+    var showsAlbum = true
     var body: some View {
         Menu {
+            Section {
+                if showsAlbum, let album = store.album(song.albumId) {
+                    Button("Go to Album", systemImage: "square.stack") { store.pageRequest = .album(album) }
+                }
+                if let artist = store.artistPage(for: song) {
+                    Button("Go to Artist", systemImage: "music.microphone") { store.pageRequest = .artist(artist) }
+                }
+            }
             Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
                 store.player.playNext([song])
             }
