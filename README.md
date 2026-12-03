@@ -31,7 +31,7 @@ Harmony keeps your music on your device. Import audio files, browse your library
 - Browse and sort songs, albums and artists.
 - Make playlists, and star albums, artists and playlists as favorites.
 - Read embedded tags and synced or plain lyrics.
-- See artist photos and biographies when online.
+- See artist photos and bios from Apple Music.
 - Play MP3, AAC/M4A, ALAC, FLAC, WAV and AIFF files supported by iOS.
 
 ## Get started
@@ -44,8 +44,8 @@ Harmony skips files with identical contents. Use **Review duplicates** in Settin
 
 ## Privacy
 
-Audio files stay on your device. Optional artist lookups send artist names to online services. Harmony has no ads or analytics.
+Audio files stay on your device. Optional artist lookups send artist names to Apple Music. Harmony has no ads or analytics.
 
 ## Credits
 
-Artist information uses Deezer, with TheAudioDB as fallback. Licensed under [MIT](LICENSE).
+Artist photos and bios come from Apple Music. Licensed under [MIT](LICENSE).

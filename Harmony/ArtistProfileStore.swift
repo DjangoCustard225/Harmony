@@ -12,11 +12,12 @@ final class ArtistProfileStore {
         let fetched: Date
         let providerVersion: Int?
     }
-    private static let providerVersion = 2
+    private static let providerVersion = 4
     private var entries: [String: Entry] = [:]
     private var errors: [String: String] = [:]
     private(set) var revision = UUID()
-    @ObservationIgnored private let client = ArtistProfileClient()
+    /// The Apple Music permission check, shared by every lookup waiting on it.
+    @ObservationIgnored private var authorizing: Task<Bool, Never>?
     @ObservationIgnored private var tasks: [String: Task<ArtistProfile?, Never>] = [:]
     @ObservationIgnored private var photoTasks: [String: Task<UIImage?, Never>] = [:]
     @ObservationIgnored private let images = NSCache<NSString, UIImage>()
@@ -73,11 +74,11 @@ final class ArtistProfileStore {
             }.value
         }
     }
-    private func key(for artist: Artist) -> String { ArtistProfileClient.normalized(artist.name) }
+    private func key(for artist: Artist) -> String { ArtistProfileText.normalized(artist.name) }
     func cached(_ artist: Artist) -> ArtistProfile? { entries[key(for: artist)]?.profile }
     func error(_ artist: Artist) -> String? { errors[key(for: artist)] }
 
-    func load(_ artist: Artist, musicBrainzID: String?, force: Bool = false) async -> ArtistProfile? {
+    func load(_ artist: Artist, force: Bool = false) async -> ArtistProfile? {
         await restoring?.value
         let key = key(for: artist)
         guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { return nil }
@@ -87,11 +88,19 @@ final class ArtistProfileStore {
             return entry.profile
         }
         if let task = tasks[key] { return await task.value }
+        // Without Apple Music access there is nothing to show, and nothing is cached so the
+        // details appear once access is allowed in Settings.
+        let authorizing = authorizing ?? Task { await AppleMusicArtists.authorize() }
+        self.authorizing = authorizing
+        let allowed = await authorizing.value
+        if self.authorizing == authorizing { self.authorizing = nil }
+        guard allowed else { return nil }
+        if let task = tasks[key] { return await task.value }
         errors[key] = nil
         let task = Task<ArtistProfile?, Never> { [weak self] in
             guard let self else { return nil }
             do {
-                let profile = try await client.profile(name: artist.name, musicBrainzID: musicBrainzID)
+                let profile = try await AppleMusicArtists.profile(named: artist.name)
                 entries[key] = Entry(profile: profile, fetched: Date(), providerVersion: Self.providerVersion)
                 persist()
                 return profile
@@ -137,7 +146,6 @@ final class ArtistProfileStore {
                 guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { return nil }
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 20
-                request.setValue("Harmony/1.0 (https://github.com/DjangoCustard225)", forHTTPHeaderField: "User-Agent")
                 guard let (downloaded, response) = try? await URLSession.shared.data(for: request),
                     let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                     downloaded.count <= 16 * 1024 * 1024, UIImage(data: downloaded) != nil
@@ -155,15 +163,5 @@ final class ArtistProfileStore {
         let result = await task.value
         photoTasks[sizedKey] = nil
         return result
-    }
-}
-
-extension AppStore {
-    func musicBrainzID(for artist: Artist) -> String? {
-        for track in library?.index.tracks ?? [] where track.song.artistId == artist.id {
-            let value = track.metadata?.values("MUSICBRAINZ_ALBUMARTISTID", "MUSICBRAINZ_ARTISTID").first
-            if let value, let id = UUID(uuidString: value) { return id.uuidString.lowercased() }
-        }
-        return nil
     }
 }

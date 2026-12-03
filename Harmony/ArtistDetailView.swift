@@ -26,31 +26,19 @@ struct ArtistDetailView: View {
                             FavoriteButton(id: artist.id, kind: .artist)
                         }
                     }
-                    VStack(alignment: .leading, spacing: 12) {
-                        if let biography = profile?.biography {
-                            Button {
-                                showsAbout = true
-                            } label: {
-                                Text(biography).font(.callout).foregroundStyle(theme.secondary)
-                                    .lineSpacing(4).lineLimit(2).multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                                .accessibilityLabel("About \(artist.name)")
-                                .accessibilityHint("Open the full artist biography")
-                        } else if loading && enabled {
-                            HStack {
-                                ProgressView(); Text("Loading artist details…").foregroundStyle(theme.secondary)
-                            }
-                        } else {
-                            Text(
-                                enabled
-                                    ? "No biography found for this artist."
-                                    : "Turn on Fetch artist info in Settings to see artist details."
-                            )
-                            .font(.callout).foregroundStyle(theme.secondary)
-                        }
-                        if enabled, let error = store.artistProfiles.error(artist) {
+                    if let biography = profile?.biography {
+                        Button {
+                            showsAbout = true
+                        } label: {
+                            Text(biography).font(.callout).foregroundStyle(theme.secondary)
+                                .lineSpacing(4).lineLimit(2).multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .accessibilityLabel("About \(artist.name)")
+                            .accessibilityHint("Open the full artist biography")
+                    } else if enabled, !loading, let error = store.artistProfiles.error(artist) {
+                        VStack(alignment: .leading, spacing: 12) {
                             Text(error).font(.caption).foregroundStyle(theme.secondary)
                             Button("Retry") { Task { await load(force: true) } }
                         }
@@ -99,7 +87,7 @@ struct ArtistDetailView: View {
         loading = true
         defer { loading = false }
         guard enabled else { return }
-        _ = await store.artistProfiles.load(artist, musicBrainzID: store.musicBrainzID(for: artist), force: force)
+        _ = await store.artistProfiles.load(artist, force: force)
     }
 }
 

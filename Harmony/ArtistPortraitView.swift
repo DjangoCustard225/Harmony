@@ -29,7 +29,7 @@ struct ArtistPortraitView: View {
             }.clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             .task(id: "\(artist.id):\(store.artistProfiles.revision):\(enabled)") {
                 guard enabled else { image = nil; return }
-                let profile = await store.artistProfiles.load(artist, musicBrainzID: store.musicBrainzID(for: artist))
+                let profile = await store.artistProfiles.load(artist)
                 guard !Task.isCancelled else { return }
                 if let profile { image = await store.artistProfiles.photo(profile, size: size) } else { image = nil }
             }.accessibilityHidden(true)
