@@ -8,6 +8,10 @@ public struct AppleMusicArtistRecord: Sendable, Equatable {
     public let artworkTemplate: String?
     public let biography: String?
 
+    public init(id: String, name: String, artworkTemplate: String?, biography: String?) {
+        self.id = id; self.name = name; self.artworkTemplate = artworkTemplate; self.biography = biography
+    }
+
     public func photoURL(size: Int) -> URL? {
         guard let artworkTemplate else { return nil }
         let filled = artworkTemplate.replacingOccurrences(of: "{w}", with: String(size))
@@ -42,9 +46,12 @@ public enum AppleMusicCatalog {
         return parts?.url
     }
 
-    public static func artistURL(storefront: String, id: String) -> URL? {
+    /// An artist's catalogue page. `withBio` also asks for the About text Apple Music shows,
+    /// which isn't sent unless requested.
+    public static func artistURL(storefront: String, id: String, withBio: Bool = true) -> URL? {
         var parts = URLComponents(string: "https://api.music.apple.com/v1/catalog/")
         parts?.path += storefront + "/artists/" + id
+        if withBio { parts?.queryItems = [URLQueryItem(name: "extend", value: "artistBio")] }
         return parts?.url
     }
 
@@ -72,6 +79,7 @@ public enum AppleMusicCatalog {
             struct Notes: Decodable { let standard: String?; let short: String? }
             let name: String?
             let artwork: Artwork?
+            let artistBio: String?
             let editorialNotes: Notes?
         }
         let id: String?
@@ -81,7 +89,8 @@ public enum AppleMusicCatalog {
             let notes = attributes?.editorialNotes
             return AppleMusicArtistRecord(
                 id: id, name: name, artworkTemplate: attributes?.artwork?.url,
-                biography: ArtistProfileText.plain(notes?.standard) ?? ArtistProfileText.plain(notes?.short))
+                biography: ArtistProfileText.plain(attributes?.artistBio) ?? ArtistProfileText.plain(notes?.standard)
+                    ?? ArtistProfileText.plain(notes?.short))
         }
     }
 }

@@ -63,6 +63,12 @@ final class AppleMusicCatalogTests: XCTestCase {
         XCTAssertNil(try AppleMusicCatalog.bestArtist(inSearch: data, name: "Other"))
         XCTAssertNil(try AppleMusicCatalog.bestArtist(inSearch: Data(#"{"results":{}}"#.utf8), name: "Solo"))
     }
+    func testArtistBioIsPreferredOverEditorialNotes() throws {
+        let data = Data(
+            #"{"data":[{"id":"5","attributes":{"name":"A","artistBio":"<b>Full</b> bio.","editorialNotes":{"standard":"Notes."}}}]}"#
+                .utf8)
+        XCTAssertEqual(try AppleMusicCatalog.artist(inResource: data)?.biography, "Full bio.")
+    }
     func testArtistResourceUsesShortNotesWhenThatIsAllThereIs() throws {
         let data = Data(
             #"{"data":[{"id":"5","attributes":{"name":"A","artwork":{"url":"https://x.mzstatic.com/{w}x{h}{c}.{f}"},"editorialNotes":{"short":"One line."}}}]}"#
@@ -79,6 +85,9 @@ final class AppleMusicCatalogTests: XCTestCase {
         )
         XCTAssertEqual(
             AppleMusicCatalog.artistURL(storefront: "us", id: "42")?.absoluteString,
+            "https://api.music.apple.com/v1/catalog/us/artists/42?extend=artistBio")
+        XCTAssertEqual(
+            AppleMusicCatalog.artistURL(storefront: "us", id: "42", withBio: false)?.absoluteString,
             "https://api.music.apple.com/v1/catalog/us/artists/42")
     }
 }

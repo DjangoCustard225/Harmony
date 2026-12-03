@@ -12,7 +12,7 @@ final class ArtistProfileStore {
         let fetched: Date
         let providerVersion: Int?
     }
-    private static let providerVersion = 5
+    private static let providerVersion = 6
     private var entries: [String: Entry] = [:]
     private var errors: [String: String] = [:]
     private(set) var revision = UUID()
