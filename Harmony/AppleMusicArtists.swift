@@ -14,23 +14,22 @@ enum AppleMusicArtists {
         }
     }
 
+    /// Reads the catalogue API's JSON directly, which always carries the photo as a web address
+    /// and the editorial notes. MusicKit signs the requests.
     static func profile(named name: String) async throws -> ArtistProfile? {
         let key = ArtistProfileText.normalized(name)
         guard !key.isEmpty, key != "unknown artist" else { return nil }
-        var request = MusicCatalogSearchRequest(term: name, types: [MusicKit.Artist.self])
-        request.limit = 25
-        let response = try await request.response()
-        // Search ranks by relevance, so the first exact name is the best-known artist with it.
-        guard let artist = response.artists.first(where: { ArtistProfileText.normalized($0.name) == key }) else {
-            return nil
+        let storefront = try await MusicDataRequest.currentCountryCode
+        guard let searchURL = AppleMusicCatalog.searchURL(storefront: storefront, term: name) else { return nil }
+        let search = try await MusicDataRequest(urlRequest: URLRequest(url: searchURL)).response()
+        guard var record = try AppleMusicCatalog.bestArtist(inSearch: search.data, name: name) else { return nil }
+        // Search results can leave out attributes; the artist's own page has them all.
+        if record.biography == nil || record.artworkTemplate == nil,
+            let url = AppleMusicCatalog.artistURL(storefront: storefront, id: record.id)
+        {
+            let full = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response()
+            if let detailed = try AppleMusicCatalog.artist(inResource: full.data) { record = detailed }
         }
-        let credit = ArtistProfileCredit(name: "Apple Music")
-        let notes = artist.editorialNotes
-        let biography = ArtistProfileText.plain(notes?.standard) ?? ArtistProfileText.plain(notes?.short)
-        let photo = artist.artwork?.url(width: 1200, height: 1200).flatMap { $0.scheme == "https" ? $0 : nil }
-        let profile = ArtistProfile(
-            name: artist.name, biography: biography, biographyCredit: biography == nil ? nil : credit,
-            photoURL: photo, photoCredit: photo == nil ? nil : credit)
-        return profile.hasContent ? profile : nil
+        return record.profile
     }
 }
