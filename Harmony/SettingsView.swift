@@ -45,8 +45,6 @@ struct SettingsView: View {
 
             Section {
                 Toggle("Fetch artist info", isOn: $artistDetails).tint(theme.switchTint)
-            } footer: {
-                Text("Shows artist photos from Apple Music and bios from Wikipedia. Only artist names are sent.")
             }.listRowBackground(theme.surface)
         }
         .listSectionSpacing(.compact).navigationTitle("Settings").pageBackground()

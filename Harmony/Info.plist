@@ -39,8 +39,6 @@
 	<array>
 		<integer>1</integer>
 	</array>
-	<key>NSAppleMusicUsageDescription</key>
-	<string>Harmony looks up artists on Apple Music to show their photos and bios. Your music stays on your iPhone.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
