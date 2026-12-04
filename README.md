@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  <a href="https://testflight.apple.com/join/Bq62DwAp">
+  <a href="https://apps.apple.com/app/id6833773273">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/testflight-dark.svg">
-      <img src="docs/testflight-light.svg" height="52" alt="Join the beta on TestFlight">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/app-store-dark.svg">
+      <img src="docs/app-store-light.svg" height="52" alt="Download on the App Store">
     </picture>
   </a>
 </p>
