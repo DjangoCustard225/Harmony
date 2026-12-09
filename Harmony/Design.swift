@@ -223,23 +223,15 @@ enum SongSummary {
 
 extension View {
     /// The shared look of album, playlist and artist pages: full-bleed artwork under a clear bar.
-    /// Album and playlist pages are filled with their cover's colour, so they stay dark in light
-    /// mode; the artist page fades into the page background and follows the appearance setting.
-    func artworkPage(alwaysDark: Bool = true) -> some View {
+    func artworkPage() -> some View {
         ignoresSafeArea(.container, edges: .top)
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .pageBackground()
             .modifier(ArtworkScrollEdges())
             .tint(.primary)
             .toolbarBackground(.hidden, for: .navigationBar)
-            .modifier(DarkScheme(enabled: alwaysDark))
-    }
-}
-
-private struct DarkScheme: ViewModifier {
-    let enabled: Bool
-    func body(content: Content) -> some View {
-        if enabled { content.environment(\.colorScheme, .dark) } else { content }
+            // Filled with a colour from the artwork, so these pages stay dark in light mode.
+            .environment(\.colorScheme, .dark)
     }
 }
 
