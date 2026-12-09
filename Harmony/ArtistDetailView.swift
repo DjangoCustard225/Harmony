@@ -54,7 +54,7 @@ struct ArtistDetailView: View {
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
         .scrollIndicators(.never)
-        .artworkPage()
+        .artworkPage(alwaysDark: false)
         .toolbar {
             if !albums.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -62,7 +62,7 @@ struct ArtistDetailView: View {
                         SongCollectionActions(songs: store.songs(by: artist))
                         Button("Artist Info", systemImage: "info.circle") { showingInfo = true }
                     } label: {
-                        Image(systemName: "ellipsis").foregroundStyle(.white)
+                        Image(systemName: "ellipsis").foregroundStyle(.primary)
                     }
                     .accessibilityLabel("Artist actions")
                 }

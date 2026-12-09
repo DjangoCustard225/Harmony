@@ -162,6 +162,7 @@ struct SongCollectionActions: View {
 /// shuffle button, a wide white Play button and a round `trailing` button, all Liquid Glass.
 struct PlaybackButtons<Trailing: View>: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
     let songs: [Song]
     /// The round button on the right, such as a `FavoriteButton`.
     @ViewBuilder var trailing: Trailing
@@ -179,12 +180,14 @@ struct PlaybackButtons<Trailing: View>: View {
                     Button {
                         store.player.play(songs)
                     } label: {
+                        // White on dark pages, black on light ones.
+                        let light = colorScheme == .light
                         Label("Play", systemImage: "play.fill")
-                            .font(.headline).foregroundStyle(.black)
+                            .font(.headline).foregroundStyle(light ? .white : .black)
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .frame(width: 160, height: GlassCircle.side)
                             .contentShape(.capsule)
-                            .glassEffect(.regular.tint(.white).interactive(), in: .capsule)
+                            .glassEffect(.regular.tint(light ? .black : .white).interactive(), in: .capsule)
                     }
                 }
                 // Nothing to play yet; the trailing button stays available, for example on an empty playlist.
@@ -202,7 +205,7 @@ struct GlassCircle: View {
     static let side: CGFloat = 52
     let symbol: String
     var body: some View {
-        Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(.white)
+        Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(.primary)
             .frame(width: Self.side, height: Self.side)
             .contentShape(.circle)
             .glassEffect(.regular.interactive(), in: .circle)
@@ -220,15 +223,23 @@ enum SongSummary {
 
 extension View {
     /// The shared look of album, playlist and artist pages: full-bleed artwork under a clear bar.
-    func artworkPage() -> some View {
+    /// Album and playlist pages are filled with their cover's colour, so they stay dark in light
+    /// mode; the artist page fades into the page background and follows the appearance setting.
+    func artworkPage(alwaysDark: Bool = true) -> some View {
         ignoresSafeArea(.container, edges: .top)
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .pageBackground()
             .modifier(ArtworkScrollEdges())
-            .tint(.white)
+            .tint(.primary)
             .toolbarBackground(.hidden, for: .navigationBar)
-            // Drawn over artwork and cover colours, so these pages stay dark in light mode.
-            .environment(\.colorScheme, .dark)
+            .modifier(DarkScheme(enabled: alwaysDark))
+    }
+}
+
+private struct DarkScheme: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled { content.environment(\.colorScheme, .dark) } else { content }
     }
 }
 
