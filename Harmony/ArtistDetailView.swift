@@ -9,15 +9,13 @@ struct ArtistDetailView: View {
     @State private var loading = true
     @State private var showsAbout = false
     @State private var showingInfo = false
-    /// Taken from the photo's edges, as album pages take their cover's colour.
-    @State private var pageColor: Color?
     private var profile: ArtistProfile? { enabled ? store.artistProfiles.cached(artist) : nil }
 
     var body: some View {
         let albums = store.albums.filter { $0.artistId == artist.id }
         ScrollView {
             VStack(spacing: 0) {
-                ArtworkHeaderView(id: nil, artist: artist, fade: pageColor ?? .black)
+                ArtworkHeaderView(id: nil, artist: artist)
                 VStack(alignment: .leading, spacing: 24) {
                     Text(artist.name).font(.title2.weight(.bold))
                         .multilineTextAlignment(.center).frame(maxWidth: .infinity)
@@ -56,9 +54,7 @@ struct ArtistDetailView: View {
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
         .scrollIndicators(.never)
-        .environment(\.appTheme, theme.onCoverColor)
-        .background { (pageColor ?? .black).ignoresSafeArea() }
-        .artworkPage()
+        .artworkPage(alwaysDark: false)
         .toolbar {
             if !albums.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -66,14 +62,13 @@ struct ArtistDetailView: View {
                         SongCollectionActions(songs: store.songs(by: artist))
                         Button("Artist Info", systemImage: "info.circle") { showingInfo = true }
                     } label: {
-                        Image(systemName: "ellipsis").foregroundStyle(.white)
+                        Image(systemName: "ellipsis").foregroundStyle(.primary)
                     }
                     .accessibilityLabel("Artist actions")
                 }
             }
         }
         .task(id: "\(artist.id):\(enabled)") { await load() }
-        .task(id: "\(artist.id):\(enabled):\(store.artistProfiles.revision)") { await loadColor() }
         .sheet(isPresented: $showingInfo) {
             let songs = store.songs(by: artist)
             let genres = Set(albums.compactMap(\.genre)).sorted().joined(separator: ", ")
@@ -89,18 +84,6 @@ struct ArtistDetailView: View {
             }
         }
     }
-    private func loadColor() async {
-        guard enabled, let profile = await store.artistProfiles.load(artist),
-            let image = await store.artistProfiles.photo(profile, size: 600)
-        else {
-            pageColor = nil
-            return
-        }
-        let value = await Task.detached(priority: .userInitiated) { CoverColor.page(from: image) }.value
-        guard !Task.isCancelled else { return }
-        withAnimation(.easeOut(duration: 0.25)) { pageColor = value }
-    }
-
     private func load(force: Bool = false) async {
         loading = true
         defer { loading = false }

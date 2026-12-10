@@ -8,11 +8,8 @@ struct ArtworkHeaderView: View {
     var artist: Artist? = nil
     /// Cover IDs for a split cover, used instead of `id` when there are at least two.
     var mosaic: [String] = []
-    /// The colour the artwork fades into; the page background by default.
-    var fade: Color? = nil
 
     var body: some View {
-        let fade = fade ?? theme.background
         GeometryReader { proxy in
             let width = proxy.size.width
             let pull = max(0, proxy.frame(in: .scrollView(axis: .vertical)).minY)
@@ -52,9 +49,9 @@ struct ArtworkHeaderView: View {
                     stops: [
                         .init(color: .clear, location: 0),
                         .init(color: .clear, location: 0.48),
-                        .init(color: fade.opacity(0.15), location: 0.65),
-                        .init(color: fade.opacity(0.7), location: 0.85),
-                        .init(color: fade, location: 1),
+                        .init(color: theme.background.opacity(0.15), location: 0.65),
+                        .init(color: theme.background.opacity(0.7), location: 0.85),
+                        .init(color: theme.background, location: 1),
                     ],
                     startPoint: .top, endPoint: .bottom
                 )
