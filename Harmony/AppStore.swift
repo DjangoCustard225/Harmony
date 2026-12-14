@@ -5,6 +5,9 @@ import HarmonyCore
 @MainActor
 @Observable
 final class AppStore {
+    /// One store for the phone's window and the car's screen; either can open first.
+    static let shared = AppStore()
+
     private(set) var library: LocalMusicLibrary?
     private(set) var sessionID = UUID()
     private(set) var albums: [Album] = []

@@ -97,7 +97,22 @@ jobs:
             echo "::warning::Signed archive failed; retrying unsigned and signing during export."
             rm -rf build/Harmony.xcarchive
             archive CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/logs/archive-unsigned.log
+            # An unsigned build carries no entitlements and the export keeps only those it finds,
+            # so sign it ad hoc with them first.
+            codesign --force --sign - --entitlements Harmony.entitlements \
+              build/Harmony.xcarchive/Products/Applications/Harmony.app
           fi
+          # Export a copy first: an upload without the CarPlay entitlement would look fine but not work.
+          sed 's|<string>upload</string>|<string>export</string>|' build/ExportOptions.plist > build/CheckOptions.plist
+          xcodebuild -exportArchive -archivePath build/Harmony.xcarchive \
+            -exportPath build/check -exportOptionsPlist build/CheckOptions.plist "${AUTH[@]}" \
+            2>&1 | tee build/logs/check.log
+          unzip -q build/check/*.ipa -d build/check/unpacked
+          codesign -d --entitlements - --xml build/check/unpacked/Payload/Harmony.app > build/logs/entitlements.plist
+          grep -q "com.apple.developer.carplay-audio" build/logs/entitlements.plist || {
+            echo "::error::The signed app is missing the CarPlay entitlement."
+            exit 1
+          }
           xcodebuild -exportArchive -archivePath build/Harmony.xcarchive \
             -exportPath build/export -exportOptionsPlist build/ExportOptions.plist "${AUTH[@]}" \
             2>&1 | tee build/logs/export.log

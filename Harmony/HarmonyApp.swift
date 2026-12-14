@@ -3,7 +3,7 @@ import HarmonyCore
 
 @main
 struct HarmonyApp: App {
-    @State private var store = AppStore()
+    @State private var store = AppStore.shared
     @AppStorage("appearance") private var appearance = AppearanceMode.dark
 
     /// The tab bar's glass turns dark over dark pages by itself, fading as they slide under it. A
