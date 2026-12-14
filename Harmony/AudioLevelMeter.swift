@@ -1,10 +1,9 @@
 import AVFoundation
 import Accelerate
-import MediaToolbox
 import os
 
 /// Measures the playing audio in five frequency bands, from bass to treble, for the visualizer.
-/// Audio arrives on Core Audio's thread through a processing tap; views read the latest levels.
+/// Audio arrives on Core Audio's thread from a tap on the engine's output; views read the latest levels.
 /// Everything that changes is behind `state`'s lock, and the FFT setup is only used inside it.
 final class AudioLevelMeter: @unchecked Sendable {
     static let bands = 5
@@ -32,34 +31,9 @@ final class AudioLevelMeter: @unchecked Sendable {
         state.withLock { $0.levels = [Float](repeating: 0, count: Self.bands) }
     }
 
-    /// An audio mix that feeds `track`'s audio to the meter without changing what's heard.
-    func audioMix(for track: AVAssetTrack) -> AVAudioMix? {
-        var callbacks = MTAudioProcessingTapCallbacks(
-            version: kMTAudioProcessingTapCallbacksVersion_0,
-            clientInfo: UnsafeMutableRawPointer(Unmanaged.passRetained(self).toOpaque()),
-            init: { _, clientInfo, storage in storage.pointee = clientInfo },
-            finalize: { tap in
-                Unmanaged<AudioLevelMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
-            },
-            prepare: nil, unprepare: nil,
-            process: { tap, frames, _, buffers, framesOut, flagsOut in
-                guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, nil, framesOut) == noErr
-                else { return }
-                let meter = Unmanaged<AudioLevelMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap))
-                    .takeUnretainedValue()
-                meter.consume(UnsafeMutableAudioBufferListPointer(buffers), frames: Int(framesOut.pointee))
-            })
-        var tap: MTAudioProcessingTap?
-        guard
-            MTAudioProcessingTapCreate(
-                kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
-                == noErr, let tap
-        else { return nil }
-        let parameters = AVMutableAudioMixInputParameters(track: track)
-        parameters.audioTapProcessor = tap
-        let mix = AVMutableAudioMix()
-        mix.inputParameters = [parameters]
-        return mix
+    /// Analyses audio from the engine's output.
+    func consume(_ buffer: AVAudioPCMBuffer) {
+        consume(UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList), frames: Int(buffer.frameLength))
     }
 
     /// Mixes the channels to mono and analyses each full block of samples. The player hands the

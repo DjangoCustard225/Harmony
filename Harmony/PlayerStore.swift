@@ -22,6 +22,8 @@ final class PlayerStore: ObservableObject {
     @Published private(set) var queue = PlaybackQueue() {
         didSet {
             interface.queue = queue
+            // Shuffle, repeat and edits to Up Next can change which song comes next.
+            refreshPreload()
         }
     }
     @Published private(set) var isPlaying = false {
@@ -42,15 +44,17 @@ final class PlayerStore: ObservableObject {
             if interface.expanded != expanded { interface.expanded = expanded }
         }
     }
-    private let player = AVPlayer()
+    /// Plays the current song and, with gapless playback on, runs straight into the next one.
+    private var player: GaplessAudioPlayer!
+    /// The song the player has loaded, so a stale load isn't mistaken for the current one.
+    private var loadedSongID: String?
+    static let gaplessKey = "gaplessPlayback"
+    private var gaplessEnabled: Bool { UserDefaults.standard.object(forKey: Self.gaplessKey) as? Bool ?? true }
     private var library: LocalMusicLibrary?
-    private var periodic: Any?
-    private var timeControlObservation: NSKeyValueObservation?
-    private var itemStatusObservation: NSKeyValueObservation?
+    private var clock: Timer?
     private var notifications: [NSObjectProtocol] = []
     private var remoteCommands: RemotePlaybackCommands?
     private var artworkTask: Task<Void, Never>?
-    private var assetTimingTask: Task<Void, Never>?
     private let artwork: ArtworkCache
     private var mediaArtwork: MPMediaItemArtwork?
     private var artworkRevision: UUID?
@@ -59,72 +63,49 @@ final class PlayerStore: ObservableObject {
     private var resumeAfterInterruption = false
     private var wantsPlayback = false
     private var atEnd = false
-    private var endDuringSeek = false
-    /// A position to restore once the next item is ready, used when a queued copy is swapped.
-    private var pendingStart: Double?
     var current: Song? { queue.current }
 
     init(artwork: ArtworkCache) {
         self.artwork = artwork
+        player = GaplessAudioPlayer(meter: interface.levels) { [weak self] event in self?.handle(event) }
         configurePlayerObservation()
         configureAudioObservation()
         remoteCommands = RemotePlaybackCommands(player: self)
     }
 
     private func configurePlayerObservation() {
-        periodic = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main
-        ) { [weak self] _ in
-            // This callback is delivered on main. Read the current item/time now rather than
-            // enqueueing a captured timestamp that may belong to an earlier seek or track.
+        let clock = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        timeControlObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) {
-            [weak self] player, _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let playing = player.timeControlStatus == .playing
-                let buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
-                if self.isPlaying != playing { self.isPlaying = playing }
-                if self.buffering != buffering { self.buffering = buffering }
-                self.tick()
-                self.updateNowPlaying()
-            }
+        // Common modes keep the time moving while a list scrolls.
+        RunLoop.main.add(clock, forMode: .common)
+        self.clock = clock
+        notifications.append(
+            NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main
+            ) { [weak self] _ in
+                // A new route or hardware format stops the engine; carry on from the same place.
+                Task { @MainActor in
+                    guard let self, self.loadedSongID != nil else { return }
+                    do { try self.player.recover() } catch { self.fail("Audio playback stopped. Try again.") }
+                    self.syncPlaying()
+                }
+            })
+    }
+
+    private func handle(_ event: GaplessAudioPlayer.Event) {
+        switch event {
+        case .advanced(let id): advanced(to: id)
+        case .ended: didReachEnd()
         }
-        notifications.append(
-            NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main
-            ) { [weak self] event in
-                Task { @MainActor in
-                    guard let self, let item = event.object as? AVPlayerItem, item === self.player.currentItem else {
-                        return
-                    }
-                    self.didReachEnd(item)
-                }
-            })
-        notifications.append(
-            NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.timeJumpedNotification, object: nil, queue: .main
-            ) { [weak self] event in
-                Task { @MainActor in
-                    guard let self, let item = event.object as? AVPlayerItem, item === self.player.currentItem,
-                        self.timeline.pendingSeek == nil
-                    else { return }
-                    self.tick()
-                    self.updateNowPlaying(force: true)
-                }
-            })
-        notifications.append(
-            NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main
-            ) { [weak self] event in
-                Task { @MainActor in
-                    guard let self, let item = event.object as? AVPlayerItem, item === self.player.currentItem else {
-                        return
-                    }
-                    self.fail("Playback was interrupted. Try this track again.")
-                }
-            })
+    }
+
+    /// Mirrors the player's state into `isPlaying` and the lock screen.
+    private func syncPlaying() {
+        let playing = player.isPlaying
+        if isPlaying != playing { isPlaying = playing }
+        tick()
+        updateNowPlaying()
     }
 
     private func configureAudioObservation() {
@@ -142,6 +123,7 @@ final class PlayerStore: ObservableObject {
                     self.resumeAfterInterruption = self.resumeAfterInterruption || self.wantsPlayback
                     self.wantsPlayback = false
                     self.player.pause()
+                    self.syncPlaying()
                 }
             })
         notifications.append(
@@ -220,12 +202,11 @@ final class PlayerStore: ObservableObject {
         wantsPlayback = false
         resumeAfterInterruption = false
         player.pause()
-        tick()
-        updateNowPlaying()
+        syncPlaying()
     }
     func resume() {
         guard current != nil else { return }
-        if error != nil {
+        if error != nil || loadedSongID != current?.id {
             loadCurrent()
             return
         }
@@ -234,38 +215,23 @@ final class PlayerStore: ObservableObject {
             resumeAfterInterruption = false
             if atEnd { seek(0) }
             wantsPlayback = true
-            player.play()
-            updateNowPlaying()
+            try player.play()
+            syncPlaying()
         } catch { fail("Audio playback could not start. Try again.") }
     }
 
     func retry() { loadCurrent() }
     func seek(_ seconds: Double) {
-        guard let item = player.currentItem, item.status == .readyToPlay else { return }
-        refreshTiming(for: item)
-        guard canSeek else { return }
+        guard canSeek, loadedSongID != nil else { return }
         guard let request = timeline.beginSeek(to: seconds) else { return }
-        let playbackID = playbackID
         atEnd = false
-        endDuringSeek = false
+        player.seek(to: request.target)
+        // A seek into a finished song plays on if playback was wanted.
+        if wantsPlayback && !player.isPlaying { try? player.play() }
+        timeline.completeSeek(request, at: player.timing?.elapsed ?? request.target)
         publishTimeline()
-        // Mark the new request before cancelling: cancellation can immediately complete an old seek.
-        item.cancelPendingSeeks()
-        player.seek(
-            to: CMTime(seconds: request.target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero
-        ) { [weak self, weak item] finished in
-            Task { @MainActor in
-                guard let self, let item, self.playbackID == playbackID, self.player.currentItem === item,
-                    self.timeline.completeSeek(request, at: item.currentTime().seconds)
-                else { return }
-                self.publishTimeline()
-                self.updateNowPlaying()
-                let reachedEnd = self.endDuringSeek
-                self.endDuringSeek = false
-                if finished && reachedEnd { self.didReachEnd(item) }
-            }
-        }
-        updateNowPlaying()
+        syncPlaying()
+        updateNowPlaying(force: true)
     }
 
     func previous() {
@@ -314,12 +280,9 @@ final class PlayerStore: ObservableObject {
         wantsPlayback = false
         resumeAfterInterruption = false
         atEnd = false
-        endDuringSeek = false
-        pendingStart = nil
         canSeek = false
-        player.currentItem?.cancelPendingSeeks()
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        player.stop()
+        loadedSongID = nil
         cancelItemWork()
         mediaArtwork = nil
         artworkRevision = nil
@@ -336,9 +299,6 @@ final class PlayerStore: ObservableObject {
     }
 
     private func cancelItemWork() {
-        itemStatusObservation = nil
-        assetTimingTask?.cancel()
-        assetTimingTask = nil
         artworkTask?.cancel()
         artworkTask = nil
     }
@@ -360,44 +320,26 @@ final class PlayerStore: ObservableObject {
         resumeAfterInterruption = false
         wantsPlayback = false
         atEnd = false
-        endDuringSeek = false
-        pendingStart = start > 0 ? start : nil
         mediaArtwork = nil
         artworkRevision = nil
         cancelItemWork()
-        player.currentItem?.cancelPendingSeeks()
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        player.stop()
+        loadedSongID = nil
         do {
-            // Leave other apps' audio alone when the new item starts paused.
+            // Leave other apps' audio alone when the song starts paused.
             if autoplay { try activateAudio() }
-            let asset = AVURLAsset(
-                url: try library.fileURL(song.id),
-                options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-            let item = AVPlayerItem(asset: asset)
-            itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-                Task { @MainActor in
-                    guard let self, self.playbackID == playbackID, self.player.currentItem === item else { return }
-                    self.refreshTiming(for: item)
-                    if item.status == .readyToPlay, let start = self.pendingStart {
-                        // Start only after restoring the position, so the beginning isn't heard.
-                        self.pendingStart = nil
-                        self.seek(start)
-                        if self.wantsPlayback { self.player.play() }
-                    }
-                    if item.status == .failed {
-                        self.fail(
-                            "This audio format could not be played. Import a supported file and try again."
-                        )
-                    }
-                }
+            let url = try library.fileURL(song.id)
+            do { try player.load(id: song.id, url: url, at: start) } catch {
+                return fail("This audio format could not be played. Import a supported file and try again.")
             }
-            player.replaceCurrentItem(with: item)
+            loadedSongID = song.id
+            canSeek = true
+            refreshTiming()
             wantsPlayback = autoplay
-            if autoplay && pendingStart == nil { player.play() }
-            updateNowPlaying()
-            loadPreciseTiming(asset: asset, item: item, playbackID: playbackID)
-            meterAudio(of: asset, item: item)
+            if autoplay { try player.play() }
+            syncPlaying()
+            interface.levels.reset()
+            refreshPreload()
             if let id = song.coverArt {
                 loadArtwork(id: id, library: library, playbackID: playbackID)
             }
@@ -415,29 +357,39 @@ final class PlayerStore: ObservableObject {
         } catch { fail("Playback could not start. Check that the imported file is still available.") }
     }
 
-    /// Feeds the item's audio to the visualizer. It's set once the audio track has loaded, which
-    /// doesn't interrupt playback.
-    private func meterAudio(of asset: AVAsset, item: AVPlayerItem) {
-        let meter = interface.levels
-        meter.reset()
-        Task { [weak item] in
-            guard let track = try? await asset.loadTracks(withMediaType: .audio).first, let item else { return }
-            item.audioMix = meter.audioMix(for: track)
-        }
+    /// Queues the song that would play next to follow the current one without a gap, or takes
+    /// it out when that changes. Without one the player stops at the end and `didReachEnd`
+    /// starts the next song itself.
+    func refreshPreload() {
+        guard let loadedSongID, loadedSongID == current?.id else { return }
+        var lookahead = queue
+        let next = gaplessEnabled && error == nil && lookahead.advance(automatic: true) ? lookahead.current : nil
+        let url = next.flatMap { try? library?.fileURL($0.id) }
+        player.setNext(id: url == nil ? nil : next?.id, url: url)
     }
 
-    private func loadPreciseTiming(asset: AVAsset, item: AVPlayerItem, playbackID: UUID) {
-        assetTimingTask = Task { [weak self, weak item] in
-            do {
-                let (duration, precise) = try await asset.load(.duration, .providesPreciseDurationAndTiming)
-                guard !Task.isCancelled, precise, let self, let item,
-                    self.playbackID == playbackID, self.player.currentItem === item
-                else { return }
-                self.timeline.updatePreciseDuration(duration.seconds)
-                self.refreshTiming(for: item)
-                self.tick()
-                self.updateNowPlaying()
-            } catch { /* Library duration remains available when precise timing cannot load. */  }
+    /// The player ran straight into the queued song: the queue moves on to match, without
+    /// touching the audio.
+    private func advanced(to id: String) {
+        var lookahead = queue
+        guard lookahead.advance(automatic: true), lookahead.current?.id == id else {
+            // The queue changed under the player; start the song it expects instead.
+            return next(automatic: true)
+        }
+        playbackID = UUID()
+        loadedSongID = id
+        // Queues the song after this one.
+        queue = lookahead
+        timeline.reset(duration: Double(current?.duration ?? 0))
+        atEnd = false
+        mediaArtwork = nil
+        artworkRevision = nil
+        cancelItemWork()
+        refreshTiming()
+        syncPlaying()
+        updateNowPlaying(force: true)
+        if let id = current?.coverArt, let library {
+            loadArtwork(id: id, library: library, playbackID: playbackID)
         }
     }
 
@@ -454,18 +406,16 @@ final class PlayerStore: ObservableObject {
     }
 
     private func tick() {
-        guard current != nil, let item = player.currentItem, item.status == .readyToPlay else { return }
-        refreshTiming(for: item)
-        guard timeline.tick(at: item.currentTime().seconds) else {
-            return
-        }
+        guard current != nil, let timing = player.timing else { return }
+        refreshTiming(duration: timing.duration)
+        guard timeline.tick(at: timing.elapsed) else { return }
         publishTimeline()
     }
 
-    private func refreshTiming(for item: AVPlayerItem) {
+    private func refreshTiming(duration: Double? = nil) {
         let oldDuration = timeline.duration
-        if item.status == .readyToPlay { timeline.updateAssetDuration(item.duration.seconds) }
-        let available = item.status == .readyToPlay && timeline.duration > 0 && error == nil
+        if let seconds = duration ?? player.timing?.duration { timeline.updatePreciseDuration(seconds) }
+        let available = loadedSongID != nil && timeline.duration > 0 && error == nil
         if canSeek != available { canSeek = available }
         publishTimeline()
         if timeline.duration != oldDuration { updateNowPlaying() }
@@ -479,48 +429,36 @@ final class PlayerStore: ObservableObject {
     private func fail(_ message: String) {
         wantsPlayback = false
         resumeAfterInterruption = false
-        endDuringSeek = false
         if let request = timeline.pendingSeek {
-            timeline.completeSeek(request, at: player.currentTime().seconds)
+            timeline.completeSeek(request, at: player.timing?.elapsed ?? 0)
             publishTimeline()
         }
-        player.currentItem?.cancelPendingSeeks()
         player.pause()
         canSeek = false
         error = message
-        updateNowPlaying()
+        syncPlaying()
     }
 
-    private func didReachEnd(_ item: AVPlayerItem) {
-        guard player.currentItem === item else { return }
-        if timeline.pendingSeek != nil {
-            endDuringSeek = true
-            return
-        }
-        let end = item.duration.seconds
-        let position = item.currentTime().seconds
-        // An end notification queued before a backward seek must not skip the current song.
-        guard !end.isFinite || end <= 0 || position >= end - 0.25 else { return }
+    private func didReachEnd() {
         if wantsPlayback {
             next(automatic: true)
         } else {
             atEnd = true
-            tick()
+            syncPlaying()
         }
     }
 
     private func updateNowPlaying(force: Bool = false) {
         guard let song = current else { return }
         let rate: Float =
-            timeline.pendingSeek == nil && error == nil && wantsPlayback && player.timeControlStatus == .playing
-            ? player.rate : 0
+            timeline.pendingSeek == nil && error == nil && wantsPlayback && isPlaying ? 1 : 0
         let state = NowPlayingPublication.State(
             playbackID: playbackID, duration: duration, rate: rate,
             artworkRevision: artworkRevision, seekID: timeline.pendingSeek?.id,
             failed: error != nil)
         guard publication.shouldPublish(state, force: force) else { return }
         // Capture the precise reference time on transport changes rather than the last UI tick.
-        let actualTime = player.currentItem?.currentTime().seconds ?? .nan
+        let actualTime = player.timing?.elapsed ?? .nan
         let position = timeline.pendingSeek == nil && actualTime.isFinite ? max(0, actualTime) : elapsed
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: song.title, MPMediaItemPropertyArtist: song.artistName,
@@ -534,9 +472,8 @@ final class PlayerStore: ObservableObject {
     }
 
     deinit {
-        if let periodic { player.removeTimeObserver(periodic) }
+        clock?.invalidate()
         notifications.forEach { NotificationCenter.default.removeObserver($0) }
         artworkTask?.cancel()
-        assetTimingTask?.cancel()
     }
 }

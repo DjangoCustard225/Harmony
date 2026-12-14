@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(\.appTheme) private var theme
     @AppStorage("artistDetailsEnabled") private var artistDetails = true
     @AppStorage("appearance") private var appearance = AppearanceMode.dark
+    @AppStorage(PlayerStore.gaplessKey) private var gapless = true
 
     var body: some View {
         List {
@@ -49,6 +50,17 @@ struct SettingsView: View {
                     ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden()
+            }.listRowBackground(theme.surface)
+
+            Section {
+                Toggle("Gapless playback", isOn: $gapless).tint(theme.switchTint)
+                    .onChange(of: gapless) { store.player.refreshPreload() }
+            } header: {
+                Text("Playback")
+            } footer: {
+                Text(
+                    "Starts the next song the moment the current one ends, so live and mixed albums play without a pause."
+                )
             }.listRowBackground(theme.surface)
 
             Section {
