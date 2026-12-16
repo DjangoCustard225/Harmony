@@ -32,6 +32,17 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
     public let suffix: String?
     public var artistName: String { nonempty(artist) ?? nonempty(albumArtist) ?? "Unknown artist" }
 
+    /// Whether this song is the one after `previous` on the same album, so the two were made
+    /// to run into each other: the next track, or the first track of the next disc.
+    public func continuesAlbum(from previous: Song) -> Bool {
+        guard let album = nonempty(albumId), album == nonempty(previous.albumId),
+            let track, let previousTrack = previous.track
+        else { return false }
+        let disc = discNumber ?? 1
+        let previousDisc = previous.discNumber ?? 1
+        return (disc == previousDisc && track == previousTrack + 1) || (disc == previousDisc + 1 && track == 1)
+    }
+
     func withAlbumArtistFallback(_ name: String) -> Song {
         guard nonempty(albumArtist) == nil else { return self }
         var song = self

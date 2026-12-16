@@ -50,6 +50,18 @@ final class PlayerStore: ObservableObject {
     private var loadedSongID: String?
     static let gaplessKey = "gaplessPlayback"
     private var gaplessEnabled: Bool { UserDefaults.standard.object(forKey: Self.gaplessKey) as? Bool ?? true }
+    static let crossfadeKey = "crossfadeEnabled"
+    static let crossfadeSecondsKey = "crossfadeSeconds"
+    static let crossfadeRange: ClosedRange<Double> = 1...12
+
+    /// How long `next` should fade in over `song`, or zero for none. The next track of the same
+    /// album was made to follow on directly, so it plays gapless instead.
+    private func crossfade(from song: Song, to next: Song) -> Double {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: Self.crossfadeKey), !next.continuesAlbum(from: song) else { return 0 }
+        let seconds = defaults.object(forKey: Self.crossfadeSecondsKey) as? Double ?? 6
+        return min(max(seconds, Self.crossfadeRange.lowerBound), Self.crossfadeRange.upperBound)
+    }
     private var library: LocalMusicLibrary?
     private var clock: Timer?
     private var notifications: [NSObjectProtocol] = []
@@ -361,11 +373,15 @@ final class PlayerStore: ObservableObject {
     /// it out when that changes. Without one the player stops at the end and `didReachEnd`
     /// starts the next song itself.
     func refreshPreload() {
-        guard let loadedSongID, loadedSongID == current?.id else { return }
+        guard let loadedSongID, let song = current, loadedSongID == song.id else { return }
         var lookahead = queue
-        let next = gaplessEnabled && error == nil && lookahead.advance(automatic: true) ? lookahead.current : nil
+        let following = error == nil && lookahead.advance(automatic: true) ? lookahead.current : nil
+        let fade = following.map { crossfade(from: song, to: $0) } ?? 0
+        // Without gapless or a crossfade, the player stops at the end and the next song starts
+        // normally.
+        let next = fade > 0 || gaplessEnabled ? following : nil
         let url = next.flatMap { try? library?.fileURL($0.id) }
-        player.setNext(id: url == nil ? nil : next?.id, url: url)
+        player.setNext(id: url == nil ? nil : next?.id, url: url, crossfade: fade)
     }
 
     /// The player ran straight into the queued song: the queue moves on to match, without

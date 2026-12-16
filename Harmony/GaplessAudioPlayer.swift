@@ -2,7 +2,8 @@ import AVFoundation
 
 /// Plays songs through one audio engine, reading each file in short chunks onto a single player
 /// node. The next song's chunks follow the current song's last chunk on the same node, so the
-/// two meet sample for sample, with no pause and no click.
+/// two meet sample for sample, with no pause and no click. With a crossfade, the last seconds of
+/// one song are mixed into the first seconds of the next as they're read.
 ///
 /// Engine work happens on a private queue; the player's methods wait for it, so they return
 /// once the change is made. Events arrive on the main actor.
@@ -27,6 +28,14 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         var converter: AVAudioConverter?
         /// The sample rate of the frames this song puts on the node.
         var nodeRate: Double
+        /// Frames read so far, in the node's rate, counted from the start of the song.
+        var produced: AVAudioFramePosition = 0
+        /// How long this song should fade in over the end of the previous one, in node frames.
+        var overlap: AVAudioFramePosition = 0
+        /// The crossfade asked for, before it's shortened to fit short songs.
+        var requestedOverlap: AVAudioFramePosition = 0
+        /// Whether this song began over the end of the previous one and is fading in.
+        var crossfading = false
         private var input: AVAudioPCMBuffer?
 
         init(id: String, url: URL) throws {
@@ -36,6 +45,8 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         }
         var format: AVAudioFormat { file.processingFormat }
         var duration: Double { Double(file.length) / format.sampleRate }
+        /// The song's length in the node's rate.
+        var outLength: AVAudioFramePosition { AVAudioFramePosition(Double(file.length) * nodeRate / format.sampleRate) }
 
         /// Sets the song up to play in `output`, converting its sample rate and channels if need
         /// be. Returns false when it can't.
@@ -46,7 +57,7 @@ final class GaplessAudioPlayer: @unchecked Sendable {
                 return true
             }
             guard let converter = AVAudioConverter(from: format, to: output) else { return false }
-            converter.sampleRateConverterQuality = AVAudioQuality.high.rawValue
+            converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
             self.converter = converter
             return true
         }
@@ -54,10 +65,18 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         func rewind(to frame: AVAudioFramePosition) {
             file.framePosition = frame
             converter?.reset()
+            produced = AVAudioFramePosition(Double(frame) * nodeRate / format.sampleRate)
+            crossfading = false
         }
 
         /// Reads the next chunk, in the node's format. `last` is true once the song is finished.
         func read(into out: AVAudioPCMBuffer) -> Bool {
+            let last = decode(into: out)
+            produced += AVAudioFramePosition(out.frameLength)
+            return last
+        }
+
+        private func decode(into out: AVAudioPCMBuffer) -> Bool {
             out.frameLength = 0
             guard let converter else {
                 do { try file.read(into: out, frameCount: out.frameCapacity) } catch { out.frameLength = 0 }
@@ -96,6 +115,8 @@ final class GaplessAudioPlayer: @unchecked Sendable {
 
     // Everything below is only touched on `queue`.
     private var format: AVAudioFormat?
+    /// The previous song, while its last seconds are mixed under the start of the current one.
+    private var fading: Track?
     /// The playing song first, then the one queued after it.
     private var tracks: [Track] = []
     /// Bumped whenever scheduled chunks are thrown away, so their callbacks are ignored.
@@ -130,13 +151,20 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     /// with nil. A song with another sample rate or channel count is converted as it plays.
     /// Returns false when nothing could be queued; the caller then starts the next song
     /// normally after `ended`.
+    ///
+    /// `crossfade` is how many seconds the two songs overlap; zero plays them gapless.
     @discardableResult
-    func setNext(id: String?, url: URL?) -> Bool {
+    func setNext(id: String?, url: URL?, crossfade: Double = 0) -> Bool {
         queue.sync {
-            guard !tracks.isEmpty, !ended, let format else { return false }
-            if tracks.count > 1, tracks[1].id == id { return true }
+            guard let current = tracks.first, !ended, let format else { return false }
+            let overlap = AVAudioFramePosition(max(0, crossfade) * format.sampleRate)
+            if tracks.count > 1, tracks[1].id == id, tracks[1].requestedOverlap == overlap { return true }
             let next: Track? = id.flatMap { id in url.flatMap { try? Track(id: id, url: $0) } }
-            if let next, !next.configure(output: format) { return replaceNext(with: nil) }
+            guard let next else { return replaceNext(with: nil) }
+            if !next.configure(output: format) { return replaceNext(with: nil) }
+            next.requestedOverlap = overlap
+            // A crossfade never takes more than half of either song.
+            next.overlap = min(overlap, current.outLength / 2, next.outLength / 2)
             return replaceNext(with: next)
         }
     }
@@ -234,6 +262,7 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         inFlight = 0
         lastFrame = 0
         ended = false
+        fading = nil
     }
 
     private func start(_ track: Track, at seconds: Double) {
@@ -246,6 +275,7 @@ final class GaplessAudioPlayer: @unchecked Sendable {
             tracks[1].rewind(to: 0)
             tracks[1].fullyScheduled = false
         }
+        fading = nil
         feed()
     }
 
@@ -273,14 +303,33 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     }
 
     /// Keeps a few chunks waiting on the node, moving on to the queued song when the current
-    /// one has been read to its end.
+    /// one has been read to its end, or to where a crossfade begins.
     private func feed() {
-        while inFlight < Self.ahead, let index = tracks.firstIndex(where: { !$0.fullyScheduled }) {
+        while inFlight < Self.ahead, let index = tracks.firstIndex(where: { !$0.fullyScheduled }), let format {
             let track = tracks[index]
-            guard let format, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.chunk) else {
-                return
+            let next = tracks.indices.contains(index + 1) ? tracks[index + 1] : nil
+            // With a crossfade, the song's chunks stop where the next one starts fading in; the
+            // rest of it is mixed under the next song's first chunks.
+            var capacity = Self.chunk
+            var fadeStart = false
+            if fading == nil, let next, next.overlap > 0 {
+                let left = track.outLength - next.overlap - track.produced
+                if left <= 0 {
+                    next.overlap = 0  // Queued too late to fade: play it gapless.
+                } else if left <= AVAudioFramePosition(Self.chunk) {
+                    capacity = AVAudioFrameCount(left)
+                    fadeStart = true
+                }
             }
-            let last = track.read(into: buffer)
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+            let from = track.produced
+            var last = track.read(into: buffer)
+            if fadeStart, !last, let next {
+                last = true
+                fading = track
+                next.crossfading = true
+            }
+            if track.crossfading, track !== fading { mix(into: buffer, of: track, from: from) }
             if track.nodeStart == nil { track.nodeStart = scheduledFrames }
             if last { track.fullyScheduled = true }
             if buffer.frameLength == 0 {
@@ -298,6 +347,31 @@ final class GaplessAudioPlayer: @unchecked Sendable {
                 self?.queue.async { self?.finished(chunkOf: id, last: last, generation: generation) }
             }
         }
+    }
+
+    /// Fades `track` in over the end of the previous song, which fades out beneath it. Equal-power
+    /// curves keep the loudness steady through the blend.
+    private func mix(into buffer: AVAudioPCMBuffer, of track: Track, from: AVAudioFramePosition) {
+        let overlap = max(1, Double(track.overlap))
+        let frames = Int(buffer.frameLength)
+        guard frames > 0, let channels = buffer.floatChannelData else { return }
+        var under: AVAudioPCMBuffer?
+        if let fading, let format, let tail = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength) {
+            if fading.read(into: tail) || from + AVAudioFramePosition(frames) >= track.overlap { self.fading = nil }
+            under = tail
+        }
+        let tail = under?.floatChannelData
+        let tailFrames = Int(under?.frameLength ?? 0)
+        for frame in 0..<frames {
+            let progress = min(1, Double(from + AVAudioFramePosition(frame)) / overlap)
+            let fadeIn = Float(sin(progress * .pi / 2))
+            let fadeOut = Float(cos(progress * .pi / 2))
+            for channel in 0..<Int(buffer.format.channelCount) {
+                let below = frame < tailFrames ? (tail?[channel][frame] ?? 0) * fadeOut : 0
+                channels[channel][frame] = channels[channel][frame] * fadeIn + below
+            }
+        }
+        if from + AVAudioFramePosition(frames) >= track.overlap { track.crossfading = false }
     }
 
     private func finished(chunkOf id: String, last: Bool, generation: Int) {

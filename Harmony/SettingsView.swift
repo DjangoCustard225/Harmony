@@ -6,6 +6,8 @@ struct SettingsView: View {
     @AppStorage("artistDetailsEnabled") private var artistDetails = true
     @AppStorage("appearance") private var appearance = AppearanceMode.dark
     @AppStorage(PlayerStore.gaplessKey) private var gapless = true
+    @AppStorage(PlayerStore.crossfadeKey) private var crossfade = false
+    @AppStorage(PlayerStore.crossfadeSecondsKey) private var crossfadeSeconds = 6.0
 
     var body: some View {
         List {
@@ -55,11 +57,31 @@ struct SettingsView: View {
             Section {
                 Toggle("Gapless playback", isOn: $gapless).tint(theme.switchTint)
                     .onChange(of: gapless) { store.player.refreshPreload() }
+                Toggle("Crossfade", isOn: $crossfade.animation()).tint(theme.switchTint)
+                    .onChange(of: crossfade) { store.player.refreshPreload() }
+                if crossfade {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Crossfade length")
+                            Spacer()
+                            Text("\(Int(crossfadeSeconds)) s").monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        Slider(value: $crossfadeSeconds, in: PlayerStore.crossfadeRange, step: 1) {
+                            Text("Crossfade length")
+                        } minimumValueLabel: {
+                            Text("1 s").font(.caption).foregroundStyle(.secondary)
+                        } maximumValueLabel: {
+                            Text("12 s").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .onChange(of: crossfadeSeconds) { store.player.refreshPreload() }
+                        .accessibilityValue("\(Int(crossfadeSeconds)) seconds")
+                    }
+                }
             } header: {
                 Text("Playback")
             } footer: {
                 Text(
-                    "Starts the next song the moment the current one ends, so live and mixed albums play without a pause."
+                    "Gapless starts the next song the moment the current one ends. Crossfade blends songs into each other; the next track of the same album still follows on without a fade."
                 )
             }.listRowBackground(theme.surface)
 
