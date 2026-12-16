@@ -19,12 +19,9 @@ struct MusicSearchView: View {
         Group {
             if store.songs.isEmpty {
                 LibraryEmptyState(
-                    title: "Nothing to search", symbol: "magnifyingglass",
-                    message: "Import music to search your albums, artists and tracks.")
+                    title: "Nothing to search", symbol: "magnifyingglass")
             } else if term.isEmpty {
-                ContentUnavailableView(
-                    "Search your library", systemImage: "magnifyingglass",
-                    description: Text("Find albums, artists and tracks."))
+                ContentUnavailableView("Search your library", systemImage: "magnifyingglass")
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {

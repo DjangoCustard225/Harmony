@@ -12,9 +12,7 @@ struct FavoritesView: View {
         let playlists = store.favoritePlaylists
         Group {
             if albums.isEmpty && artists.isEmpty && playlists.isEmpty {
-                ContentUnavailableView(
-                    "No favorites yet", systemImage: "star",
-                    description: Text("Tap the star on an album, artist or playlist to keep it here."))
+                ContentUnavailableView("No favorites yet", systemImage: "star")
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {

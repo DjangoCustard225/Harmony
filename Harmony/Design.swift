@@ -430,7 +430,6 @@ struct LibraryEmptyState: View {
     @Environment(AppStore.self) private var store
     let title: String
     let symbol: String
-    let message: String
     var body: some View {
         if store.library == nil {
             ContentUnavailableView(
@@ -439,8 +438,6 @@ struct LibraryEmptyState: View {
         } else {
             ContentUnavailableView {
                 Label(title, systemImage: symbol)
-            } description: {
-                Text(message)
             } actions: {
                 ImportMusicButton()
             }

@@ -123,11 +123,6 @@ struct PlaylistDetailView: View {
     private var emptyPlaylist: some View {
         ContentUnavailableView {
             Label("No songs yet", systemImage: "music.note")
-        } description: {
-            Text(
-                store.songs.isEmpty
-                    ? "Import music first, then add songs here."
-                    : "Add songs here, or choose Add to Playlist from any song’s menu.")
         } actions: {
             if !store.songs.isEmpty {
                 Button("Add Songs", systemImage: "plus") { addingSongs = true }
@@ -203,9 +198,7 @@ private struct PlaylistSongPicker: View {
         NavigationStack {
             Group {
                 if store.songs.isEmpty {
-                    ContentUnavailableView(
-                        "No songs yet", systemImage: "music.note",
-                        description: Text("Import music in Settings, then add it here."))
+                    ContentUnavailableView("No songs yet", systemImage: "music.note")
                 } else if results.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else {

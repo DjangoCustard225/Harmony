@@ -74,8 +74,6 @@ private struct PlayerQueueView: View {
                         Image(systemName: "music.note.list").font(.title2)
                             .foregroundStyle(theme.secondary).padding(.bottom, 4)
                         Text("Nothing up next").font(.headline)
-                        Text("Choose Play Next or Add to Queue from any song’s menu.")
-                            .font(.subheadline).foregroundStyle(theme.secondary).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityElement(children: .combine)
                 } else {

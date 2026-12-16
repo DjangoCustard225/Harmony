@@ -31,15 +31,10 @@ struct PlaylistsView: View {
         Group {
             if store.library == nil {
                 // Shows the "Library unavailable" state.
-                LibraryEmptyState(title: "No playlists yet", symbol: "music.note.list", message: "")
+                LibraryEmptyState(title: "No playlists yet", symbol: "music.note.list")
             } else if playlists.isEmpty {
                 ContentUnavailableView {
                     Label("No playlists yet", systemImage: "music.note.list")
-                } description: {
-                    Text(
-                        store.songs.isEmpty
-                            ? "Import music, then gather songs into playlists."
-                            : "Create a playlist, then add songs from any song’s menu.")
                 } actions: {
                     Button("New Playlist", systemImage: "plus") { store.newPlaylistRequest = [] }
                         .buttonStyle(.glass).controlSize(.large)

@@ -25,9 +25,7 @@ struct AlbumDetailView: View {
                         }
                     }
                     if current == nil {
-                        ContentUnavailableView(
-                            "Album removed", systemImage: "square.stack",
-                            description: Text("This album is no longer in your library."))
+                        ContentUnavailableView("Album removed", systemImage: "square.stack")
                     } else {
                         trackList(songs, albumArtist: shown.artistName)
                     }

@@ -28,10 +28,7 @@ struct LibraryHomeView: View {
                     // Shown only while a large library is read at launch.
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                 } else if store.recentAlbums.isEmpty {
-                    LibraryEmptyState(
-                        title: "No music yet", symbol: "music.note",
-                        message: "Import songs from Files or link a music folder to start listening."
-                    ).padding(.top, 40)
+                    LibraryEmptyState(title: "No music yet", symbol: "music.note").padding(.top, 40)
                 } else {
                     Text("Recently Added").font(.title2.weight(.bold)).foregroundStyle(.primary)
                         .accessibilityAddTraits(.isHeader)
@@ -164,16 +161,13 @@ struct LibraryView: View {
         switch category {
         case .albums:
             LibraryEmptyState(
-                title: "No albums yet", symbol: "square.stack",
-                message: "Import songs from Files and they’ll appear here, grouped by album.")
+                title: "No albums yet", symbol: "square.stack")
         case .artists:
             LibraryEmptyState(
-                title: "No artists yet", symbol: "person.2",
-                message: "Artists appear here once you import their music.")
+                title: "No artists yet", symbol: "person.2")
         case .songs:
             LibraryEmptyState(
-                title: "No songs yet", symbol: "music.note",
-                message: "Import songs from Files to start listening.")
+                title: "No songs yet", symbol: "music.note")
         }
     }
 }

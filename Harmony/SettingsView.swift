@@ -2,10 +2,19 @@ import SwiftUI
 
 /// The Settings tab: how Harmony looks and plays, and library upkeep.
 struct SettingsView: View {
+    @Environment(\.appTheme) private var theme
+
     var body: some View {
         List {
             AppearanceSettings()
-            PlaybackSettings()
+            Section("Playback") {
+                NavigationLink {
+                    PlaybackSettings()
+                } label: {
+                    Label("Crossfade", systemImage: "play.circle")
+                }
+            }
+            .listRowBackground(theme.surface)
             LibrarySettings()
         }
         .scrollIndicators(.never)
@@ -18,8 +27,8 @@ private struct AppearanceSettings: View {
     @AppStorage("appearance") private var appearance = AppearanceMode.dark
 
     var body: some View {
-        Section {
-            Picker("Appearance", selection: $appearance) {
+        Section("Appearance") {
+            Picker("Theme", selection: $appearance) {
                 ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.menu)
@@ -35,27 +44,32 @@ private struct PlaybackSettings: View {
     @AppStorage(PlayerStore.crossfadeSecondsKey) private var seconds = PlayerStore.defaultCrossfadeSeconds
 
     var body: some View {
-        Section("Playback") {
-            Toggle("Crossfade", isOn: $crossfade.animation()).tint(theme.switchTint)
-                .onChange(of: crossfade) { store.player.refreshPreload() }
-            if crossfade {
-                VStack(alignment: .leading, spacing: 4) {
-                    LabeledContent("Crossfade length") {
-                        Text("\(Int(seconds)) s").monospacedDigit()
+        List {
+            Section {
+                Toggle("Crossfade", isOn: $crossfade.animation()).tint(theme.switchTint)
+                    .onChange(of: crossfade) { store.player.refreshPreload() }
+                if crossfade {
+                    VStack(alignment: .leading, spacing: 4) {
+                        LabeledContent("Crossfade length") {
+                            Text("\(Int(seconds)) s").monospacedDigit()
+                        }
+                        Slider(value: $seconds, in: PlayerStore.crossfadeRange, step: 1) {
+                            Text("Crossfade length")
+                        } minimumValueLabel: {
+                            Text("1 s").font(.caption).foregroundStyle(.secondary)
+                        } maximumValueLabel: {
+                            Text("12 s").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .onChange(of: seconds) { store.player.refreshPreload() }
+                        .accessibilityValue("\(Int(seconds)) seconds")
                     }
-                    Slider(value: $seconds, in: PlayerStore.crossfadeRange, step: 1) {
-                        Text("Crossfade length")
-                    } minimumValueLabel: {
-                        Text("1 s").font(.caption).foregroundStyle(.secondary)
-                    } maximumValueLabel: {
-                        Text("12 s").font(.caption).foregroundStyle(.secondary)
-                    }
-                    .onChange(of: seconds) { store.player.refreshPreload() }
-                    .accessibilityValue("\(Int(seconds)) seconds")
                 }
             }
+            .listRowBackground(theme.surface)
         }
-        .listRowBackground(theme.surface)
+        .scrollIndicators(.never)
+        .navigationTitle("Crossfade").navigationBarTitleDisplayMode(.inline)
+        .pageBackground()
     }
 }
 

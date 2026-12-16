@@ -109,9 +109,7 @@ struct LyricsView: View {
             .animation(lyricAnimation, value: activeLine)
             .padding(.bottom, 32)
         } else {
-            ContentUnavailableView(
-                "No lyrics available", systemImage: "quote.bubble",
-                description: Text("This file has no embedded lyrics."))
+            ContentUnavailableView("No lyrics available", systemImage: "quote.bubble")
         }
     }
 

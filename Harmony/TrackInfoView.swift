@@ -100,9 +100,6 @@ private struct TrackEditView: View {
                     number("Year", $year)
                     number("Track", $trackNumber)
                     number("Disc", $disc)
-                } footer: {
-                    Text(
-                        "Changes are saved in Harmony. The audio file isn’t modified, and Refresh metadata keeps them.")
                 }.listRowBackground(theme.surface)
                 if track.edits != nil || edited != track.tagFields {
                     Section {

@@ -14,19 +14,13 @@ struct BrowseView: View {
             if folders.isEmpty {
                 ContentUnavailableView {
                     Label("No linked folders", systemImage: "folder")
-                } description: {
-                    Text(
-                        "Link a folder, such as your music folder in iCloud Drive, to browse it and play songs from where they are."
-                    )
                 } actions: {
                     Button("Link Folder…", action: link).buttonStyle(.borderedProminent).disabled(store.libraryBusy)
                 }
             } else {
                 List {
-                    Section {
+                    Section("Linked Folders") {
                         ForEach(folders) { LinkedFolderRow(folder: $0, unlinking: $unlinking) }
-                    } footer: {
-                        Text("Songs play from the folder; nothing is copied into Harmony or changed.")
                     }
                     .listRowBackground(theme.surface)
                     if store.importing || store.refreshingLibrary {
@@ -113,12 +107,7 @@ private struct LinkedFolderRow: View {
     }
 
     private func detail(available: Bool) -> String {
-        guard available else { return "Can’t be opened. Tap to reconnect it." }
-        var parts = [counted(store.songCount(inFolder: folder.id), "song")]
-        if let scanned = folder.lastScan {
-            parts.append("scanned \(scanned.formatted(.relative(presentation: .named)))")
-        }
-        return parts.joined(separator: " · ")
+        available ? counted(store.songCount(inFolder: folder.id), "song") : "Tap to reconnect"
     }
 
     private func reconnect() {
@@ -141,9 +130,7 @@ struct FolderBrowserView: View {
         let songs = store.songs(withIDs: listing.songIDs)
         Group {
             if listing.allSongIDs.isEmpty {
-                ContentUnavailableView(
-                    "No songs", systemImage: "folder",
-                    description: Text("Songs added to this folder appear here after the next scan."))
+                ContentUnavailableView("No songs", systemImage: "folder")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {

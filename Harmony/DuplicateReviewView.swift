@@ -107,15 +107,14 @@ struct DuplicateReviewView: View {
             }
         } else if store.songs.isEmpty {
             LibraryEmptyState(
-                title: "No songs to check", symbol: "square.on.square",
-                message: "Import music and Harmony will look for identical copies.")
+                title: "No songs to check", symbol: "square.on.square")
         } else {
             ContentUnavailableView {
                 Label(
                     store.duplicateResult == nil ? "No duplicates" : "All clean",
                     systemImage: "checkmark.circle")
             } description: {
-                Text(cleanDescription)
+                if let result = store.duplicateResult { Text(result) }
             } actions: {
                 if !store.duplicateWarnings.isEmpty {
                     Button(warningsTitle, systemImage: "exclamationmark.circle") { showingWarnings = true }
@@ -123,14 +122,6 @@ struct DuplicateReviewView: View {
                 }
             }
         }
-    }
-
-    private var cleanDescription: String {
-        let unique =
-            store.duplicateWarnings.isEmpty
-            ? "No song in your library has a second copy." : "No song Harmony could read has a second copy."
-        guard let result = store.duplicateResult else { return unique }
-        return result + ".\n" + unique
     }
 
     private var warningsSheet: some View {
@@ -175,8 +166,6 @@ struct DuplicateReviewView: View {
                     }.disabled(store.libraryBusy)
                 } header: {
                     Text("Identical files")
-                } footer: {
-                    Text("Removing all keeps the oldest copy of each song.")
                 }.listRowBackground(theme.surface)
             }
             if !store.similarGroups.isEmpty {
@@ -184,8 +173,6 @@ struct DuplicateReviewView: View {
                     ForEach(store.similarGroups, id: \.first!.id) { group in groupRows(group) }
                 } header: {
                     Text("Possible duplicates")
-                } footer: {
-                    Text("Same title, artist and length in different files. Tap the copies you want to remove.")
                 }.listRowBackground(theme.surface)
             }
             if !store.duplicateWarnings.isEmpty {
