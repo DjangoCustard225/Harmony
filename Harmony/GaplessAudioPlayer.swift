@@ -1,9 +1,14 @@
 import AVFoundation
+import Accelerate
+import os
 
-/// Plays songs through one audio engine, reading each file in short chunks onto a single player
-/// node. The next song's chunks follow the current song's last chunk on the same node, so the
-/// two meet sample for sample, with no pause and no click. With a crossfade, the last seconds of
-/// one song are mixed into the first seconds of the next as they're read.
+/// Plays songs through one audio engine, reading each file in short chunks that a source node
+/// plays one after another. The next song's chunks follow the current song's last chunk, so the
+/// two meet sample for sample, with no pause and no click. Every song is converted to the
+/// output's sample rate, so the engine never restarts between songs; seeks, song changes and
+/// pauses fade over a few milliseconds instead of cutting the sound off. With a crossfade, the last seconds of
+/// one song are mixed into the first seconds of the next as they're read: silence and the tail
+/// of a fade-out are skipped, and the basslines trade places halfway so they never pile up.
 ///
 /// Engine work happens on a private queue; the player's methods wait for it, so they return
 /// once the change is made. Events arrive on the main actor.
@@ -18,6 +23,7 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     /// A song being read onto the node.
     private final class Track {
         let id: String
+        let url: URL
         let file: AVAudioFile
         /// The frame of the file where reading began.
         var startFrame: AVAudioFramePosition = 0
@@ -34,12 +40,27 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         var overlap: AVAudioFramePosition = 0
         /// The crossfade asked for, before it's shortened to fit short songs.
         var requestedOverlap: AVAudioFramePosition = 0
+        /// The crossfade worked out for this song, before a seek may have made it too late.
+        var plannedOverlap: AVAudioFramePosition = 0
+        /// Whether the fade into this song has been fitted to the music at both ends.
+        var planned = false
         /// Whether this song began over the end of the previous one and is fading in.
         var crossfading = false
+        /// `produced` where the fade in began.
+        var fadeOrigin: AVAudioFramePosition = 0
+        /// How the song ends, once it has been measured.
+        var ending: Analysis.Ending?
+        /// Where the song's first sound is, in file frames, once it has been measured.
+        var intro: AVAudioFramePosition?
+        /// Where a crossfade out of the song ends, in file frames.
+        var audibleEnd: AVAudioFramePosition?
+        /// Splits off the bass while the song is in a crossfade, one filter per channel.
+        var lows: [LowPass] = []
         private var input: AVAudioPCMBuffer?
 
         init(id: String, url: URL) throws {
             self.id = id
+            self.url = url
             file = try AVAudioFile(forReading: url)
             nodeRate = file.processingFormat.sampleRate
         }
@@ -47,6 +68,15 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         var duration: Double { Double(file.length) / format.sampleRate }
         /// The song's length in the node's rate.
         var outLength: AVAudioFramePosition { AVAudioFramePosition(Double(file.length) * nodeRate / format.sampleRate) }
+        /// Where a crossfade out of this song ends, in the node's rate.
+        var fadeEnd: AVAudioFramePosition { toNode(audibleEnd ?? file.length) }
+        func toNode(_ frame: AVAudioFramePosition) -> AVAudioFramePosition {
+            AVAudioFramePosition(Double(frame) * nodeRate / format.sampleRate)
+        }
+
+        func resetFilters(channels: AVAudioChannelCount) {
+            lows = (0..<Int(channels)).map { _ in LowPass(cutoff: 180, rate: nodeRate) }
+        }
 
         /// Sets the song up to play in `output`, converting its sample rate and channels if need
         /// be. Returns false when it can't.
@@ -65,7 +95,7 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         func rewind(to frame: AVAudioFramePosition) {
             file.framePosition = frame
             converter?.reset()
-            produced = AVAudioFramePosition(Double(frame) * nodeRate / format.sampleRate)
+            produced = toNode(frame)
             crossfading = false
         }
 
@@ -108,8 +138,13 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     private static let ahead = 4
 
     private let queue = DispatchQueue(label: "app.harmony.music.audio", qos: .userInitiated)
+    /// Measures songs for crossfades away from `queue`, so reading never waits on it.
+    private let analysis = DispatchQueue(label: "app.harmony.music.analysis", qos: .utility)
     private let engine = AVAudioEngine()
-    private let node = AVAudioPlayerNode()
+    private var node: AVAudioSourceNode?
+    private let output = Output()
+    /// Collects played chunks from `output` while playing.
+    private var poller: DispatchSourceTimer?
     private let meter: AudioLevelMeter
     private let onEvent: @MainActor (Event) -> Void
 
@@ -125,13 +160,15 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     private var inFlight = 0
     private var playing = false
     private var ended = false
-    /// The node's sample time when last seen, for reading the position while paused.
-    private var lastFrame: AVAudioFramePosition = 0
+    /// Set when playback jumps: the next chunk is kept short so it's ready at once, and it
+    /// takes over from what's playing with a short crossfade.
+    private var quickStart = false
+    /// Whether the next chunk replaces everything `output` holds.
+    private var replacing = false
 
     init(meter: AudioLevelMeter, onEvent: @escaping @MainActor (Event) -> Void) {
         self.meter = meter
         self.onEvent = onEvent
-        engine.attach(node)
         let mixer = engine.mainMixerNode
         mixer.installTap(onBus: 0, bufferSize: 1024, format: nil) { [meter] buffer, _ in meter.consume(buffer) }
     }
@@ -140,9 +177,11 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     func load(id: String, url: URL, at seconds: Double = 0) throws {
         try queue.sync {
             let track = try Track(id: id, url: url)
+            try connect()
+            guard let format, track.configure(output: format) else { throw CocoaError(.fileReadCorruptFile) }
             discardScheduled()
+            quickStart = true
             tracks = [track]
-            try connect(track.format)
             start(track, at: seconds)
         }
     }
@@ -163,9 +202,10 @@ final class GaplessAudioPlayer: @unchecked Sendable {
             guard let next else { return replaceNext(with: nil) }
             if !next.configure(output: format) { return replaceNext(with: nil) }
             next.requestedOverlap = overlap
-            // A crossfade never takes more than half of either song.
-            next.overlap = min(overlap, current.outLength / 2, next.outLength / 2)
-            return replaceNext(with: next)
+            next.planned = overlap == 0
+            guard replaceNext(with: next) else { return false }
+            if !next.planned { measure(next, after: current) }
+            return true
         }
     }
 
@@ -173,28 +213,32 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         try queue.sync {
             guard !tracks.isEmpty else { return }
             if !engine.isRunning { try engine.start() }
-            try node.playAudio()
+            output.resume()
             playing = true
+            startPolling()
         }
     }
 
     func pause() {
         queue.sync {
-            lastFrame = nodeFrame()
-            node.pause()
-            engine.pause()
+            output.pause()
             playing = false
+            stopPolling()
+            // Let the fade out play before the engine stops.
+            queue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, !self.playing else { return }
+                self.engine.pause()
+            }
         }
     }
 
     func seek(to seconds: Double) {
         queue.sync {
             guard let current = tracks.first else { return }
-            let wasPlaying = playing
             discardScheduled()
             if tracks.count > 1 { tracks[1].nodeStart = nil }
+            quickStart = true
             start(current, at: seconds)
-            if wasPlaying { try? node.playAudio() }
         }
     }
 
@@ -202,9 +246,11 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     func stop() {
         queue.sync {
             discardScheduled()
+            output.clear()
             tracks = []
             engine.stop()
             playing = false
+            stopPolling()
         }
     }
 
@@ -217,14 +263,14 @@ final class GaplessAudioPlayer: @unchecked Sendable {
             let wasPlaying = playing
             discardScheduled()
             format = nil
-            try connect(current.format)
-            _ = current.configure(output: format ?? current.format)
-            if tracks.count > 1, let format, !tracks[1].configure(output: format) { tracks.removeLast() }
+            try connect()
+            guard let format, current.configure(output: format) else { throw CocoaError(.fileReadCorruptFile) }
+            if tracks.count > 1, !tracks[1].configure(output: format) { tracks.removeLast() }
             if tracks.count > 1 { tracks[1].nodeStart = nil }
             start(current, at: position)
             if wasPlaying {
                 try engine.start()
-                try node.playAudio()
+                output.resume()
             }
         }
     }
@@ -245,24 +291,54 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         a.sampleRate == b.sampleRate && a.channelCount == b.channelCount
     }
 
-    private func connect(_ trackFormat: AVAudioFormat) throws {
-        if let format, Self.compatible(format, trackFormat) { return }
-        // A running engine keeps the old format; it restarts on the next `play`.
+    /// Sets the engine up to play at the output's sample rate, in stereo, unless it already does.
+    private func connect() throws {
+        let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        guard let wanted = AVAudioFormat(standardFormatWithSampleRate: rate > 0 ? rate : 48_000, channels: 2) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        if let format, node != nil, Self.compatible(format, wanted) { return }
         engine.stop()
-        engine.disconnectNodeOutput(node)
-        try engine.connectNode(node, to: engine.mainMixerNode, format: trackFormat)
-        format = trackFormat
+        if let node { engine.detach(node) }
+        let output = output
+        let node = AVAudioSourceNode(format: wanted) { _, _, frames, list in
+            output.render(into: list, frames: Int(frames))
+            return noErr
+        }
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: wanted)
+        self.node = node
+        format = wanted
+        output.reset(fadeFrames: Int(wanted.sampleRate * 0.005))
         engine.prepare()
     }
 
+    /// Forgets the chunks handed to `output`; the next one replaces them.
     private func discardScheduled() {
         generation += 1
-        node.stop()
         scheduledFrames = 0
         inFlight = 0
-        lastFrame = 0
         ended = false
         fading = nil
+        replacing = true
+    }
+
+    private func startPolling() {
+        guard poller == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(5))
+        timer.setEventHandler { [weak self] in self?.poll() }
+        timer.resume()
+        poller = timer
+    }
+
+    private func stopPolling() {
+        poller?.cancel()
+        poller = nil
+    }
+
+    private func poll() {
+        for chunk in output.takePlayed() { finished(chunkOf: chunk.id, last: chunk.last, generation: chunk.generation) }
     }
 
     private func start(_ track: Track, at seconds: Double) {
@@ -272,8 +348,10 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         track.nodeStart = nil
         track.fullyScheduled = false
         if tracks.count > 1 {
-            tracks[1].rewind(to: 0)
-            tracks[1].fullyScheduled = false
+            let next = tracks[1]
+            next.rewind(to: next.startFrame)
+            next.fullyScheduled = false
+            next.overlap = next.plannedOverlap
         }
         fading = nil
         feed()
@@ -286,12 +364,11 @@ final class GaplessAudioPlayer: @unchecked Sendable {
                 // over from the current position. This only happens in a song's last seconds.
                 let current = tracks[0]
                 let position = currentTime(of: current)
-                let wasPlaying = playing
                 tracks.removeLast(tracks.count - 1)
                 if let next { tracks.append(next) }
                 discardScheduled()
+                quickStart = true
                 start(current, at: position)
-                if wasPlaying { try? node.playAudio() }
                 return next != nil
             }
             tracks.removeLast(tracks.count - 1)
@@ -310,14 +387,26 @@ final class GaplessAudioPlayer: @unchecked Sendable {
             let next = tracks.indices.contains(index + 1) ? tracks[index + 1] : nil
             // With a crossfade, the song's chunks stop where the next one starts fading in; the
             // rest of it is mixed under the next song's first chunks.
-            var capacity = Self.chunk
+            var capacity = quickStart ? 4096 : Self.chunk
             var fadeStart = false
+            if fading == nil, let next, !next.planned,
+                track.outLength - next.requestedOverlap - track.produced <= 2 * AVAudioFramePosition(Self.chunk)
+            {
+                // The songs haven't been measured in time: fade over the very ends of the files.
+                plan(next, after: track)
+            }
             if fading == nil, let next, next.overlap > 0 {
-                let left = track.outLength - next.overlap - track.produced
+                var left = track.fadeEnd - next.overlap - track.produced
                 if left <= 0 {
-                    next.overlap = 0  // Queued too late to fade: play it gapless.
-                } else if left <= AVAudioFramePosition(Self.chunk) {
-                    capacity = AVAudioFrameCount(left)
+                    // Already where the fade should have begun, after a seek or a late change:
+                    // fade over the time that's left, or play gapless when it's under a second.
+                    let lead = AVAudioFramePosition(4096)
+                    let rest = track.fadeEnd - track.produced - lead
+                    next.overlap = rest >= AVAudioFramePosition(format.sampleRate) ? rest : 0
+                    left = next.overlap > 0 ? lead : 0
+                }
+                if left > 0, left <= AVAudioFramePosition(Self.chunk) {
+                    capacity = min(capacity, AVAudioFrameCount(left))
                     fadeStart = true
                 }
             }
@@ -327,6 +416,9 @@ final class GaplessAudioPlayer: @unchecked Sendable {
             if fadeStart, !last, let next {
                 last = true
                 fading = track
+                track.resetFilters(channels: format.channelCount)
+                next.resetFilters(channels: format.channelCount)
+                next.fadeOrigin = next.produced
                 next.crossfading = true
             }
             if track.crossfading, track !== fading { mix(into: buffer, of: track, from: from) }
@@ -340,38 +432,109 @@ final class GaplessAudioPlayer: @unchecked Sendable {
             }
             scheduledFrames += AVAudioFramePosition(buffer.frameLength)
             inFlight += 1
-            let generation = generation
-            let id = track.id
-            node.scheduleBuffer(buffer, completionCallbackType: last ? .dataPlayedBack : .dataConsumed) {
-                [weak self] _ in
-                self?.queue.async { self?.finished(chunkOf: id, last: last, generation: generation) }
+            output.enqueue(Output.Chunk(buffer, id: track.id, last: last, generation: generation), replacing: replacing)
+            replacing = false
+            if quickStart {
+                // Read the rest once playback is under way.
+                quickStart = false
+                queue.async { [weak self] in self?.feed() }
+                return
             }
         }
     }
 
-    /// Fades `track` in over the end of the previous song, which fades out beneath it. Equal-power
-    /// curves keep the loudness steady through the blend.
+    /// Measures how `current` ends and where `next` begins, then fits the crossfade to them.
+    private func measure(_ next: Track, after current: Track) {
+        let ending = current.ending
+        let urls = (current.url, next.url)
+        analysis.async { [weak self] in
+            let measured = ending ?? Analysis.ending(of: urls.0)
+            let intro = Analysis.start(of: urls.1)
+            self?.queue.async {
+                guard let self else { return }
+                current.ending = current.ending ?? measured
+                next.intro = intro
+                guard self.tracks.count > 1, self.tracks[0] === current, self.tracks[1] === next else { return }
+                self.plan(next, after: current)
+            }
+        }
+    }
+
+    /// Fits the crossfade into `next` to the music, as far as it has been measured: it ends
+    /// where `current` has gone quiet and starts `next` at its first sound, then shortens it
+    /// to fit short songs.
+    private func plan(_ next: Track, after current: Track) {
+        guard !next.planned else { return }
+        next.planned = true
+        let ending = current.ending ?? Analysis.Ending()
+        // Once the song has faded well down, the next one comes in over what's left of it.
+        let requested = AVAudioFramePosition(
+            Double(next.requestedOverlap) / current.nodeRate * current.format.sampleRate)
+        current.audibleEnd = min(ending.audible ?? current.file.length, ending.faded.map { $0 + requested } ?? .max)
+        if let intro = next.intro, next.nodeStart == nil, next.produced == next.toNode(next.startFrame) {
+            next.startFrame = intro
+            next.rewind(to: intro)
+        }
+        // A crossfade never takes more than half of either song.
+        let rest = next.outLength - next.toNode(next.startFrame)
+        next.overlap = min(next.requestedOverlap, current.fadeEnd / 2, rest / 2)
+        next.plannedOverlap = next.overlap
+    }
+
+    /// Fades `track` in over the end of the previous song, which fades out beneath it. The
+    /// treble crosses with equal-power curves, which keep the loudness steady; the bass is
+    /// handed over in a short swap halfway through, so the two basslines and kick drums never
+    /// play at once and the songs blend instead of piling up.
     private func mix(into buffer: AVAudioPCMBuffer, of track: Track, from: AVAudioFramePosition) {
         let overlap = max(1, Double(track.overlap))
         let frames = Int(buffer.frameLength)
-        guard frames > 0, let channels = buffer.floatChannelData else { return }
+        let at = from - track.fadeOrigin
+        let channelCount = Int(buffer.format.channelCount)
+        guard frames > 0, let channels = buffer.floatChannelData, track.lows.count == channelCount else { return }
         var under: AVAudioPCMBuffer?
+        let outgoing = fading
         if let fading, let format, let tail = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength) {
-            if fading.read(into: tail) || from + AVAudioFramePosition(frames) >= track.overlap { self.fading = nil }
+            if fading.read(into: tail) || at + AVAudioFramePosition(frames) >= track.overlap { self.fading = nil }
             under = tail
         }
         let tail = under?.floatChannelData
         let tailFrames = Int(under?.frameLength ?? 0)
+        // The swap takes a fifth of the fade, at least 0.3 s so it never thumps.
+        let swap = min(0.5, max(0.2, 0.3 * track.nodeRate / overlap))
         for frame in 0..<frames {
-            let progress = min(1, Double(from + AVAudioFramePosition(frame)) / overlap)
+            let progress = min(1, Double(at + AVAudioFramePosition(frame)) / overlap)
             let fadeIn = Float(sin(progress * .pi / 2))
             let fadeOut = Float(cos(progress * .pi / 2))
-            for channel in 0..<Int(buffer.format.channelCount) {
-                let below = frame < tailFrames ? (tail?[channel][frame] ?? 0) * fadeOut : 0
-                channels[channel][frame] = channels[channel][frame] * fadeIn + below
+            let s = Self.smoothstep((progress - 0.5) / swap + 0.5)
+            let bassIn = Float(sin(s * .pi / 2))
+            let bassOut = Float(cos(s * .pi / 2))
+            for channel in 0..<channelCount {
+                let sample = channels[channel][frame]
+                let low = track.lows[channel].process(sample)
+                let rising = (sample - low) * fadeIn + low * bassIn
+                if frame < tailFrames, let tail, let outgoing, channel < outgoing.lows.count {
+                    let old = tail[channel][frame]
+                    let oldLow = outgoing.lows[channel].process(old)
+                    channels[channel][frame] = Self.limit(rising + (old - oldLow) * fadeOut + oldLow * bassOut)
+                } else {
+                    channels[channel][frame] = rising
+                }
             }
         }
-        if from + AVAudioFramePosition(frames) >= track.overlap { track.crossfading = false }
+        if at + AVAudioFramePosition(frames) >= track.overlap { track.crossfading = false }
+    }
+
+    private static func smoothstep(_ x: Double) -> Double {
+        let t = min(1, max(0, x))
+        return t * t * (3 - 2 * t)
+    }
+
+    /// Rounds off peaks where two loud songs overlap, instead of letting them clip.
+    private static func limit(_ x: Float) -> Float {
+        let size = abs(x)
+        guard size > 0.95 else { return x }
+        let y = 0.95 + 0.05 * tanh((size - 0.95) / 0.05)
+        return x < 0 ? -y : y
     }
 
     private func finished(chunkOf id: String, last: Bool, generation: Int) {
@@ -385,7 +548,7 @@ final class GaplessAudioPlayer: @unchecked Sendable {
             } else {
                 ended = true
                 playing = false
-                lastFrame = nodeFrame()
+                stopPolling()
                 event = .ended
             }
             let onEvent = onEvent
@@ -394,17 +557,286 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         feed()
     }
 
-    private func nodeFrame() -> AVAudioFramePosition {
-        guard let time = node.lastRenderTime, let playerTime = node.playerTime(forNodeTime: time) else {
-            return lastFrame
-        }
-        lastFrame = playerTime.sampleTime
-        return lastFrame
-    }
+    private func nodeFrame() -> AVAudioFramePosition { output.played }
 
     private func currentTime(of track: Track) -> Double {
         let from = Double(track.startFrame) / track.format.sampleRate
         guard let start = track.nodeStart else { return from }
         return min(track.duration, from + Double(max(0, nodeFrame() - start)) / track.nodeRate)
+    }
+}
+
+/// The chunks waiting to play, shared with the audio render thread. The render thread only
+/// copies samples and sets played chunks aside; anything that allocates happens on the player's
+/// queue, so playback never waits on it.
+private final class Output: @unchecked Sendable {
+    struct Chunk {
+        let buffer: AVAudioPCMBuffer
+        let data: UnsafePointer<UnsafeMutablePointer<Float>>
+        let frames: Int
+        let channels: Int
+        let id: String
+        let last: Bool
+        let generation: Int
+
+        init(_ buffer: AVAudioPCMBuffer, id: String, last: Bool, generation: Int) {
+            self.buffer = buffer
+            data = UnsafePointer(buffer.floatChannelData!)
+            frames = Int(buffer.frameLength)
+            channels = Int(buffer.format.channelCount)
+            self.id = id
+            self.last = last
+            self.generation = generation
+        }
+    }
+
+    private struct State {
+        var chunks: [Chunk] = []
+        /// Frames of the first chunk already played.
+        var offset = 0
+        /// What was playing before a jump, faded out under the start of the new audio.
+        var outgoing: [Chunk] = []
+        var outgoingIndex = 0
+        var outgoingOffset = 0
+        var outgoingLeft = 0
+        var played: [Chunk] = []
+        /// Frames played since the last jump.
+        var frames: Int64 = 0
+        var playing = false
+        var gain: Float = 0
+        var target: Float = 1
+        var fadeFrames = 240
+    }
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    /// Frames played since the last jump.
+    var played: Int64 { state.withLockUnchecked { $0.frames } }
+
+    func reset(fadeFrames: Int) {
+        state.withLockUnchecked { state in
+            state = State()
+            state.fadeFrames = max(1, fadeFrames)
+            state.played.reserveCapacity(64)
+        }
+    }
+
+    /// Adds a chunk after the others, or in place of them: then whatever was playing fades out
+    /// as the new chunk fades in.
+    func enqueue(_ chunk: Chunk, replacing: Bool) {
+        state.withLockUnchecked { state in
+            guard replacing else {
+                state.chunks.append(chunk)
+                return
+            }
+            if state.playing, !state.chunks.isEmpty {
+                state.outgoing = state.chunks
+                state.outgoingIndex = 0
+                state.outgoingOffset = state.offset
+                state.outgoingLeft = state.fadeFrames
+                state.gain = 0
+            } else {
+                state.outgoing = []
+                state.outgoingLeft = 0
+            }
+            state.chunks = [chunk]
+            state.offset = 0
+            state.frames = 0
+        }
+    }
+
+    func clear() {
+        state.withLockUnchecked { state in
+            state.chunks = []
+            state.outgoing = []
+            state.outgoingLeft = 0
+            state.offset = 0
+            state.frames = 0
+        }
+    }
+
+    /// Fades in and plays.
+    func resume() {
+        state.withLockUnchecked { state in
+            state.playing = true
+            state.target = 1
+        }
+    }
+
+    /// Fades out, then holds the position until `resume`.
+    func pause() {
+        state.withLockUnchecked { $0.target = 0 }
+    }
+
+    /// Hands over the chunks played since the last call.
+    func takePlayed() -> [Chunk] {
+        state.withLockUnchecked { state in
+            let played = state.played
+            state.played.removeAll(keepingCapacity: true)
+            if state.outgoingLeft == 0, !state.outgoing.isEmpty { state.outgoing = [] }
+            return played
+        }
+    }
+
+    /// Fills the output, on the render thread.
+    func render(into list: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
+        let out = UnsafeMutableAudioBufferListPointer(list)
+        for buffer in out where buffer.mData != nil { memset(buffer.mData, 0, Int(buffer.mDataByteSize)) }
+        let channels = out.count
+        guard channels > 0 else { return }
+        state.withLockUnchecked { state in
+            guard state.playing else { return }
+            let step = 1 / Float(state.fadeFrames)
+            var index = 0
+            playing: while index < frames, let chunk = state.chunks.first {
+                let end = min(chunk.frames, state.offset + frames - index)
+                while state.offset < end {
+                    if state.target == 0, state.gain <= 0 {
+                        state.playing = false
+                        break playing
+                    }
+                    if state.gain < state.target {
+                        state.gain = min(state.target, state.gain + step)
+                    } else if state.gain > state.target {
+                        state.gain = max(state.target, state.gain - step)
+                    }
+                    for channel in 0..<channels {
+                        let source = chunk.data[min(channel, chunk.channels - 1)]
+                        out[channel].mData?.assumingMemoryBound(to: Float.self)[index] =
+                            source[state.offset] * state.gain
+                    }
+                    state.offset += 1
+                    state.frames += 1
+                    index += 1
+                }
+                if state.offset >= chunk.frames {
+                    state.played.append(chunk)
+                    state.chunks.removeFirst()
+                    state.offset = 0
+                }
+            }
+            // The audio from before a jump, fading out.
+            index = 0
+            while index < frames, state.outgoingLeft > 0, state.outgoingIndex < state.outgoing.count {
+                let chunk = state.outgoing[state.outgoingIndex]
+                guard state.outgoingOffset < chunk.frames else {
+                    state.outgoingIndex += 1
+                    state.outgoingOffset = 0
+                    continue
+                }
+                let gain = Float(state.outgoingLeft) / Float(state.fadeFrames)
+                for channel in 0..<channels {
+                    let source = chunk.data[min(channel, chunk.channels - 1)]
+                    out[channel].mData?.assumingMemoryBound(to: Float.self)[index] +=
+                        source[state.outgoingOffset] * gain
+                }
+                state.outgoingOffset += 1
+                state.outgoingLeft -= 1
+                index += 1
+            }
+            if state.outgoingIndex >= state.outgoing.count { state.outgoingLeft = 0 }
+        }
+    }
+}
+
+/// A two-pole low-pass filter (Butterworth), used to split the bass from the rest.
+struct LowPass {
+    private let b0: Double, b1: Double, a1: Double, a2: Double
+    private var z1 = 0.0, z2 = 0.0
+
+    init(cutoff: Double, rate: Double) {
+        let w = 2 * Double.pi * cutoff / rate
+        let alpha = sin(w) / 2.0.squareRoot()  // Q = 1/√2
+        let a0 = 1 + alpha
+        b0 = (1 - cos(w)) / 2 / a0
+        b1 = (1 - cos(w)) / a0
+        a1 = -2 * cos(w) / a0
+        a2 = (1 - alpha) / a0
+    }
+
+    mutating func process(_ sample: Float) -> Float {
+        let x = Double(sample)
+        let y = b0 * x + z1
+        z1 = b1 * x - a1 * y + z2
+        z2 = b0 * x - a2 * y
+        return Float(y)
+    }
+}
+
+/// Measures how loud songs are at their start and end, to time crossfades.
+enum Analysis {
+    /// Loudness every 50 ms over `seconds` of the file, from the start or up to the end, in
+    /// decibels, with the frame where it begins and the window length.
+    private static func levels(of url: URL, seconds: Double, atEnd: Bool)
+        -> (decibels: [Float], first: AVAudioFramePosition, window: AVAudioFramePosition)?
+    {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        let rate = file.processingFormat.sampleRate
+        let window = max(1, Int(rate * 0.05))
+        let span = min(file.length, AVAudioFramePosition(seconds * rate))
+        let first = atEnd ? file.length - span : 0
+        file.framePosition = first
+        guard
+            let buffer = AVAudioPCMBuffer(
+                pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(window * 64))
+        else { return nil }
+        var decibels: [Float] = []
+        var remaining = span
+        while remaining > 0 {
+            let wanted = AVAudioFrameCount(min(remaining, AVAudioFramePosition(buffer.frameCapacity)))
+            guard (try? file.read(into: buffer, frameCount: wanted)) != nil, buffer.frameLength > 0,
+                let data = buffer.floatChannelData
+            else { break }
+            remaining -= AVAudioFramePosition(buffer.frameLength)
+            let channels = Int(buffer.format.channelCount)
+            for start in stride(from: 0, to: Int(buffer.frameLength) - window + 1, by: window) {
+                var power: Float = 0
+                for channel in 0..<channels {
+                    var meanSquare: Float = 0
+                    vDSP_measqv(data[channel] + start, 1, &meanSquare, vDSP_Length(window))
+                    power += meanSquare
+                }
+                decibels.append(10 * log10(power / Float(channels) + 1e-12))
+            }
+        }
+        return (decibels, first, AVAudioFramePosition(window))
+    }
+
+    struct Ending {
+        /// Just after the song's last sound; nil when its ending is silent throughout.
+        var audible: AVAudioFramePosition?
+        /// Where its fade-out or final decay has dropped 18 dB below the loudest part of the
+        /// ending, if the song keeps sounding after that for at most 20 seconds.
+        var faded: AVAudioFramePosition?
+    }
+
+    /// Measures the last 30 seconds of a song.
+    static func ending(of url: URL) -> Ending {
+        guard let (decibels, first, window) = levels(of: url, seconds: 30, atEnd: true), !decibels.isEmpty
+        else { return Ending() }
+        // The loudness averaged over a second around each moment.
+        var sums = [0.0]
+        for level in decibels { sums.append(sums[sums.count - 1] + pow(10, Double(level) / 10)) }
+        let smooth = decibels.indices.map { index -> Float in
+            let low = max(0, index - 10)
+            let high = min(decibels.count, index + 11)
+            return Float(10 * log10((sums[high] - sums[low]) / Double(high - low) + 1e-12))
+        }
+        guard let loudest = smooth.max(), loudest > -70,
+            let audible = decibels.lastIndex(where: { $0 > max(-60, loudest - 50) })
+        else { return Ending() }
+        var ending = Ending(audible: first + AVAudioFramePosition(audible + 1) * window)
+        if let faded = smooth.lastIndex(where: { $0 >= loudest - 18 }), faded < audible, audible - faded <= 400 {
+            ending.faded = first + AVAudioFramePosition(faded + 1) * window
+        }
+        return ending
+    }
+
+    /// The frame just before a song's first sound, skipping up to 6 seconds of silence.
+    static func start(of url: URL) -> AVAudioFramePosition {
+        guard let (decibels, _, window) = levels(of: url, seconds: 6, atEnd: false),
+            let sound = decibels.firstIndex(where: { $0 > -55 })
+        else { return 0 }
+        return AVAudioFramePosition(max(0, sound - 1)) * window
     }
 }
