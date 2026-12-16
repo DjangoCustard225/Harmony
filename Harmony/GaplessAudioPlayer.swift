@@ -23,13 +23,65 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         /// The node's sample time where this song's first chunk plays, once it's scheduled.
         var nodeStart: AVAudioFramePosition?
         var fullyScheduled = false
+        /// Converts the song to the format the node plays, when it differs from the file's.
+        var converter: AVAudioConverter?
+        /// The sample rate of the frames this song puts on the node.
+        var nodeRate: Double
+        private var input: AVAudioPCMBuffer?
 
         init(id: String, url: URL) throws {
             self.id = id
             file = try AVAudioFile(forReading: url)
+            nodeRate = file.processingFormat.sampleRate
         }
         var format: AVAudioFormat { file.processingFormat }
         var duration: Double { Double(file.length) / format.sampleRate }
+
+        /// Sets the song up to play in `output`, converting its sample rate and channels if need
+        /// be. Returns false when it can't.
+        func configure(output: AVAudioFormat) -> Bool {
+            nodeRate = output.sampleRate
+            if format.sampleRate == output.sampleRate && format.channelCount == output.channelCount {
+                converter = nil
+                return true
+            }
+            guard let converter = AVAudioConverter(from: format, to: output) else { return false }
+            converter.sampleRateConverterQuality = AVAudioQuality.high.rawValue
+            self.converter = converter
+            return true
+        }
+
+        func rewind(to frame: AVAudioFramePosition) {
+            file.framePosition = frame
+            converter?.reset()
+        }
+
+        /// Reads the next chunk, in the node's format. `last` is true once the song is finished.
+        func read(into out: AVAudioPCMBuffer) -> Bool {
+            out.frameLength = 0
+            guard let converter else {
+                do { try file.read(into: out, frameCount: out.frameCapacity) } catch { out.frameLength = 0 }
+                return out.frameLength < out.frameCapacity || file.framePosition >= file.length
+            }
+            if input == nil {
+                input = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 131_072)
+            }
+            guard let input else { return true }
+            var failure: NSError?
+            let status = converter.convert(to: out, error: &failure) { wanted, status in
+                input.frameLength = 0
+                let frames = min(wanted, input.frameCapacity)
+                if self.file.framePosition < self.file.length, frames > 0,
+                    (try? self.file.read(into: input, frameCount: frames)) != nil, input.frameLength > 0
+                {
+                    status.pointee = .haveData
+                    return input
+                }
+                status.pointee = .endOfStream
+                return nil
+            }
+            return status == .endOfStream || status == .error || failure != nil
+        }
     }
 
     private static let chunk: AVAudioFrameCount = 16_384
@@ -75,15 +127,16 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     }
 
     /// Queues the song to follow the current one without a gap, or takes the queued one out
-    /// with nil. Returns false when it can't follow seamlessly, for example because its sample
-    /// rate differs; the caller then starts it normally after `ended`.
+    /// with nil. A song with another sample rate or channel count is converted as it plays.
+    /// Returns false when nothing could be queued; the caller then starts the next song
+    /// normally after `ended`.
     @discardableResult
     func setNext(id: String?, url: URL?) -> Bool {
         queue.sync {
-            guard let current = tracks.first, !ended else { return false }
+            guard !tracks.isEmpty, !ended, let format else { return false }
             if tracks.count > 1, tracks[1].id == id { return true }
             let next: Track? = id.flatMap { id in url.flatMap { try? Track(id: id, url: $0) } }
-            if let next, !Self.compatible(next.format, current.format) { return replaceNext(with: nil) }
+            if let next, !next.configure(output: format) { return replaceNext(with: nil) }
             return replaceNext(with: next)
         }
     }
@@ -137,6 +190,8 @@ final class GaplessAudioPlayer: @unchecked Sendable {
             discardScheduled()
             format = nil
             try connect(current.format)
+            _ = current.configure(output: format ?? current.format)
+            if tracks.count > 1, let format, !tracks[1].configure(output: format) { tracks.removeLast() }
             if tracks.count > 1 { tracks[1].nodeStart = nil }
             start(current, at: position)
             if wasPlaying {
@@ -184,11 +239,11 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     private func start(_ track: Track, at seconds: Double) {
         let frame = AVAudioFramePosition(seconds * track.format.sampleRate)
         track.startFrame = min(max(0, frame), max(0, track.file.length - 1))
-        track.file.framePosition = track.startFrame
+        track.rewind(to: track.startFrame)
         track.nodeStart = nil
         track.fullyScheduled = false
         if tracks.count > 1 {
-            tracks[1].file.framePosition = 0
+            tracks[1].rewind(to: 0)
             tracks[1].fullyScheduled = false
         }
         feed()
@@ -222,12 +277,18 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     private func feed() {
         while inFlight < Self.ahead, let index = tracks.firstIndex(where: { !$0.fullyScheduled }) {
             let track = tracks[index]
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: track.format, frameCapacity: Self.chunk) else { return }
-            do { try track.file.read(into: buffer, frameCount: Self.chunk) } catch { buffer.frameLength = 0 }
-            let last = buffer.frameLength < Self.chunk || track.file.framePosition >= track.file.length
+            guard let format, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.chunk) else {
+                return
+            }
+            let last = track.read(into: buffer)
             if track.nodeStart == nil { track.nodeStart = scheduledFrames }
             if last { track.fullyScheduled = true }
-            guard buffer.frameLength > 0 || last else { return }
+            if buffer.frameLength == 0 {
+                guard last else { return }
+                // A finished song needs a final buffer to report its end: one silent frame.
+                for channel in 0..<Int(format.channelCount) { buffer.floatChannelData?[channel][0] = 0 }
+                buffer.frameLength = 1
+            }
             scheduledFrames += AVAudioFramePosition(buffer.frameLength)
             inFlight += 1
             let generation = generation
@@ -268,8 +329,8 @@ final class GaplessAudioPlayer: @unchecked Sendable {
     }
 
     private func currentTime(of track: Track) -> Double {
-        guard let start = track.nodeStart else { return Double(track.startFrame) / track.format.sampleRate }
-        let frames = max(0, nodeFrame() - start) + track.startFrame
-        return min(track.duration, Double(frames) / track.format.sampleRate)
+        let from = Double(track.startFrame) / track.format.sampleRate
+        guard let start = track.nodeStart else { return from }
+        return min(track.duration, from + Double(max(0, nodeFrame() - start)) / track.nodeRate)
     }
 }
