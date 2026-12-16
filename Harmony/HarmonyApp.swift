@@ -36,7 +36,7 @@ struct HarmonyApp: App {
 }
 
 private enum AppTab: Hashable {
-    case library, settings, search
+    case library, browse, settings, search
 }
 
 struct RootView: View {
@@ -101,6 +101,9 @@ struct RootView: View {
         TabView(selection: $selection) {
             Tab("Library", systemImage: "music.note.square.stack", value: AppTab.library) {
                 AlbumNavigationStack(isActive: selection == .library && !interface.expanded) { LibraryHomeView() }
+            }
+            Tab("Browse", systemImage: "folder", value: .browse) {
+                AlbumNavigationStack(isActive: selection == .browse && !interface.expanded) { BrowseView() }
             }
             Tab("Settings", systemImage: "gearshape", value: .settings) {
                 NavigationStack { SettingsView() }

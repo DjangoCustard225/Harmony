@@ -1,89 +1,117 @@
 import SwiftUI
 
+/// The Settings tab: how Harmony looks and plays, and library upkeep.
 struct SettingsView: View {
-    @Environment(AppStore.self) private var store
-    @Environment(\.appTheme) private var theme
-    @AppStorage("artistDetailsEnabled") private var artistDetails = true
-    @AppStorage("appearance") private var appearance = AppearanceMode.dark
-    @AppStorage(PlayerStore.crossfadeKey) private var crossfade = false
-    @AppStorage(PlayerStore.crossfadeSecondsKey) private var crossfadeSeconds = PlayerStore.defaultCrossfadeSeconds
-
     var body: some View {
         List {
-            Section("Music") {
-                Button("Import music", systemImage: "plus") {
-                    store.importMode = .files
-                }
-                .disabled(store.libraryBusy)
-                Button {
-                    Task { await store.refreshLibraryFromDisk() }
-                } label: {
-                    HStack {
-                        Label("Refresh library", systemImage: "arrow.clockwise")
-                        Spacer()
-                        if store.refreshingLibrary { ProgressView() }
-                    }
-                }.disabled(store.libraryBusy)
-                Button {
-                    Task { await store.refreshImportedMetadata(force: true) }
-                } label: {
-                    HStack {
-                        Label("Refresh metadata", systemImage: "arrow.clockwise")
-                        Spacer()
-                        if store.refreshingMetadata { ProgressView() }
-                    }
-                }.disabled(store.libraryBusy)
-                NavigationLink {
-                    MusicFoldersView()
-                } label: {
-                    Label("Music folders", systemImage: "folder")
-                }
-                NavigationLink {
-                    DuplicateReviewView()
-                } label: {
-                    Label("Review duplicates", systemImage: "square.on.square")
-                }.disabled(store.libraryBusy)
-                LibraryProgressRow()
-            }.listRowBackground(theme.surface)
-
-            Section("Appearance") {
-                Picker("Appearance", selection: $appearance) {
-                    ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden()
-            }.listRowBackground(theme.surface)
-
-            Section {
-                Toggle("Crossfade", isOn: $crossfade.animation()).tint(theme.switchTint)
-                    .onChange(of: crossfade) { store.player.refreshPreload() }
-                if crossfade {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Crossfade length")
-                            Spacer()
-                            Text("\(Int(crossfadeSeconds)) s").monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        Slider(value: $crossfadeSeconds, in: PlayerStore.crossfadeRange, step: 1) {
-                            Text("Crossfade length")
-                        } minimumValueLabel: {
-                            Text("1 s").font(.caption).foregroundStyle(.secondary)
-                        } maximumValueLabel: {
-                            Text("12 s").font(.caption).foregroundStyle(.secondary)
-                        }
-                        .onChange(of: crossfadeSeconds) { store.player.refreshPreload() }
-                        .accessibilityValue("\(Int(crossfadeSeconds)) seconds")
-                    }
-                }
-            } header: {
-                Text("Playback")
-            }.listRowBackground(theme.surface)
-
-            Section {
-                Toggle("Fetch artist info", isOn: $artistDetails).tint(theme.switchTint)
-            }.listRowBackground(theme.surface)
+            AppearanceSettings()
+            PlaybackSettings()
+            LibrarySettings()
         }
         .scrollIndicators(.never)
         .listSectionSpacing(.compact).navigationTitle("Settings").pageBackground()
+    }
+}
+
+private struct AppearanceSettings: View {
+    @Environment(\.appTheme) private var theme
+    @AppStorage("appearance") private var appearance = AppearanceMode.dark
+
+    var body: some View {
+        Section {
+            Picker("Appearance", selection: $appearance) {
+                ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+        }
+        .listRowBackground(theme.surface)
+    }
+}
+
+private struct PlaybackSettings: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.appTheme) private var theme
+    @AppStorage(PlayerStore.crossfadeKey) private var crossfade = false
+    @AppStorage(PlayerStore.crossfadeSecondsKey) private var seconds = PlayerStore.defaultCrossfadeSeconds
+
+    var body: some View {
+        Section("Playback") {
+            Toggle("Crossfade", isOn: $crossfade.animation()).tint(theme.switchTint)
+                .onChange(of: crossfade) { store.player.refreshPreload() }
+            if crossfade {
+                VStack(alignment: .leading, spacing: 4) {
+                    LabeledContent("Crossfade length") {
+                        Text("\(Int(seconds)) s").monospacedDigit()
+                    }
+                    Slider(value: $seconds, in: PlayerStore.crossfadeRange, step: 1) {
+                        Text("Crossfade length")
+                    } minimumValueLabel: {
+                        Text("1 s").font(.caption).foregroundStyle(.secondary)
+                    } maximumValueLabel: {
+                        Text("12 s").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .onChange(of: seconds) { store.player.refreshPreload() }
+                    .accessibilityValue("\(Int(seconds)) seconds")
+                }
+            }
+        }
+        .listRowBackground(theme.surface)
+    }
+}
+
+/// Importing, refreshing and tidying the library, and fetching artist info.
+private struct LibrarySettings: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.appTheme) private var theme
+    @AppStorage("artistDetailsEnabled") private var artistDetails = true
+
+    var body: some View {
+        Section("Library") {
+            Button("Import Music", systemImage: "plus") { store.importMode = .files }
+                .disabled(store.libraryBusy)
+            TaskButton("Refresh Library", busy: store.refreshingLibrary) {
+                await store.refreshLibraryFromDisk()
+            }
+            TaskButton("Refresh Metadata", busy: store.refreshingMetadata) {
+                await store.refreshImportedMetadata(force: true)
+            }
+            NavigationLink {
+                DuplicateReviewView()
+            } label: {
+                Label("Review Duplicates", systemImage: "square.on.square")
+            }
+            .disabled(store.libraryBusy)
+            LibraryProgressRow()
+            Toggle("Fetch Artist Info", isOn: $artistDetails).tint(theme.switchTint)
+        }
+        .listRowBackground(theme.surface)
+    }
+}
+
+/// A library action that runs for a while, with a spinner while it does.
+private struct TaskButton: View {
+    @Environment(AppStore.self) private var store
+    let title: String
+    let busy: Bool
+    let action: () async -> Void
+
+    init(_ title: String, busy: Bool, action: @escaping () async -> Void) {
+        self.title = title
+        self.busy = busy
+        self.action = action
+    }
+
+    var body: some View {
+        Button {
+            Task { await action() }
+        } label: {
+            HStack {
+                Label(title, systemImage: "arrow.clockwise")
+                Spacer()
+                if busy { ProgressView() }
+            }
+        }
+        .disabled(store.libraryBusy)
     }
 }
 

@@ -159,6 +159,13 @@ final class AppStore {
         await library?.openLinkedFolders()
         await refreshImportedMetadata()
         await rescanLinkedFolders()
+        #if DEBUG
+            // Simulators without a working folder picker link a test folder named at launch:
+            // `-HarmonyLinkFolder <path>`.
+            if let path = UserDefaults.standard.string(forKey: "HarmonyLinkFolder"), linkedFolders.isEmpty {
+                await linkFolder(URL(fileURLWithPath: path, isDirectory: true))
+            }
+        #endif
     }
 
     func refreshImportedMetadata(force: Bool = false) async {
@@ -484,6 +491,13 @@ final class AppStore {
         _ = libraryRevision
         return library?.index.tracks(inFolder: id).count ?? 0
     }
+    /// What the folder at `path` inside a linked folder holds, for browsing it.
+    func folderListing(_ id: String, at path: String) -> FolderListing {
+        _ = libraryRevision
+        let files = (library?.index.tracks(inFolder: id) ?? []).map { (id: $0.id, path: $0.filename) }
+        return FolderListing(files: files, at: path)
+    }
+    func songs(withIDs ids: [String]) -> [Song] { ids.compactMap { catalog.songsByID[$0] } }
     func isFolderAvailable(_ id: String) -> Bool {
         _ = libraryRevision
         return library?.isAvailable(id) ?? false
@@ -650,7 +664,7 @@ final class AppStore {
             return "Its file is deleted from Harmony’s music folder."
         }
         let name = library?.index.folder(folderID)?.name ?? "its folder"
-        return "The file stays in “\(name)”. You can bring it back from Music Folders in Settings."
+        return "The file stays in “\(name)”. To bring it back, touch and hold the folder in Browse."
     }
     func removeSong(_ song: Song) {
         guard !libraryBusy else { notice = "Wait for the library operation to finish."; return }

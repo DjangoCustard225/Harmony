@@ -339,7 +339,7 @@ final class LocalMusicLibrary {
         // emptied; keep the songs rather than wiping them.
         if paths.isEmpty && !index.tracks(inFolder: id).isEmpty {
             result.failures.insert(
-                "\(folder.name) looks empty, so no songs were removed. Unlink it in Settings to remove them.", at: 0)
+                "\(folder.name) looks empty, so no songs were removed. Unlink it in Browse to remove them.", at: 0)
             missing = []
         }
         var updated = index
@@ -738,10 +738,10 @@ enum LocalLibraryError: LocalizedError {
         case .missing: "This file is no longer in Harmony. Import it again from Files."
         case .unsupported(let name): "\(name) could not be imported. Choose an audio file supported by your device."
         case .folderUnavailable(let name):
-            "Harmony can’t open “\(name)”. Reconnect it in Settings → Music Folders."
+            "Harmony can’t open “\(name)”. Reconnect it in Browse."
         case .downloading(let title): "“\(title)” is downloading from iCloud. Try again in a moment."
         case .missingFromFolder(let name):
-            "This song is no longer in “\(name)”. It was moved or deleted in Files; rescan the folder in Settings → Music Folders."
+            "This song is no longer in “\(name)”. It was moved or deleted in Files; rescan the folder in Browse."
         case .ownFolder: "That’s Harmony’s own music folder. Choose a folder elsewhere, such as in iCloud Drive."
         }
     }
