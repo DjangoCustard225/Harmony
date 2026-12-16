@@ -86,31 +86,9 @@ final class PlaybackTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.elapsed, 240)
     }
 
-    func testServerDurationDoesNotChangeAfterSeekingAStream() {
-        var timeline = track()
-        timeline.tick(at: 100)
-        timeline.updateAssetDuration(110)
-        timeline.updateAssetDuration(600)
-        XCTAssertEqual(timeline.duration, 240)
-        XCTAssertEqual(timeline.elapsed, 100)
-    }
-
-    func testAssetDurationFallbackRejectsInvalidEstimates() {
-        var timeline = PlaybackTimeline()
-        timeline.reset(duration: 0)
-        XCTAssertNil(timeline.beginSeek(to: 10))
-        for value in [Double.nan, .infinity, -1, 0] { timeline.updateAssetDuration(value) }
-        XCTAssertEqual(timeline.duration, 0)
-        timeline.updateAssetDuration(180)
-        XCTAssertEqual(timeline.duration, 180)
-        XCTAssertEqual(timeline.beginSeek(to: 90)?.target, 90)
-    }
-
-    func testPreciseFileDurationCorrectsMetadataAndRejectsLaterEstimates() throws {
+    func testPreciseFileDurationCorrectsMetadata() throws {
         var timeline = track()
         timeline.updatePreciseDuration(203.75)
-        XCTAssertEqual(timeline.duration, 203.75)
-        timeline.updateAssetDuration(600)
         XCTAssertEqual(timeline.duration, 203.75)
         let seek = try XCTUnwrap(timeline.beginSeek(to: 230))
         XCTAssertEqual(seek.target, 203.75)
@@ -143,8 +121,7 @@ final class PlaybackTimelineTests: XCTestCase {
     func testReplacingTrackClearsPreciseDurationAndItsBounds() {
         var timeline = track()
         timeline.updatePreciseDuration(120)
-        timeline.reset(duration: 0)
-        timeline.updateAssetDuration(300)
+        timeline.reset(duration: 300)
         XCTAssertEqual(timeline.duration, 300)
         XCTAssertEqual(timeline.elapsed, 0)
         XCTAssertEqual(timeline.beginSeek(to: 250)?.target, 250)

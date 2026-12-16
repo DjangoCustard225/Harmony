@@ -29,9 +29,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             await store.waitUntilLoaded()
             // Without the phone's window nothing else opens linked folders.
             await store.library?.openLinkedFolders()
-            #if targetEnvironment(simulator)
-                await showDemoPage()
-            #endif
         }
     }
 
@@ -43,27 +40,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         queueChanges = nil
         interface = nil
     }
-
-    #if targetEnvironment(simulator)
-        /// For the screenshot workflow, which can open the app on the car screen but not browse it:
-        /// indexes the sample songs, then shows each page in turn.
-        private func showDemoPage() async {
-            guard ProcessInfo.processInfo.environment["HARMONY_DEMO"] != nil,
-                let tabs = interface?.rootTemplate as? CPTabBarTemplate
-            else { return }
-            await store.refreshLibraryFromDisk()
-            store.notice = nil
-            if store.playlists.isEmpty {
-                store.createPlaylist(name: "Road Trip", songs: Array(store.songs.prefix(6)))
-            }
-            for page in [playlists, albums, artists, songs] {
-                tabs.select(page)
-                try? await Task.sleep(for: .seconds(12))
-            }
-            store.player.play(store.songs)
-            showNowPlaying()
-        }
-    #endif
 
     // MARK: Tabs
 

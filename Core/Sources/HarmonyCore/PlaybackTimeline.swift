@@ -11,30 +11,18 @@ public struct PlaybackTimeline: Sendable {
     public private(set) var elapsed: Double = 0
     public private(set) var duration: Double = 0
     public private(set) var pendingSeek: Seek?
-    private var hasReliableDuration = false
 
     public init() {}
 
     public mutating func reset(duration: Double) {
         self = PlaybackTimeline()
-        if duration.isFinite, duration > 0 {
-            self.duration = duration
-            hasReliableDuration = true
-        }
-    }
-
-    public mutating func updateAssetDuration(_ seconds: Double) {
-        // The library duration stays available while precise asset timing loads.
-        guard !hasReliableDuration, seconds.isFinite, seconds > 0 else { return }
-        duration = seconds
+        if duration.isFinite, duration > 0 { self.duration = duration }
     }
 
     /// A verified file duration takes precedence over rounded or stale library metadata.
-    /// Keep ignoring unverified stream estimates after accepting precise timing.
     public mutating func updatePreciseDuration(_ seconds: Double) {
         guard seconds.isFinite, seconds > 0 else { return }
         duration = seconds
-        hasReliableDuration = true
         elapsed = bounded(elapsed)
     }
 
