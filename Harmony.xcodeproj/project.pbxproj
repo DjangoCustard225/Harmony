@@ -24,13 +24,13 @@
 0000000000000000000000D2 = {isa = PBXBuildFile; fileRef = 00000000000000000000006E; };
 00000000000000000000006F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Harmony/CollectionInfoView.swift"; sourceTree = SOURCE_ROOT; };
 0000000000000000000000D3 = {isa = PBXBuildFile; fileRef = 00000000000000000000006F; };
-000000000000000000000070 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Harmony/Design.swift"; sourceTree = SOURCE_ROOT; };
+000000000000000000000070 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Harmony/CrossfadePlayer.swift"; sourceTree = SOURCE_ROOT; };
 0000000000000000000000D4 = {isa = PBXBuildFile; fileRef = 000000000000000000000070; };
-000000000000000000000071 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Harmony/DuplicateReviewView.swift"; sourceTree = SOURCE_ROOT; };
+000000000000000000000071 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Harmony/Design.swift"; sourceTree = SOURCE_ROOT; };
 0000000000000000000000D5 = {isa = PBXBuildFile; fileRef = 000000000000000000000071; };
-000000000000000000000072 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Harmony/FavoritesView.swift"; sourceTree = SOURCE_ROOT; };
+000000000000000000000072 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Harmony/DuplicateReviewView.swift"; sourceTree = SOURCE_ROOT; };
 0000000000000000000000D6 = {isa = PBXBuildFile; fileRef = 000000000000000000000072; };
-000000000000000000000073 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Harmony/GaplessAudioPlayer.swift"; sourceTree = SOURCE_ROOT; };
+000000000000000000000073 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Harmony/FavoritesView.swift"; sourceTree = SOURCE_ROOT; };
 0000000000000000000000D7 = {isa = PBXBuildFile; fileRef = 000000000000000000000073; };
 000000000000000000000074 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Harmony/HarmonyApp.swift"; sourceTree = SOURCE_ROOT; };
 0000000000000000000000D8 = {isa = PBXBuildFile; fileRef = 000000000000000000000074; };

@@ -5,9 +5,8 @@ struct SettingsView: View {
     @Environment(\.appTheme) private var theme
     @AppStorage("artistDetailsEnabled") private var artistDetails = true
     @AppStorage("appearance") private var appearance = AppearanceMode.dark
-    @AppStorage(PlayerStore.gaplessKey) private var gapless = true
     @AppStorage(PlayerStore.crossfadeKey) private var crossfade = false
-    @AppStorage(PlayerStore.crossfadeSecondsKey) private var crossfadeSeconds = 6.0
+    @AppStorage(PlayerStore.crossfadeSecondsKey) private var crossfadeSeconds = PlayerStore.defaultCrossfadeSeconds
 
     var body: some View {
         List {
@@ -55,8 +54,6 @@ struct SettingsView: View {
             }.listRowBackground(theme.surface)
 
             Section {
-                Toggle("Gapless playback", isOn: $gapless).tint(theme.switchTint)
-                    .onChange(of: gapless) { store.player.refreshPreload() }
                 Toggle("Crossfade", isOn: $crossfade.animation()).tint(theme.switchTint)
                     .onChange(of: crossfade) { store.player.refreshPreload() }
                 if crossfade {
@@ -79,10 +76,6 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("Playback")
-            } footer: {
-                Text(
-                    "Gapless starts the next song the moment the current one ends. Crossfade blends songs into each other; the next track of the same album still follows on without a fade."
-                )
             }.listRowBackground(theme.surface)
 
             Section {

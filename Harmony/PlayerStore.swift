@@ -44,22 +44,21 @@ final class PlayerStore: ObservableObject {
             if interface.expanded != expanded { interface.expanded = expanded }
         }
     }
-    /// Plays the current song and, with gapless playback on, runs straight into the next one.
-    private var player: GaplessAudioPlayer!
+    /// Plays the current song and, with crossfade on, blends it into the next one.
+    private var player: CrossfadePlayer!
     /// The song the player has loaded, so a stale load isn't mistaken for the current one.
     private var loadedSongID: String?
-    static let gaplessKey = "gaplessPlayback"
-    private var gaplessEnabled: Bool { UserDefaults.standard.object(forKey: Self.gaplessKey) as? Bool ?? true }
     static let crossfadeKey = "crossfadeEnabled"
     static let crossfadeSecondsKey = "crossfadeSeconds"
     static let crossfadeRange: ClosedRange<Double> = 1...12
+    static let defaultCrossfadeSeconds = 4.0
 
-    /// How long `next` should fade in over `song`, or zero for none. The next track of the same
-    /// album was made to follow on directly, so it plays gapless instead.
+    /// How long `next` should fade in over `song`, or zero for none. A song repeating itself
+    /// starts over instead of fading into itself.
     private func crossfade(from song: Song, to next: Song) -> Double {
         let defaults = UserDefaults.standard
-        guard defaults.bool(forKey: Self.crossfadeKey), !next.continuesAlbum(from: song) else { return 0 }
-        let seconds = defaults.object(forKey: Self.crossfadeSecondsKey) as? Double ?? 6
+        guard defaults.bool(forKey: Self.crossfadeKey), next.id != song.id else { return 0 }
+        let seconds = defaults.object(forKey: Self.crossfadeSecondsKey) as? Double ?? Self.defaultCrossfadeSeconds
         return min(max(seconds, Self.crossfadeRange.lowerBound), Self.crossfadeRange.upperBound)
     }
     private var library: LocalMusicLibrary?
@@ -79,7 +78,7 @@ final class PlayerStore: ObservableObject {
 
     init(artwork: ArtworkCache) {
         self.artwork = artwork
-        player = GaplessAudioPlayer(meter: interface.levels) { [weak self] event in self?.handle(event) }
+        player = CrossfadePlayer(meter: interface.levels) { [weak self] event in self?.handle(event) }
         configurePlayerObservation()
         configureAudioObservation()
         remoteCommands = RemotePlaybackCommands(player: self)
@@ -105,7 +104,7 @@ final class PlayerStore: ObservableObject {
             })
     }
 
-    private func handle(_ event: GaplessAudioPlayer.Event) {
+    private func handle(_ event: CrossfadePlayer.Event) {
         switch event {
         case .advanced(let id): advanced(to: id)
         case .ended: didReachEnd()
@@ -369,17 +368,15 @@ final class PlayerStore: ObservableObject {
         } catch { fail("Playback could not start. Check that the imported file is still available.") }
     }
 
-    /// Queues the song that would play next to follow the current one without a gap, or takes
-    /// it out when that changes. Without one the player stops at the end and `didReachEnd`
-    /// starts the next song itself.
+    /// Queues the song that would play next to crossfade in at the end of the current one, or
+    /// takes it out when that changes. With crossfade off nothing is queued: the player stops
+    /// at the end and `didReachEnd` starts the next song itself.
     func refreshPreload() {
         guard let loadedSongID, let song = current, loadedSongID == song.id else { return }
         var lookahead = queue
         let following = error == nil && lookahead.advance(automatic: true) ? lookahead.current : nil
         let fade = following.map { crossfade(from: song, to: $0) } ?? 0
-        // Without gapless or a crossfade, the player stops at the end and the next song starts
-        // normally.
-        let next = fade > 0 || gaplessEnabled ? following : nil
+        let next = fade > 0 ? following : nil
         let url = next.flatMap { try? library?.fileURL($0.id) }
         player.setNext(id: url == nil ? nil : next?.id, url: url, crossfade: fade)
     }

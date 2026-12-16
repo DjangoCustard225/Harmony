@@ -3,18 +3,18 @@ import Accelerate
 import os
 
 /// Plays songs through one audio engine, reading each file in short chunks that a source node
-/// plays one after another. The next song's chunks follow the current song's last chunk, so the
-/// two meet sample for sample, with no pause and no click. Every song is converted to the
-/// output's sample rate, so the engine never restarts between songs; seeks, song changes and
-/// pauses fade over a few milliseconds instead of cutting the sound off. With a crossfade, the last seconds of
-/// one song are mixed into the first seconds of the next as they're read: silence and the tail
-/// of a fade-out are skipped, and the basslines trade places halfway so they never pile up.
+/// plays one after another. Every song is converted to the output's sample rate, so the engine
+/// never restarts between songs; seeks, song changes and pauses fade over a few milliseconds
+/// instead of cutting the sound off. A song queued with `setNext` crossfades in: the last
+/// seconds of one song are mixed into the first seconds of the next as they're read, silence
+/// and the tail of a fade-out are skipped, and the basslines trade places halfway so they
+/// never pile up.
 ///
 /// Engine work happens on a private queue; the player's methods wait for it, so they return
 /// once the change is made. Events arrive on the main actor.
-final class GaplessAudioPlayer: @unchecked Sendable {
+final class CrossfadePlayer: @unchecked Sendable {
     enum Event {
-        /// The song queued with `setNext` began, right where the previous one ended.
+        /// The song queued with `setNext` began fading in.
         case advanced(id: String)
         /// The song played to its end with nothing queued after it.
         case ended
@@ -186,12 +186,12 @@ final class GaplessAudioPlayer: @unchecked Sendable {
         }
     }
 
-    /// Queues the song to follow the current one without a gap, or takes the queued one out
-    /// with nil. A song with another sample rate or channel count is converted as it plays.
+    /// Queues the song to crossfade in at the end of the current one, or takes the queued one
+    /// out with nil. A song with another sample rate or channel count is converted as it plays.
     /// Returns false when nothing could be queued; the caller then starts the next song
     /// normally after `ended`.
     ///
-    /// `crossfade` is how many seconds the two songs overlap; zero plays them gapless.
+    /// `crossfade` is how many seconds the two songs overlap at most.
     @discardableResult
     func setNext(id: String?, url: URL?, crossfade: Double = 0) -> Bool {
         queue.sync {
@@ -399,13 +399,14 @@ final class GaplessAudioPlayer: @unchecked Sendable {
                 var left = track.fadeEnd - next.overlap - track.produced
                 if left <= 0 {
                     // Already where the fade should have begun, after a seek or a late change:
-                    // fade over the time that's left, or play gapless when it's under a second.
-                    let lead = AVAudioFramePosition(4096)
+                    // fade over the time that's left, however short.
+                    let lead = AVAudioFramePosition(min(capacity, 4096))
                     let rest = track.fadeEnd - track.produced - lead
-                    next.overlap = rest >= AVAudioFramePosition(format.sampleRate) ? rest : 0
+                    next.overlap = rest >= AVAudioFramePosition(format.sampleRate / 10) ? rest : 0
                     left = next.overlap > 0 ? lead : 0
                 }
-                if left > 0, left <= AVAudioFramePosition(Self.chunk) {
+                // Cut this chunk where the fade begins, if it reaches that far.
+                if left > 0, left <= AVAudioFramePosition(capacity) {
                     capacity = min(capacity, AVAudioFrameCount(left))
                     fadeStart = true
                 }
@@ -765,16 +766,18 @@ struct LowPass {
 
 /// Measures how loud songs are at their start and end, to time crossfades.
 enum Analysis {
-    /// Loudness every 50 ms over `seconds` of the file, from the start or up to the end, in
-    /// decibels, with the frame where it begins and the window length.
-    private static func levels(of url: URL, seconds: Double, atEnd: Bool)
+    /// Loudness every 50 ms over `seconds` of the file, in decibels, with the frame where it
+    /// begins and the window length. It's measured from the start, or with `atEnd` up to the
+    /// end, leaving out the last `skipping` seconds.
+    private static func levels(of url: URL, seconds: Double, atEnd: Bool, skipping: Double = 0)
         -> (decibels: [Float], first: AVAudioFramePosition, window: AVAudioFramePosition)?
     {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let rate = file.processingFormat.sampleRate
         let window = max(1, Int(rate * 0.05))
-        let span = min(file.length, AVAudioFramePosition(seconds * rate))
-        let first = atEnd ? file.length - span : 0
+        let available = atEnd ? max(0, file.length - AVAudioFramePosition(skipping * rate)) : file.length
+        let span = min(available, AVAudioFramePosition(seconds * rate))
+        let first = atEnd ? available - span : 0
         file.framePosition = first
         guard
             let buffer = AVAudioPCMBuffer(
@@ -810,10 +813,25 @@ enum Analysis {
         var faded: AVAudioFramePosition?
     }
 
-    /// Measures the last 30 seconds of a song.
+    /// Measures how a song ends, looking back through up to 10 minutes of silence at its end.
     static func ending(of url: URL) -> Ending {
-        guard let (decibels, first, window) = levels(of: url, seconds: 30, atEnd: true), !decibels.isEmpty
-        else { return Ending() }
+        var skipping = 0.0
+        while skipping <= 600,
+            let (decibels, first, window) = levels(of: url, seconds: 30, atEnd: true, skipping: skipping),
+            !decibels.isEmpty
+        {
+            if let ending = ending(decibels, first: first, window: window) { return ending }
+            if first == 0 { break }
+            skipping += 30
+        }
+        return Ending()
+    }
+
+    /// Finds the last sound and the end of the fade-out in one stretch of loudness, or nil when
+    /// it's silent throughout.
+    private static func ending(_ decibels: [Float], first: AVAudioFramePosition, window: AVAudioFramePosition)
+        -> Ending?
+    {
         // The loudness averaged over a second around each moment.
         var sums = [0.0]
         for level in decibels { sums.append(sums[sums.count - 1] + pow(10, Double(level) / 10)) }
@@ -824,7 +842,7 @@ enum Analysis {
         }
         guard let loudest = smooth.max(), loudest > -70,
             let audible = decibels.lastIndex(where: { $0 > max(-60, loudest - 50) })
-        else { return Ending() }
+        else { return nil }
         var ending = Ending(audible: first + AVAudioFramePosition(audible + 1) * window)
         if let faded = smooth.lastIndex(where: { $0 >= loudest - 18 }), faded < audible, audible - faded <= 400 {
             ending.faded = first + AVAudioFramePosition(faded + 1) * window
