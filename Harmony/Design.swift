@@ -153,7 +153,7 @@ struct SongCollectionActions: View {
             Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext(songs) }
             Button("Add to Queue", systemImage: "text.badge.plus") { player.addToQueue(songs) }
         }
-        .disabled(songs.isEmpty)
+        .disabled(!songs.contains { store.isDownloaded($0.id) })
         AddToPlaylistMenu(songs: songs)
     }
 }
@@ -168,6 +168,7 @@ struct PlaybackButtons<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
+        let playable = songs.contains { store.isDownloaded($0.id) }
         GlassEffectContainer {
             HStack(spacing: 14) {
                 Group {
@@ -191,7 +192,7 @@ struct PlaybackButtons<Trailing: View>: View {
                     }
                 }
                 // Nothing to play yet; the trailing button stays available, for example on an empty playlist.
-                .disabled(songs.isEmpty).opacity(songs.isEmpty ? 0.5 : 1)
+                .disabled(!playable).opacity(playable ? 1 : 0.5)
                 trailing
             }
             .buttonStyle(.plain)
@@ -320,12 +321,14 @@ private final class BarMotion {
 
 struct SongRow: View {
     @Environment(\.appTheme) private var theme
+    @Environment(AppStore.self) private var store
     @EnvironmentObject private var interface: PlaybackInterfaceState
     let song: Song
     /// An extra "Remove from …" item for the row's menu.
     var removal: SongRemoval? = nil
     var action: () -> Void
     var body: some View {
+        let downloading = !store.isDownloaded(song.id)
         HStack(spacing: 8) {
             Button(action: action) {
                 HStack(spacing: 10) {
@@ -341,7 +344,9 @@ struct SongRow: View {
                         PlayingIndicator()
                     }
                 }.frame(minHeight: 44).contentShape(Rectangle()).padding(.vertical, 4)
-            }.buttonStyle(.plain)
+                    .opacity(downloading ? 0.4 : 1)
+            }.buttonStyle(.plain).disabled(downloading)
+                .accessibilityValue(downloading ? "Not downloaded" : "")
             SongMenu(song: song, removal: removal)
         }
     }
@@ -363,10 +368,13 @@ struct SongMenu: View {
     var showsAlbum = true
     var body: some View {
         Menu {
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                store.player.playNext([song])
+            Group {
+                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                    store.player.playNext([song])
+                }
+                Button("Add to Queue", systemImage: "text.badge.plus") { store.player.addToQueue([song]) }
             }
-            Button("Add to Queue", systemImage: "text.badge.plus") { store.player.addToQueue([song]) }
+            .disabled(!store.isDownloaded(song.id))
             AddToPlaylistMenu(songs: [song])
             let album = showsAlbum ? store.album(song.albumId) : nil
             let artist = store.artistPage(for: song)

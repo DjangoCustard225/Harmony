@@ -113,6 +113,7 @@ struct AlbumDetailView: View {
 /// A numbered track row, shared by album and playlist pages.
 struct AlbumTrackRow: View {
     @Environment(\.appTheme) private var theme
+    @Environment(AppStore.self) private var store
     @EnvironmentObject private var interface: PlaybackInterfaceState
     let song: Song
     let number: Int
@@ -124,6 +125,7 @@ struct AlbumTrackRow: View {
     let action: () -> Void
 
     var body: some View {
+        let downloading = !store.isDownloaded(song.id)
         HStack(spacing: 8) {
             Button(action: action) {
                 HStack(spacing: 10) {
@@ -145,7 +147,9 @@ struct AlbumTrackRow: View {
                         .foregroundStyle(theme.secondary)
                     // 54-point rows, as in Apple Music.
                 }.frame(minHeight: 46).contentShape(Rectangle()).padding(.vertical, 4)
-            }.buttonStyle(.plain)
+                    .opacity(downloading ? 0.4 : 1)
+            }.buttonStyle(.plain).disabled(downloading)
+                .accessibilityValue(downloading ? "Not downloaded" : "")
             SongMenu(song: song, removal: removal, showsAlbum: showsAlbum)
         }
     }

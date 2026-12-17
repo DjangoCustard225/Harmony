@@ -700,6 +700,79 @@ final class LocalMusicLibrary {
         guard FileManager.default.fileExists(atPath: url.path) else { throw LocalLibraryError.missing }
         return url
     }
+    /// Whether a song's file is on the device. iCloud songs may still need downloading; reading
+    /// one before then makes the reader wait for the whole download.
+    func isOnDevice(_ url: URL) -> Bool {
+        #if DEBUG
+            if let delay = Self.simulatedDownloadDelay {
+                let asked = simulatedDownloads[url] ?? Date()
+                simulatedDownloads[url] = asked
+                if Date().timeIntervalSince(asked) < delay { return false }
+            }
+        #endif
+        var url = url
+        url.removeAllCachedResourceValues()
+        let status = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+            .ubiquitousItemDownloadingStatus
+        return status != .notDownloaded && FileManager.default.fileExists(atPath: url.path)
+    }
+
+    #if DEBUG
+        /// Simulators have no iCloud Drive, so `-HarmonyDownloadDelay <seconds>` makes linked
+        /// songs act as if they take that long to download, from when they're first asked for.
+        private static let simulatedDownloadDelay: TimeInterval? = {
+            let value = UserDefaults.standard.double(forKey: "HarmonyDownloadDelay")
+            return value > 0 ? value : nil
+        }()
+        private var simulatedDownloads: [URL: Date] = [:]
+    #endif
+
+    /// The song's file once it's on the device. A song iCloud hasn't downloaded is asked for and
+    /// waited on without blocking, for up to `timeout`.
+    func downloadedURL(_ id: String, timeout: Duration = .seconds(20)) async throws -> URL {
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            do {
+                let url = try fileURL(id)
+                if isOnDevice(url) { return url }
+            } catch LocalLibraryError.downloading {}
+            guard ContinuousClock.now < deadline else {
+                throw LocalLibraryError.notDownloaded(track(id)?.song.title ?? "This song")
+            }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    /// Asks iCloud for a linked folder's songs that aren't on the device, such as ones iOS removed
+    /// to free up space, while leaving 2 GB free. Returns the IDs of those still to download.
+    func downloadMissing(inFolder id: String) async -> Set<String> {
+        guard let directory = folderURLs[id] else { return [] }
+        let files = index.tracks(inFolder: id).map { (id: $0.id, path: $0.filename) }
+        #if DEBUG
+            if Self.simulatedDownloadDelay != nil {
+                return Set(files.filter { !isOnDevice(directory.appendingPathComponent($0.path)) }.map(\.id))
+            }
+        #endif
+        return await Task.detached(priority: .utility) {
+            var missing: Set<String> = []
+            var free =
+                (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                .volumeAvailableCapacityForImportantUsage ?? 0
+            for file in files {
+                let url = directory.appendingPathComponent(file.path)
+                let values = try? url.resourceValues(forKeys: [
+                    .ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsDownloadingKey, .fileSizeKey,
+                ])
+                guard values?.ubiquitousItemDownloadingStatus == .notDownloaded else { continue }
+                missing.insert(file.id)
+                let size = Int64(values?.fileSize ?? 0)
+                guard values?.ubiquitousItemIsDownloading != true, free - size > 2_000_000_000 else { continue }
+                if (try? FileManager.default.startDownloadingUbiquitousItem(at: url)) != nil { free -= size }
+            }
+            return missing
+        }.value
+    }
+
     /// Where the song's saved cover is, or nil when it has none.
     func artworkURL(_ id: String) -> URL? {
         track(id)?.artworkFilename.map(artworkFile)
@@ -732,7 +805,7 @@ final class LocalMusicLibrary {
 
 enum LocalLibraryError: LocalizedError {
     case missing, unsupported(String), folderUnavailable(String), downloading(String), ownFolder
-    case missingFromFolder(String)
+    case missingFromFolder(String), notDownloaded(String)
     var errorDescription: String? {
         switch self {
         case .missing: "This file is no longer in Harmony. Import it again from Files."
@@ -742,6 +815,8 @@ enum LocalLibraryError: LocalizedError {
         case .downloading(let title): "“\(title)” is downloading from iCloud. Try again in a moment."
         case .missingFromFolder(let name):
             "This song is no longer in “\(name)”. It was moved or deleted in Files; rescan the folder in Browse."
+        case .notDownloaded(let title):
+            "“\(title)” couldn’t be downloaded from iCloud. Check your connection and try again."
         case .ownFolder: "That’s Harmony’s own music folder. Choose a folder elsewhere, such as in iCloud Drive."
         }
     }

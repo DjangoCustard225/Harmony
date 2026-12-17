@@ -57,7 +57,12 @@ struct RootView: View {
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
                 // Pick up files added to linked folders (for example in iCloud Drive) while away.
-                case .active: Task { await store.rescanLinkedFolders() }
+                case .active:
+                    Task {
+                        await store.rescanLinkedFolders()
+                        // iOS may have removed downloaded songs to free up space while away.
+                        store.watchDownloads()
+                    }
                 // A long import may be suspended with the app; keep what it has added so far.
                 case .background: store.saveLibrary()
                 default: break

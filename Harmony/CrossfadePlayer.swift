@@ -140,7 +140,7 @@ final class CrossfadePlayer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "app.harmony.music.audio", qos: .userInitiated)
     /// Measures songs for crossfades away from `queue`, so reading never waits on it.
     private let analysis = DispatchQueue(label: "app.harmony.music.analysis", qos: .utility)
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private var node: AVAudioSourceNode?
     private let output = Output()
     /// Collects played chunks from `output` while playing.
@@ -169,21 +169,49 @@ final class CrossfadePlayer: @unchecked Sendable {
     init(meter: AudioLevelMeter, onEvent: @escaping @MainActor (Event) -> Void) {
         self.meter = meter
         self.onEvent = onEvent
-        let mixer = engine.mainMixerNode
-        mixer.installTap(onBus: 0, bufferSize: 1024, format: nil) { [meter] buffer, _ in meter.consume(buffer) }
+        installMeter()
     }
 
-    /// Opens the song at `seconds` in, ready to play, and drops anything queued.
-    func load(id: String, url: URL, at seconds: Double = 0) throws {
-        try queue.sync {
-            let track = try Track(id: id, url: url)
-            try connect()
-            guard let format, track.configure(output: format) else { throw CocoaError(.fileReadCorruptFile) }
-            discardScheduled()
-            quickStart = true
-            tracks = [track]
-            start(track, at: seconds)
+    private func installMeter() {
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [meter] buffer, _ in
+            meter.consume(buffer)
         }
+    }
+
+    /// Opens the song at `seconds` in, ready to play, and drops anything queued. Opening a file
+    /// can be slow, for example in a cloud folder, so it happens off the main thread; loads run
+    /// in the order they're asked for.
+    func load(id: String, url: URL, at seconds: Double = 0) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                continuation.resume(
+                    with: Result {
+                        let track = try Track(id: id, url: url)
+                        try self.connect()
+                        guard let format = self.format, track.configure(output: format) else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                        self.discardScheduled()
+                        self.quickStart = true
+                        self.tracks = [track]
+                        self.start(track, at: seconds)
+                    })
+            }
+        }
+    }
+
+    /// Starts over with a new engine after iOS resets its audio services, which leaves the old
+    /// one unusable, and carries on from the same place.
+    func rebuild() throws {
+        queue.sync {
+            engine.mainMixerNode.removeTap(onBus: 0)
+            engine.stop()
+            engine = AVAudioEngine()
+            node = nil
+            format = nil
+            installMeter()
+        }
+        try recover()
     }
 
     /// Queues the song to crossfade in at the end of the current one, or takes the queued one

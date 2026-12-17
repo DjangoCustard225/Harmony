@@ -126,6 +126,7 @@ final class AppStore {
             } ?? Favorites()
         // Reading a large library takes a moment, so the first screen doesn't wait for it.
         loading = Task { await loadLibrary() }
+        player.isPlayable = { [weak self] in self?.isDownloaded($0) ?? true }
     }
 
     // MARK: Library
@@ -148,6 +149,7 @@ final class AppStore {
             apply(catalog)
             // The order may have changed while the library was read.
             if songOrder != order || songSortReversed != reversed { refreshSongOrder() }
+            player.restoreSession { self.catalog.songsByID[$0] }
         } catch { notice = "Your library couldn't be opened: \(error.localizedDescription)" }
         isLibraryLoaded = true
     }
@@ -159,6 +161,7 @@ final class AppStore {
         await library?.openLinkedFolders()
         await refreshImportedMetadata()
         await rescanLinkedFolders()
+        watchDownloads()
         #if DEBUG
             // Simulators without a working folder picker link a test folder named at launch:
             // `-HarmonyLinkFolder <path>`.
@@ -225,6 +228,7 @@ final class AppStore {
     /// Writes library changes still waiting, for example from a long import, before the app is
     /// suspended. The write runs in the background, so the app asks for time to finish it.
     func saveLibrary() {
+        player.flushSession()
         guard let library else { return }
         library.flush()
         if savingInBackground == .invalid {
@@ -487,6 +491,9 @@ final class AppStore {
         _ = libraryRevision
         return library?.index.folders ?? []
     }
+    func downloadsLeft(inFolder id: String) -> Int { notDownloaded[id]?.count ?? 0 }
+    /// Whether a song's file is on the device, so it can play. Linked iCloud songs may not be yet.
+    func isDownloaded(_ id: String) -> Bool { !notDownloaded.values.contains { $0.contains(id) } }
     func songCount(inFolder id: String) -> Int {
         _ = libraryRevision
         return library?.index.tracks(inFolder: id).count ?? 0
@@ -559,10 +566,43 @@ final class AppStore {
             summary.missing = result.removed.count
             summary.downloading = result.downloading
             summary.failures = result.failures
+            // Songs iOS removed to free up space come back, so they play without waiting.
+            notDownloaded[id] = await library.downloadMissing(inFolder: id)
+            watchDownloads()
         } catch {
             summary.failures = [error.localizedDescription]
         }
         return summary
+    }
+
+    /// The IDs of linked songs not on the device yet, by folder. They can't be played or queued
+    /// until they are.
+    private(set) var notDownloaded: [String: Set<String>] = [:]
+    private var downloadWatch: Task<Void, Never>?
+
+    /// Checks again, and asks again for, linked songs that aren't on the device. Returns whether
+    /// any are left.
+    func refreshDownloads() async -> Bool {
+        guard let library else { return false }
+        let folders = library.index.folders
+        for folder in folders where library.isAvailable(folder.id) {
+            let left = await library.downloadMissing(inFolder: folder.id)
+            if notDownloaded[folder.id] != left { notDownloaded[folder.id] = left }
+        }
+        let linked = Set(folders.map(\.id))
+        for id in notDownloaded.keys where !linked.contains(id) { notDownloaded[id] = nil }
+        return notDownloaded.values.contains { !$0.isEmpty }
+    }
+
+    /// Keeps checking until every linked song is on the device.
+    func watchDownloads() {
+        guard downloadWatch == nil else { return }
+        downloadWatch = Task {
+            defer { downloadWatch = nil }
+            while await refreshDownloads(), !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
     }
 
     // MARK: Duplicates

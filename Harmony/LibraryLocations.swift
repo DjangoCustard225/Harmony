@@ -11,6 +11,8 @@ enum LibraryLocations {
     static var index: URL { data.appendingPathComponent("Library.json") }
     static var playlists: URL { data.appendingPathComponent("Playlists.json") }
     static var favorites: URL { data.appendingPathComponent("Favorites.json") }
+    /// The queue when Harmony was last used, which comes back at the next launch.
+    static var queue: URL { data.appendingPathComponent("Queue.json") }
     /// Covers saved from songs' tags, one file per song.
     static var artwork: URL { data.appendingPathComponent("Artwork", isDirectory: true) }
 

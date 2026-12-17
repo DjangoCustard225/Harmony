@@ -24,6 +24,7 @@ final class PlayerStore: ObservableObject {
             interface.queue = queue
             // Shuffle, repeat and edits to Up Next can change which song comes next.
             refreshPreload()
+            scheduleQueueSave()
         }
     }
     @Published private(set) var isPlaying = false {
@@ -74,6 +75,12 @@ final class PlayerStore: ObservableObject {
     private var resumeAfterInterruption = false
     private var wantsPlayback = false
     private var atEnd = false
+    /// Opening the current song, which may first wait for it to download.
+    private var loading: Task<Void, Never>?
+    /// Waiting for the next song to download, to queue it for its crossfade.
+    private var prefetching: Task<Void, Never>?
+    private var savingQueue: Task<Void, Never>?
+    private var savedPosition: Double = 0
     var current: Song? { queue.current }
 
     init(artwork: ArtworkCache) {
@@ -154,6 +161,20 @@ final class PlayerStore: ObservableObject {
             })
         notifications.append(
             NotificationCenter.default.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                // The reset leaves the audio engine unusable; build a new one and carry on.
+                Task { @MainActor in
+                    guard let self else { return }
+                    do {
+                        if self.wantsPlayback { try self.activateAudio() }
+                        try self.player.rebuild()
+                    } catch { self.fail("Audio playback stopped. Try again.") }
+                    self.syncPlaying()
+                }
+            })
+        notifications.append(
+            NotificationCenter.default.addObserver(
                 forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
             ) { [weak self] event in
                 let reason = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
@@ -164,6 +185,63 @@ final class PlayerStore: ObservableObject {
     }
 
     func configure(library: LocalMusicLibrary?) { self.library = library }
+
+    // MARK: Saved session
+
+    private static let positionKey = "playbackPosition"
+    private static let positionSongKey = "playbackPositionSong"
+
+    /// Brings back the queue saved when Harmony last closed, paused where it was. `song` finds
+    /// a song in the library by ID.
+    func restoreSession(song: (String) -> Song?) {
+        guard current == nil, let data = try? Data(contentsOf: LibraryLocations.queue),
+            let saved = try? JSONDecoder().decode(PlaybackQueue.Saved.self, from: data),
+            let restored = PlaybackQueue(saved, song: song)
+        else { return }
+        let defaults = UserDefaults.standard
+        let position =
+            defaults.string(forKey: Self.positionSongKey) == restored.current?.id
+            ? defaults.double(forKey: Self.positionKey) : 0
+        queue = restored
+        loadCurrent(autoplay: false, at: position)
+    }
+
+    /// Remembers where in the current song playback is, so it comes back after iOS closes the app.
+    func saveSession(position: Double? = nil) {
+        let position = position ?? elapsed
+        savedPosition = position
+        UserDefaults.standard.set(position, forKey: Self.positionKey)
+        UserDefaults.standard.set(current?.id, forKey: Self.positionSongKey)
+    }
+
+    /// Writes the queue soon after it changes; a burst of changes is written once.
+    private func scheduleQueueSave() {
+        savingQueue?.cancel()
+        savingQueue = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            writeQueue()
+        }
+    }
+
+    /// Writes the queue now, for example as the app leaves the foreground, when a pending write
+    /// might not get to run.
+    func flushSession() {
+        guard let savingQueue else { return saveSession() }
+        savingQueue.cancel()
+        self.savingQueue = nil
+        writeQueue()
+        saveSession()
+    }
+
+    private func writeQueue() {
+        savingQueue = nil
+        if queue.songs.isEmpty {
+            try? FileManager.default.removeItem(at: LibraryLocations.queue)
+        } else if let data = try? JSONEncoder().encode(queue.saved) {
+            try? data.write(to: LibraryLocations.queue, options: .atomic)
+        }
+    }
     func refreshMetadata(_ songs: [Song]) {
         let oldArtwork = current?.coverArt
         queue.refreshMetadata(songs)
@@ -173,28 +251,38 @@ final class PlayerStore: ObservableObject {
         }
         updateNowPlaying(force: true)
     }
+    /// Whether a song can be played or queued now; linked iCloud songs can't until they're
+    /// downloaded. Set by the app.
+    var isPlayable: (String) -> Bool = { _ in true }
+
+    /// Plays the songs from `index`, leaving out ones that can't play yet.
     func play(_ songs: [Song], at index: Int = 0, shuffle: Bool = false) {
-        guard !songs.isEmpty else { return }
-        queue.replace(songs, startingAt: index, shuffle: shuffle)
+        guard songs.indices.contains(index) else { return }
+        let playable = songs.filter { isPlayable($0.id) }
+        // Start from the chosen song, or the next one that can play.
+        guard let start = songs[index...].firstIndex(where: { isPlayable($0.id) }) else { return }
+        let position = songs[..<start].filter { isPlayable($0.id) }.count
+        queue.replace(playable, startingAt: position, shuffle: shuffle)
         loadCurrent()
     }
 
     /// Plays the songs in random order, starting from a random one.
     func shuffle(_ songs: [Song]) {
-        guard !songs.isEmpty else { return }
-        play(songs, at: Int.random(in: songs.indices), shuffle: true)
+        let playable = songs.filter { isPlayable($0.id) }
+        guard !playable.isEmpty else { return }
+        play(playable, at: Int.random(in: playable.indices), shuffle: true)
     }
 
     /// Queues the songs right after the current one, in order. With nothing playing they play now.
     func playNext(_ songs: [Song]) {
         guard current != nil else { return play(songs) }
-        queue.append(songs, next: true)
+        queue.append(songs.filter { isPlayable($0.id) }, next: true)
     }
 
     /// Queues the songs at the end. With nothing playing they play now.
     func addToQueue(_ songs: [Song]) {
         guard current != nil else { return play(songs) }
-        queue.append(songs, next: false)
+        queue.append(songs.filter { isPlayable($0.id) }, next: false)
     }
 
     /// Removes a song from Up Next; `index` is its position in the queue.
@@ -212,11 +300,20 @@ final class PlayerStore: ObservableObject {
     func pause() {
         wantsPlayback = false
         resumeAfterInterruption = false
+        buffering = false
         player.pause()
         syncPlaying()
+        saveSession()
     }
     func resume() {
         guard current != nil else { return }
+        if error == nil, loadedSongID == nil, loading != nil {
+            // Still opening the song: it starts once it's ready.
+            try? activateAudio()
+            wantsPlayback = true
+            buffering = true
+            return
+        }
         if error != nil || loadedSongID != current?.id {
             loadCurrent()
             return
@@ -255,7 +352,7 @@ final class PlayerStore: ObservableObject {
 
     func next(automatic: Bool = false) {
         if queue.advance(automatic: automatic) {
-            loadCurrent()
+            loadCurrent(skipping: automatic)
         } else if automatic {
             pause()
             atEnd = true
@@ -294,6 +391,8 @@ final class PlayerStore: ObservableObject {
         canSeek = false
         player.stop()
         loadedSongID = nil
+        loading?.cancel()
+        loading = nil
         cancelItemWork()
         mediaArtwork = nil
         artworkRevision = nil
@@ -312,6 +411,8 @@ final class PlayerStore: ObservableObject {
     private func cancelItemWork() {
         artworkTask?.cancel()
         artworkTask = nil
+        prefetching?.cancel()
+        prefetching = nil
     }
 
     private func activateAudio() throws {
@@ -320,7 +421,10 @@ final class PlayerStore: ObservableObject {
         try session.setActive(true)
     }
 
-    private func loadCurrent(autoplay: Bool = true, at start: Double = 0) {
+    /// Loads the current song. When `skipping`, a song that can't be played gives way to the next
+    /// one, so a long queue doesn't stop at one missing or undownloadable file; `attempts`
+    /// counts the songs skipped so far.
+    private func loadCurrent(autoplay: Bool = true, at start: Double = 0, skipping: Bool = false, attempts: Int = 0) {
         guard let song = current, let library else { return }
         let playbackID = UUID()
         self.playbackID = playbackID
@@ -329,56 +433,116 @@ final class PlayerStore: ObservableObject {
         error = nil
         canSeek = false
         resumeAfterInterruption = false
-        wantsPlayback = false
+        wantsPlayback = autoplay
         atEnd = false
         mediaArtwork = nil
         artworkRevision = nil
         cancelItemWork()
         player.stop()
         loadedSongID = nil
-        do {
-            // Leave other apps' audio alone when the song starts paused.
-            if autoplay { try activateAudio() }
-            let url = try library.fileURL(song.id)
-            do { try player.load(id: song.id, url: url, at: start) } catch {
-                return fail("This audio format could not be played. Import a supported file and try again.")
+        loading?.cancel()
+        saveSession(position: start)
+        loading = Task {
+            defer {
+                if self.playbackID == playbackID {
+                    loading = nil
+                    buffering = false
+                }
             }
-            loadedSongID = song.id
-            canSeek = true
-            refreshTiming()
-            wantsPlayback = autoplay
-            if autoplay { try player.play() }
-            syncPlaying()
-            interface.levels.reset()
-            refreshPreload()
-            if let id = song.coverArt {
-                loadArtwork(id: id, library: library, playbackID: playbackID)
-            }
-        } catch LocalLibraryError.folderUnavailable where !library.foldersOpened {
-            // Linked folders open in the background at launch; try once more when they're ready.
-            // They're open by then, so a second failure reports normally instead of retrying.
-            Task {
+            do {
+                // Leave other apps' audio alone when the song starts paused.
+                if autoplay { try activateAudio() }
+                buffering = autoplay
+                let url = try await library.downloadedURL(song.id)
+                guard self.playbackID == playbackID else { return }
+                do { try await player.load(id: song.id, url: url, at: start) } catch {
+                    guard self.playbackID == playbackID else { return }
+                    return skipOrFail(
+                        "This audio format could not be played. Import a supported file and try again.",
+                        skipping: skipping, attempts: attempts)
+                }
+                guard self.playbackID == playbackID else { return }
+                loadedSongID = song.id
+                canSeek = true
+                refreshTiming()
+                // Play or pause may have been pressed while the song opened.
+                if wantsPlayback { try player.play() }
+                syncPlaying()
+                interface.levels.reset()
+                refreshPreload()
+                if let id = song.coverArt {
+                    loadArtwork(id: id, library: library, playbackID: playbackID)
+                }
+            } catch is CancellationError {
+            } catch LocalLibraryError.folderUnavailable where !library.foldersOpened {
+                // Linked folders open in the background at launch; try once more when they're ready.
+                // They're open by then, so a second failure reports normally instead of retrying.
                 await library.openLinkedFolders()
                 guard self.playbackID == playbackID else { return }
-                loadCurrent(autoplay: autoplay, at: start)
+                loadCurrent(autoplay: autoplay, at: start, skipping: skipping, attempts: attempts)
+            } catch let error as LocalLibraryError {
+                guard self.playbackID == playbackID else { return }
+                // Linked-folder problems say what to do (reconnect the folder, or wait for iCloud).
+                skipOrFail(error.localizedDescription, skipping: skipping, attempts: attempts)
+            } catch {
+                guard self.playbackID == playbackID else { return }
+                skipOrFail(
+                    "Playback could not start. Check that the imported file is still available.", skipping: skipping,
+                    attempts: attempts)
             }
-        } catch let error as LocalLibraryError {
-            // Linked-folder problems say what to do (reconnect the folder, or wait for iCloud).
-            fail(error.localizedDescription)
-        } catch { fail("Playback could not start. Check that the imported file is still available.") }
+        }
+    }
+
+    /// Moves on to the next song after one that couldn't be played, or reports the problem once
+    /// every song has been tried or the queue has run out.
+    private func skipOrFail(_ message: String, skipping: Bool, attempts: Int) {
+        if skipping, attempts + 1 < queue.songs.count, queue.advance() {
+            loadCurrent(skipping: true, attempts: attempts + 1)
+        } else {
+            fail(message)
+        }
     }
 
     /// Queues the song that would play next to crossfade in at the end of the current one, or
     /// takes it out when that changes. With crossfade off nothing is queued: the player stops
-    /// at the end and `didReachEnd` starts the next song itself.
+    /// at the end and `didReachEnd` starts the next song itself. Either way the next few songs
+    /// are asked for from iCloud, so they're on the device before they play.
     func refreshPreload() {
-        guard let loadedSongID, let song = current, loadedSongID == song.id else { return }
+        guard let loadedSongID, let song = current, loadedSongID == song.id, let library else { return }
         var lookahead = queue
         let following = error == nil && lookahead.advance(automatic: true) ? lookahead.current : nil
+        prefetch(after: lookahead, first: following)
         let fade = following.map { crossfade(from: song, to: $0) } ?? 0
-        let next = fade > 0 ? following : nil
-        let url = next.flatMap { try? library?.fileURL($0.id) }
-        player.setNext(id: url == nil ? nil : next?.id, url: url, crossfade: fade)
+        // Only a song already on the device is queued; reading one that isn't would wait for its
+        // download. `prefetch` queues it once it arrives.
+        guard fade > 0, let following, let url = try? library.fileURL(following.id), library.isOnDevice(url) else {
+            player.setNext(id: nil, url: nil)
+            return
+        }
+        player.setNext(id: following.id, url: url, crossfade: fade)
+    }
+
+    /// Asks for the next three songs; `queue` is already at `first`. While `first` downloads,
+    /// checks back every couple of seconds and queues it for its crossfade once it's ready.
+    private func prefetch(after queue: PlaybackQueue, first: Song?) {
+        prefetching?.cancel()
+        prefetching = nil
+        guard let first, let library else { return }
+        var lookahead = queue
+        var ids = [first.id]
+        while ids.count < 3, lookahead.advance(automatic: true), let song = lookahead.current, !ids.contains(song.id) {
+            ids.append(song.id)
+        }
+        // Looking a song's file up asks iCloud for it.
+        let urls = ids.map { try? library.fileURL($0) }
+        guard let url = urls.first ?? nil, !library.isOnDevice(url) else { return }
+        prefetching = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !Task.isCancelled else { return }
+                if library.isOnDevice(url) { return self.refreshPreload() }
+            }
+        }
     }
 
     /// The player ran straight into the queued song: the queue moves on to match, without
@@ -423,6 +587,7 @@ final class PlayerStore: ObservableObject {
         refreshTiming(duration: timing.duration)
         guard timeline.tick(at: timing.elapsed) else { return }
         publishTimeline()
+        if abs(elapsed - savedPosition) >= 5 { saveSession() }
     }
 
     private func refreshTiming(duration: Double? = nil) {

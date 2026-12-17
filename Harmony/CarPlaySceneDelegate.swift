@@ -116,7 +116,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// Rows that play their list from the tapped song.
     private func songRows(_ songs: [Song]) -> [CarPlayRow] {
         songs.prefix(CPListTemplate.maximumItemCount).enumerated().map { index, song in
-            row(song.title, detail: song.artistName, cover: song.coverArt, symbol: "music.note") { [weak self] in
+            // Songs still downloading from iCloud can't play yet.
+            let downloaded = store.isDownloaded(song.id)
+            let detail = downloaded ? song.artistName : "Not downloaded"
+            return row(song.title, detail: detail, cover: song.coverArt, symbol: "music.note") { [weak self] in
+                guard downloaded else { return }
                 self?.store.player.play(songs, at: index)
                 self?.showNowPlaying()
             }

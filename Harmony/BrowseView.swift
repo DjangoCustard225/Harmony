@@ -107,7 +107,10 @@ private struct LinkedFolderRow: View {
     }
 
     private func detail(available: Bool) -> String {
-        available ? counted(store.songCount(inFolder: folder.id), "song") : "Tap to reconnect"
+        guard available else { return "Tap to reconnect" }
+        let songs = counted(store.songCount(inFolder: folder.id), "song")
+        let left = store.downloadsLeft(inFolder: folder.id)
+        return left > 0 ? "\(songs) · \(left) downloading" : songs
     }
 
     private func reconnect() {

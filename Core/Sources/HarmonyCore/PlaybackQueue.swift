@@ -1,6 +1,6 @@
 import Foundation
 
-public enum RepeatMode: String, CaseIterable, Sendable { case off, all, one }
+public enum RepeatMode: String, CaseIterable, Codable, Sendable { case off, all, one }
 
 public struct PlaybackQueue: Sendable {
     public private(set) var songs: [Song] = []
@@ -92,6 +92,39 @@ public struct PlaybackQueue: Sendable {
             return false
         }
     }
+    /// The queue as song IDs, for saving between launches.
+    public struct Saved: Codable, Equatable, Sendable {
+        public var songIDs: [String]
+        public var originalIDs: [String]
+        public var index: Int
+        public var repeatMode: RepeatMode
+        public var shuffled: Bool
+    }
+
+    public var saved: Saved {
+        Saved(
+            songIDs: songs.map(\.id), originalIDs: original.map(\.id), index: index, repeatMode: repeatMode,
+            shuffled: shuffled)
+    }
+
+    /// Rebuilds a saved queue from the songs still in the library. A current song that's gone
+    /// gives way to the next one left; nil when none of the songs are left.
+    public init?(_ saved: Saved, song: (String) -> Song?) {
+        var songs: [Song] = []
+        var index: Int?
+        for (offset, id) in saved.songIDs.enumerated() {
+            guard let found = song(id) else { continue }
+            if index == nil, offset >= saved.index { index = songs.count }
+            songs.append(found)
+        }
+        guard !songs.isEmpty else { return nil }
+        self.songs = songs
+        self.index = index ?? songs.count - 1
+        original = saved.originalIDs.compactMap(song)
+        repeatMode = saved.repeatMode
+        shuffled = saved.shuffled
+    }
+
     public mutating func clearUpcoming() {
         guard songs.indices.contains(index) else { return }
         removeUpcoming(at: IndexSet((index + 1)..<songs.count))
