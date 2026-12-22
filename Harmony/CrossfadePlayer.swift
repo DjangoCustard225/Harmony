@@ -57,9 +57,15 @@ final class CrossfadePlayer: @unchecked Sendable {
         /// Splits off the bass while the song is in a crossfade, one filter per channel.
         var lows: [LowPass] = []
         private var input: AVAudioPCMBuffer?
+        /// The song's volume, from its ReplayGain tags.
+        var gain: Float
+        /// The volume of the last chunk read; a change glides over the next one.
+        private var lastGain: Float
 
-        init(id: String, url: URL) throws {
+        init(id: String, url: URL, gain: Float) throws {
             self.id = id
+            self.gain = gain
+            lastGain = gain
             self.url = url
             file = try AVAudioFile(forReading: url)
             nodeRate = file.processingFormat.sampleRate
@@ -102,8 +108,24 @@ final class CrossfadePlayer: @unchecked Sendable {
         /// Reads the next chunk, in the node's format. `last` is true once the song is finished.
         func read(into out: AVAudioPCMBuffer) -> Bool {
             let last = decode(into: out)
+            applyGain(to: out)
             produced += AVAudioFramePosition(out.frameLength)
             return last
+        }
+
+        private func applyGain(to buffer: AVAudioPCMBuffer) {
+            let from = lastGain, frames = Int(buffer.frameLength)
+            guard frames > 0, let channels = buffer.floatChannelData else { return }
+            lastGain = gain
+            guard gain != 1 || from != 1 else { return }
+            for channel in 0..<Int(buffer.format.channelCount) {
+                var start = from
+                var step = (gain - from) / Float(frames)
+                vDSP_vrampmul(channels[channel], 1, &start, &step, channels[channel], 1, vDSP_Length(frames))
+                // Tags without a peak can raise a song past full scale.
+                guard max(gain, from) > 1 else { continue }
+                for frame in 0..<frames { channels[channel][frame] = CrossfadePlayer.limit(channels[channel][frame]) }
+            }
         }
 
         private func decode(into out: AVAudioPCMBuffer) -> Bool {
@@ -181,12 +203,12 @@ final class CrossfadePlayer: @unchecked Sendable {
     /// Opens the song at `seconds` in, ready to play, and drops anything queued. Opening a file
     /// can be slow, for example in a cloud folder, so it happens off the main thread; loads run
     /// in the order they're asked for.
-    func load(id: String, url: URL, at seconds: Double = 0) async throws {
+    func load(id: String, url: URL, at seconds: Double = 0, gain: Float = 1) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 continuation.resume(
                     with: Result {
-                        let track = try Track(id: id, url: url)
+                        let track = try Track(id: id, url: url, gain: gain)
                         try self.connect()
                         guard let format = self.format, track.configure(output: format) else {
                             throw CocoaError(.fileReadCorruptFile)
@@ -221,12 +243,12 @@ final class CrossfadePlayer: @unchecked Sendable {
     ///
     /// `crossfade` is how many seconds the two songs overlap at most.
     @discardableResult
-    func setNext(id: String?, url: URL?, crossfade: Double = 0) -> Bool {
+    func setNext(id: String?, url: URL?, crossfade: Double = 0, gain: Float = 1) -> Bool {
         queue.sync {
             guard let current = tracks.first, !ended, let format else { return false }
             let overlap = AVAudioFramePosition(max(0, crossfade) * format.sampleRate)
             if tracks.count > 1, tracks[1].id == id, tracks[1].requestedOverlap == overlap { return true }
-            let next: Track? = id.flatMap { id in url.flatMap { try? Track(id: id, url: $0) } }
+            let next: Track? = id.flatMap { id in url.flatMap { try? Track(id: id, url: $0, gain: gain) } }
             guard let next else { return replaceNext(with: nil) }
             if !next.configure(output: format) { return replaceNext(with: nil) }
             next.requestedOverlap = overlap
@@ -235,6 +257,11 @@ final class CrossfadePlayer: @unchecked Sendable {
             if !next.planned { measure(next, after: current) }
             return true
         }
+    }
+
+    /// Changes a loaded or queued song's volume, heard within about a second.
+    func setGain(_ gain: Float, for id: String) {
+        queue.async { for track in self.tracks where track.id == id { track.gain = gain } }
     }
 
     func play() throws {
@@ -559,7 +586,7 @@ final class CrossfadePlayer: @unchecked Sendable {
     }
 
     /// Rounds off peaks where two loud songs overlap, instead of letting them clip.
-    private static func limit(_ x: Float) -> Float {
+    fileprivate static func limit(_ x: Float) -> Float {
         let size = abs(x)
         guard size > 0.95 else { return x }
         let y = 0.95 + 0.05 * tanh((size - 0.95) / 0.05)

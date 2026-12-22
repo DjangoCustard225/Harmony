@@ -21,24 +21,14 @@ struct FavoritesView: View {
                         }
                         if !artists.isEmpty {
                             section("Artists") {
-                                LazyVStack(spacing: 0) {
-                                    ForEach(artists) { artist in
-                                        NavigationLink {
-                                            ArtistDetailView(artist: artist)
-                                        } label: {
-                                            ArtistRow(artist: artist)
-                                        }.buttonStyle(.plain)
-                                    }
-                                }
+                                ArtistList(artists: artists, divided: false)
                             }
                         }
                         if !playlists.isEmpty {
                             section("Playlists") {
                                 LazyVStack(spacing: 0) {
                                     ForEach(playlists) { playlist in
-                                        NavigationLink {
-                                            PlaylistDetailView(playlistID: playlist.id)
-                                        } label: {
+                                        NavigationLink(value: LibraryPage.playlist(playlist)) {
                                             PlaylistRow(playlist: playlist).frame(
                                                 maxWidth: .infinity, alignment: .leading
                                             )

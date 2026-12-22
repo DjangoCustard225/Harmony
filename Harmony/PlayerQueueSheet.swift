@@ -2,13 +2,16 @@ import SwiftUI
 import HarmonyCore
 
 struct PlayerQueueSheet: View {
+    /// Whether the queue is part of the player, which has its own button to close it, instead of a sheet.
+    var embedded = false
     @Environment(\.dismiss) private var dismiss
     @Environment(AppStore.self) private var store
     @EnvironmentObject private var interface: PlaybackInterfaceState
     var body: some View {
         NavigationStack {
-            PlayerQueueView(onSelect: { dismiss() })
-                .background(AppBackground())
+            PlayerQueueView(onSelect: { if !embedded { dismiss() } })
+                .background { if !embedded { AppBackground() } }
+                .containerBackground(.clear, for: .navigation)
                 .scrollContentBackground(.hidden)
                 .safeAreaBar(edge: .bottom, spacing: 0) {
                     Color.clear.frame(height: 20).accessibilityHidden(true)
@@ -21,14 +24,19 @@ struct PlayerQueueSheet: View {
                             Button("Clear") { store.player.clearUpNext() }.accessibilityLabel("Clear Up Next")
                         }
                     }
-                    ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
+                    if !embedded {
+                        ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
+                    }
                 }
         }
         .songPrompts()
     }
 }
 
-private struct PlayerQueueView: View {
+/// The songs up next, in the queue sheet and in the wide player.
+struct PlayerQueueView: View {
+    /// In the player, which already shows the current song and a shuffle button.
+    var embedded = false
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @EnvironmentObject private var interface: PlaybackInterfaceState
@@ -42,22 +50,29 @@ private struct PlayerQueueView: View {
                     Text(queue.upcoming.isEmpty ? "Up next" : "\(counted(queue.upcoming.count, "song")) up next")
                         .font(.caption).foregroundStyle(theme.secondary)
                     Spacer()
-                    Button {
-                        player.toggleShuffle()
-                    } label: {
-                        Label("Shuffle", systemImage: "shuffle").font(.subheadline.weight(.semibold))
-                            .foregroundStyle(queue.shuffled ? .black : .white)
-                            .padding(.horizontal, 14).frame(height: 36)
-                            .glassEffect(
-                                queue.shuffled ? .regular.tint(.white).interactive() : .regular.interactive(),
-                                in: .capsule)
+                    if embedded {
+                        Button("Clear") { player.clearUpNext() }.font(.subheadline.weight(.semibold))
+                            .buttonStyle(.plain).foregroundStyle(.white.opacity(0.8))
+                            .opacity(queue.upcoming.isEmpty ? 0 : 1).disabled(queue.upcoming.isEmpty)
+                            .accessibilityLabel("Clear Up Next")
+                    } else {
+                        Button {
+                            player.toggleShuffle()
+                        } label: {
+                            Label("Shuffle", systemImage: "shuffle").font(.subheadline.weight(.semibold))
+                                .foregroundStyle(queue.shuffled ? .black : .white)
+                                .padding(.horizontal, 14).frame(height: 36)
+                                .glassEffect(
+                                    queue.shuffled ? .regular.tint(.white).interactive() : .regular.interactive(),
+                                    in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(interface.current == nil)
+                        .accessibilityValue(queue.shuffled ? "On" : "Off")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(interface.current == nil)
-                    .accessibilityValue(queue.shuffled ? "On" : "Off")
                 }
                 .padding(.bottom, 8)
-                if let song = interface.current {
+                if !embedded, let song = interface.current {
                     HStack(spacing: 10) {
                         ArtworkView(id: song.coverArt, size: 192).frame(width: 60, height: 60)
                         VStack(alignment: .leading, spacing: 3) {
@@ -91,7 +106,7 @@ private struct PlayerQueueView: View {
                         }
                     }
                 }
-            }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
+            }.padding(.horizontal, embedded ? 0 : 16).padding(.top, 8).padding(.bottom, 12)
         }.scrollIndicators(.never).scrollEdgeEffectStyle(.soft, for: .all)
     }
 }

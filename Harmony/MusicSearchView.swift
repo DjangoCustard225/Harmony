@@ -12,7 +12,7 @@ struct MusicSearchView: View {
     @State private var searching = false
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private enum SearchFilter: String, CaseIterable {
-        case all = "All", albums = "Albums", artists = "Artists", songs = "Tracks"
+        case all = "All", albums = "Albums", artists = "Artists", songs = "Songs"
     }
 
     var body: some View {
@@ -75,21 +75,10 @@ struct MusicSearchView: View {
         }
         if (filter == .all || filter == .artists) && !results.artists.isEmpty {
             if filter == .all { SectionTitle(title: "Artists") }
-            LazyVStack(spacing: 0) {
-                ForEach(results.artists) { artist in
-                    VStack(spacing: 0) {
-                        NavigationLink {
-                            ArtistDetailView(artist: artist)
-                        } label: {
-                            ArtistRow(artist: artist)
-                        }.buttonStyle(.plain)
-                        Divider().overlay(theme.border).padding(.leading, 74)
-                    }
-                }
-            }
+            ArtistList(artists: results.artists)
         }
         if (filter == .all || filter == .songs) && !results.songs.isEmpty {
-            if filter == .all { SectionTitle(title: "Tracks") }
+            if filter == .all { SectionTitle(title: "Songs") }
             LazyVStack(spacing: 0) {
                 ForEach(Array(results.songs.enumerated()), id: \.element.id) { index, song in
                     VStack(spacing: 0) {

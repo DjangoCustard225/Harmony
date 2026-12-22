@@ -82,9 +82,7 @@ struct PlaylistsView: View {
     private var list: some View {
         List {
             ForEach(playlists) { playlist in
-                NavigationLink {
-                    PlaylistDetailView(playlistID: playlist.id)
-                } label: {
+                NavigationLink(value: LibraryPage.playlist(playlist)) {
                     PlaylistRow(playlist: playlist)
                 }
                 .listRowBackground(Color.clear)

@@ -1,8 +1,8 @@
 # Building Harmony
 
-Use Xcode 27 and Swift 6.4 or later. Open `Harmony.xcodeproj`, choose a signing team, and run the Harmony scheme on an iPhone with iOS 27 or later.
+Use Xcode 27 and Swift 6.4 or later. Open `Harmony.xcodeproj`, choose a signing team, and run the Harmony scheme on an iPhone or iPad with iOS 27 or later.
 
-Regenerate the project after adding or removing Swift files or changing the version in `Harmony/Info.plist`:
+Regenerate the project after adding or removing Swift files or changing the version. Set the version in both `Harmony/Info.plist` and `HarmonyWidgets/Info.plist`:
 
 ```sh
 swift Scripts/GenerateXcodeProject.swift
@@ -18,7 +18,7 @@ Run the core tests and format checks:
 
 ```sh
 swift test --package-path Core
-swift format lint --strict --recursive Harmony Core/Sources Core/Tests Scripts Package.swift Core/Package.swift
+swift format lint --strict --recursive Harmony HarmonyWidgets Core/Sources Core/Tests Scripts Package.swift Core/Package.swift
 ```
 
 To check FLAC extraction against a known file, run the tests with `HARMONY_METADATA_FIXTURE` pointing to a FLAC and `HARMONY_METADATA_EXPECTED` pointing to a JSON `TrackMetadata` document. The test is skipped without them.
@@ -29,6 +29,6 @@ Xcode uses the Icon Composer source `HarmonyIcon.icon`, which provides the dark 
 
 ## TestFlight
 
-The **Upload to TestFlight** workflow (`.github/workflows/testflight.yml`) runs by hand from the Actions tab. It tests, archives with automatic signing through an App Store Connect API key, checks the CarPlay entitlement and uploads the build.
+The **Upload to TestFlight** workflow (`.github/workflows/testflight.yml`) runs by hand from the Actions tab. It tests, archives with automatic signing through an App Store Connect API key, checks the CarPlay and App Group entitlements and uploads the build.
 
 It needs three repository secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY` (the whole `.p8` file). The build number is `run number × 10 + attempt`; the version comes from `Harmony/Info.plist`.

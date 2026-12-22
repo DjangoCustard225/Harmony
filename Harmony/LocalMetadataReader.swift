@@ -65,11 +65,36 @@ enum LocalMetadataReader {
             } else if let number = try? await item.load(.numberValue) {
                 native.append(number.stringValue, for: key)
             }
+            if let gain = await replayGainTag(item) { native.append(gain.value, for: gain.name) }
         }
         if native.lyrics == nil, let lyrics = try? await asset.load(.lyrics) { native.append(lyrics, for: "LYRICS") }
         for (key, values) in native.tags where result.text(key) == nil {
             for value in values { result.append(value, for: key) }
         }
         return result
+    }
+
+    /// Reads only a song's ReplayGain tags, for songs added before Harmony kept them.
+    static func replayGain(_ url: URL) async -> ReplayGain {
+        if let flac = await Task.detached(operation: { try? FLACMetadata.read(from: url) }).value {
+            return ReplayGain(flac)
+        }
+        var tags = TrackMetadata()
+        for item in (try? await AVURLAsset(url: url).load(.metadata)) ?? [] {
+            if let gain = await replayGainTag(item) { tags.append(gain.value, for: gain.name) }
+        }
+        return ReplayGain(tags)
+    }
+
+    /// MP3s keep the tag's name in a user text frame's description, and M4As in the item's identifier.
+    private static func replayGainTag(_ item: AVMetadataItem) async -> (name: String, value: String)? {
+        var name = item.identifier.flatMap { ReplayGain.tag(named: $0.rawValue) }
+        if name == nil, item.identifier == .id3MetadataUserText,
+            let description = (try? await item.load(.extraAttributes))?[.info] as? String
+        {
+            name = ReplayGain.tag(named: description)
+        }
+        guard let name, let value = try? await item.load(.stringValue) else { return nil }
+        return (name, value)
     }
 }

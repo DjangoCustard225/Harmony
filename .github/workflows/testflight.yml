@@ -45,7 +45,7 @@ jobs:
         run: swift test --package-path Core
 
       - name: Check Swift formatting
-        run: swift format lint --strict --recursive Harmony Core/Sources Core/Tests Scripts Package.swift Core/Package.swift
+        run: swift format lint --strict --recursive Harmony HarmonyWidgets Core/Sources Core/Tests Scripts Package.swift Core/Package.swift
 
       - name: Set a unique build number
         shell: bash
@@ -53,6 +53,7 @@ jobs:
           # Each run, and each re-run of a run, gets a higher number than the one before.
           BUILD=$((GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT))
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" Harmony/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" HarmonyWidgets/Info.plist
           echo "Uploading $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Harmony/Info.plist) (build $BUILD)"
 
       - name: Generate the Xcode project
@@ -98,11 +99,13 @@ jobs:
             rm -rf build/Harmony.xcarchive
             archive CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/logs/archive-unsigned.log
             # An unsigned build carries no entitlements and the export keeps only those it finds,
-            # so sign it ad hoc with them first.
+            # so sign it ad hoc with them first, the widgets before the app that holds them.
+            codesign --force --sign - --entitlements HarmonyWidgets/HarmonyWidgets.entitlements \
+              build/Harmony.xcarchive/Products/Applications/Harmony.app/PlugIns/HarmonyWidgets.appex
             codesign --force --sign - --entitlements Harmony.entitlements \
               build/Harmony.xcarchive/Products/Applications/Harmony.app
           fi
-          # Export a copy first: an upload without the CarPlay entitlement would look fine but not work.
+          # Export a copy first: an upload without its entitlements would look fine but not work.
           sed 's|<string>upload</string>|<string>export</string>|' build/ExportOptions.plist > build/CheckOptions.plist
           xcodebuild -exportArchive -archivePath build/Harmony.xcarchive \
             -exportPath build/check -exportOptionsPlist build/CheckOptions.plist "${AUTH[@]}" \
@@ -113,6 +116,14 @@ jobs:
             echo "::error::The signed app is missing the CarPlay entitlement."
             exit 1
           }
+          codesign -d --entitlements - --xml build/check/unpacked/Payload/Harmony.app/PlugIns/HarmonyWidgets.appex \
+            > build/logs/widget-entitlements.plist
+          for file in entitlements widget-entitlements; do
+            grep -q "group.app.harmony.music" "build/logs/$file.plist" || {
+              echo "::error::The App Group is missing from $file, so the widgets would stay empty. Add group.app.harmony.music to both App IDs in the Apple Developer portal."
+              exit 1
+            }
+          done
           xcodebuild -exportArchive -archivePath build/Harmony.xcarchive \
             -exportPath build/export -exportOptionsPlist build/ExportOptions.plist "${AUTH[@]}" \
             2>&1 | tee build/logs/export.log

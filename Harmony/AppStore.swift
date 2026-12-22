@@ -91,6 +91,8 @@ final class AppStore {
     private(set) var favorites = Favorites()
     /// A page the player asked to open. The current tab pushes it once the player has closed.
     var pageRequest: LibraryPage?
+    /// Lyrics or the queue, to show when the player opens.
+    var playerPanelRequest: PlayerPanel?
     /// A song waiting for the user to confirm "Remove from Harmony".
     var songRemovalRequest: Song?
     /// Bumped whenever `refreshLibrary` reads the index, for views that read it directly.
@@ -155,8 +157,15 @@ final class AppStore {
     }
     /// Waits until the library has been read; library work started before then waits here.
     func waitUntilLoaded() async { await loading?.value }
-    /// Opens linked folders, then catches up with changes made while Harmony was closed.
+    @ObservationIgnored private var launching: Task<Void, Never>?
+    /// Opens linked folders, then catches up with changes made while Harmony was closed. The phone's
+    /// window and the car's screen both ask for this; it runs once.
     func launch() async {
+        let task = launching ?? Task { await catchUp() }
+        launching = task
+        await task.value
+    }
+    private func catchUp() async {
         await waitUntilLoaded()
         await library?.openLinkedFolders()
         await refreshImportedMetadata()
@@ -280,6 +289,23 @@ final class AppStore {
         return await Task.detached(priority: .userInitiated) {
             SearchResults.matching(query, albums: albums, artists: artists, songs: songs)
         }.value
+    }
+
+    /// Opens the page a widget was tapped for. One that's gone just opens Harmony.
+    func open(_ link: WidgetLink) async {
+        await waitUntilLoaded()
+        let page: LibraryPage?
+        switch link {
+        case .player:
+            player.expanded = player.current != nil
+            return
+        case .album(let id): page = album(id).map(LibraryPage.album)
+        case .artist(let id): page = artist(id).map(LibraryPage.artist)
+        case .playlist(let id): page = playlist(id).map(LibraryPage.playlist)
+        }
+        guard let page else { return }
+        player.expanded = false
+        pageRequest = page
     }
 
     // MARK: Favorites

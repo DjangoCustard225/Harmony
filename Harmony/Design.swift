@@ -120,12 +120,10 @@ struct AlbumGrid: View {
             alignment: .leading, spacing: 16
         ) {
             ForEach(albums) { album in
-                NavigationLink {
-                    AlbumDetailView(album: album)
-                } label: {
+                NavigationLink(value: LibraryPage.album(album)) {
                     AlbumCard(album: album)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).hoverEffect(.lift)
                 .contextMenu {
                     // Tapping a custom preview only closes the menu, so this opens the album instead.
                     if let openAlbum {
@@ -164,6 +162,7 @@ struct PlaybackButtons<Trailing: View>: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
     let songs: [Song]
+    var alignment = HorizontalAlignment.center
     /// The round button on the right, such as a `FavoriteButton`.
     @ViewBuilder var trailing: Trailing
 
@@ -197,7 +196,7 @@ struct PlaybackButtons<Trailing: View>: View {
             }
             .buttonStyle(.plain)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
     }
 }
 
@@ -239,12 +238,13 @@ extension View {
 
 /// Keeps pages filled with a cover's colour dark in light mode, with the tab bar left light.
 private struct DarkScheme: ViewModifier {
+    @Environment(AppNavigation.self) private var navigation
     let enabled: Bool
     /// The app's appearance, read from above this page's own dark override.
     @Environment(\.colorScheme) private var appearance
 
     func body(content: Content) -> some View {
-        if enabled {
+        if enabled && !navigation.hasSidebar {
             content.toolbarColorScheme(.dark, for: .navigationBar).environment(\.colorScheme, .dark)
                 .toolbarColorScheme(appearance == .light ? .light : nil, for: .tabBar)
         } else {
@@ -366,6 +366,8 @@ struct SongMenu: View {
     var removal: SongRemoval? = nil
     /// Off on the song's own album page.
     var showsAlbum = true
+    /// Song Info opens a page, so it needs a navigation stack around the menu.
+    var showsFileActions = true
     var body: some View {
         Menu {
             Group {
@@ -393,7 +395,7 @@ struct SongMenu: View {
             if let removal {
                 Button(removal.title, systemImage: "minus.circle", role: .destructive, action: removal.action)
             }
-            SongFileActions(song: song)
+            if showsFileActions { SongFileActions(song: song) }
         } label: {
             Image(systemName: "ellipsis").font(.body).foregroundStyle(theme.secondary).frame(width: 36, height: 44)
                 .contentShape(Rectangle())

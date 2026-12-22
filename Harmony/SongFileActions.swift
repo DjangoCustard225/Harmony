@@ -8,7 +8,7 @@ struct SongFileActions: View {
         NavigationLink {
             TrackInfoView(song: song)
         } label: {
-            Label("Track Info", systemImage: "info.circle")
+            Label("Song Info", systemImage: "info.circle")
         }
         Button("Remove from Harmony", systemImage: "trash", role: .destructive) { store.songRemovalRequest = song }
     }

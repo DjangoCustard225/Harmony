@@ -10,14 +10,14 @@ struct TrackInfoView: View {
     var body: some View {
         List {
             if let track {
-                Section("Track") {
+                Section("Song") {
                     field("Title", track.song.title)
                     field("Artist", track.song.artist)
                     field("Album artist", track.song.albumArtist)
                     field("Album", track.song.album)
                     field("Genre", track.genre)
                     field("Year", track.year.map(String.init))
-                    field("Track", track.song.track.map(String.init))
+                    field("Track number", track.song.track.map(String.init))
                     field("Disc", track.song.discNumber.map(String.init))
                     field("Filename", track.originalFilename ?? track.filename)
                     field("Location", store.library?.location(of: track))
@@ -29,17 +29,18 @@ struct TrackInfoView: View {
                         field("Sample rate", metadata.sampleRate.map { "\($0) Hz" })
                         field("Channels", metadata.channels.map(String.init))
                         field("Bit depth", metadata.bitsPerSample.map { "\($0) bit" })
+                        field("ReplayGain", ReplayGain(metadata).song.map { String(format: "%+.1f dB", $0) })
                         field(
                             "File size",
                             metadata.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) })
                     }.listRowBackground(theme.surface)
                 }
             } else {
-                ContentUnavailableView("Track no longer available", systemImage: "music.note")
+                ContentUnavailableView("Song no longer available", systemImage: "music.note")
             }
         }
         .scrollIndicators(.never)
-        .navigationTitle("Track Info").navigationBarTitleDisplayMode(.inline).pageBackground()
+        .navigationTitle("Song Info").navigationBarTitleDisplayMode(.inline).pageBackground()
         .toolbar {
             if track != nil {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -98,7 +99,7 @@ private struct TrackEditView: View {
                 }.listRowBackground(theme.surface)
                 Section {
                     number("Year", $year)
-                    number("Track", $trackNumber)
+                    number("Track number", $trackNumber)
                     number("Disc", $disc)
                 }.listRowBackground(theme.surface)
                 if track.edits != nil || edited != track.tagFields {
@@ -115,7 +116,7 @@ private struct TrackEditView: View {
             }
             .scrollIndicators(.never)
             .scrollContentBackground(.hidden)
-            .navigationTitle("Edit Track").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Edit Song").navigationBarTitleDisplayMode(.inline)
             .pageBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

@@ -6,6 +6,7 @@ struct PlaylistDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.wideLayout) private var wide
     let playlistID: String
     @State private var renaming: Playlist?
     @State private var confirmingDelete = false
@@ -27,17 +28,20 @@ struct PlaylistDetailView: View {
         let songs = entries.map(\.song)
         return ScrollView {
             VStack(spacing: 0) {
-                CoverHeaderView(id: nil, mosaic: store.playlistCovers(songs))
-                VStack(spacing: 24) {
-                    VStack(spacing: 16) {
-                        heading(playlist)
-                        PlaybackButtons(songs: songs) {
-                            FavoriteButton(id: playlist.id, kind: .playlist)
-                        }
+                CollectionHeader {
+                    CoverHeaderView(id: nil, mosaic: store.playlistCovers(songs), card: true)
+                } details: { alignment in
+                    heading(playlist, alignment: alignment)
+                    PlaybackButtons(songs: songs, alignment: alignment) {
+                        FavoriteButton(id: playlist.id, kind: .playlist)
                     }
+                } compact: {
+                    CoverHeaderView(id: nil, mosaic: store.playlistCovers(songs))
+                }
+                Group {
                     if entries.isEmpty { emptyPlaylist } else { trackList(playlist, entries: entries) }
-                }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 28)
-            }.frame(maxWidth: 640).frame(maxWidth: .infinity)
+                }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 28)
+            }.frame(maxWidth: wide ? 1000 : 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
         .scrollIndicators(.never)
@@ -73,13 +77,14 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private func heading(_ playlist: Playlist) -> some View {
-        VStack(spacing: 10) {
-            Text(playlist.name).font(.title2.weight(.bold)).foregroundStyle(.white)
+    private func heading(_ playlist: Playlist, alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 10) {
+            Text(playlist.name).font(alignment == .leading ? .largeTitle.weight(.bold) : .title2.weight(.bold))
+                .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             Text("Updated \(playlist.modified.formatted(date: .abbreviated, time: .omitted))")
-                .font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
-        }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                .font(.footnote.weight(.semibold)).foregroundStyle(.primary.opacity(0.6))
+        }.collectionHeading(alignment)
     }
 
     private func trackList(_ playlist: Playlist, entries: [PlaylistEntry]) -> some View {
@@ -115,7 +120,7 @@ struct PlaylistDetailView: View {
                 Button("Delete Playlist", systemImage: "trash", role: .destructive) { confirmingDelete = true }
             }
         } label: {
-            Image(systemName: "ellipsis").foregroundStyle(.white)
+            Image(systemName: "ellipsis").foregroundStyle(.primary)
         }
         .accessibilityLabel("Playlist actions")
     }

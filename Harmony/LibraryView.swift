@@ -10,30 +10,30 @@ enum LibraryCategory: String {
 struct LibraryHomeView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
+    @Environment(AppNavigation.self) private var navigation
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                link("Albums", symbol: "square.stack") { LibraryView(category: .albums) }
-                Divider().overlay(theme.border).padding(.leading, 48)
-                link("Artists", symbol: "person.2") { LibraryView(category: .artists) }
-                Divider().overlay(theme.border).padding(.leading, 48)
-                link("Songs", symbol: "music.note") { LibraryView(category: .songs) }
-                Divider().overlay(theme.border).padding(.leading, 48)
-                link("Playlists", symbol: "music.note.list") { PlaylistsView() }
-                Divider().overlay(theme.border).padding(.leading, 48)
-                link("Favorites", symbol: "star") { FavoritesView() }
-                Divider().overlay(theme.border)
+                // The sidebar lists these itself.
+                if !navigation.hasSidebar {
+                    ForEach(LibrarySection.allCases) { section in
+                        link(section)
+                        Divider().overlay(theme.border).padding(.leading, section == .favorites ? 0 : 48)
+                    }
+                }
                 if !store.isLibraryLoaded {
                     // Shown only while a large library is read at launch.
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                 } else if store.recentAlbums.isEmpty {
                     LibraryEmptyState(title: "No music yet", symbol: "music.note").padding(.top, 40)
                 } else {
-                    Text("Recently Added").font(.title2.weight(.bold)).foregroundStyle(.primary)
-                        .accessibilityAddTraits(.isHeader)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 28).padding(.bottom, 14)
+                    if !navigation.hasSidebar {
+                        Text("Recently Added").font(.title2.weight(.bold)).foregroundStyle(.primary)
+                            .accessibilityAddTraits(.isHeader)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 28).padding(.bottom, 14)
+                    }
                     AlbumGrid(albums: store.recentAlbums)
                 }
             }
@@ -41,15 +41,15 @@ struct LibraryHomeView: View {
             .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
         .scrollIndicators(.never)
-        .navigationTitle("Library")
+        .navigationTitle(navigation.hasSidebar ? "Recently Added" : "Library")
         .pageBackground()
     }
 
-    private func link(_ title: String, symbol: String, @ViewBuilder destination: () -> some View) -> some View {
-        NavigationLink(destination: destination) {
+    private func link(_ section: LibrarySection) -> some View {
+        NavigationLink(value: LibraryPage.section(section)) {
             HStack(spacing: 16) {
-                Image(systemName: symbol).font(.title3).foregroundStyle(theme.secondary).frame(width: 32)
-                Text(title).font(.title3).foregroundStyle(.primary)
+                Image(systemName: section.symbol).font(.title3).foregroundStyle(theme.secondary).frame(width: 32)
+                Text(section.title).font(.title3).foregroundStyle(.primary)
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(theme.secondary)
             }
@@ -133,18 +133,7 @@ struct LibraryView: View {
         case .albums:
             AlbumGrid(albums: albums)
         case .artists:
-            LazyVStack(spacing: 0) {
-                ForEach(store.artists) { artist in
-                    VStack(spacing: 0) {
-                        NavigationLink {
-                            ArtistDetailView(artist: artist)
-                        } label: {
-                            ArtistRow(artist: artist)
-                        }.buttonStyle(.plain)
-                        Divider().overlay(theme.border).padding(.leading, 74)
-                    }
-                }
-            }
+            ArtistList(artists: store.artists)
         case .songs:
             LazyVStack(spacing: 0) {
                 ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
@@ -181,5 +170,44 @@ struct ArtistRow: View {
             Text(artist.name).font(.headline).foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.vertical, 4).contentShape(Rectangle())
+    }
+}
+
+/// Artists as rows, or as a grid of portraits where there's room.
+struct ArtistList: View {
+    @Environment(\.appTheme) private var theme
+    @Environment(\.wideLayout) private var wide
+    let artists: [Artist]
+    var divided = true
+
+    var body: some View {
+        if wide {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 140, maximum: 200), spacing: 20, alignment: .top)], spacing: 24
+            ) {
+                ForEach(artists) { artist in
+                    NavigationLink(value: LibraryPage.artist(artist)) {
+                        VStack(spacing: 10) {
+                            ArtistPortraitView(artist: artist, cornerRadius: 0, size: 480)
+                                .aspectRatio(1, contentMode: .fit).clipShape(Circle())
+                            Text(artist.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                                .lineLimit(2).multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).hoverEffect(.lift)
+                }
+            }
+        } else {
+            LazyVStack(spacing: 0) {
+                ForEach(artists) { artist in
+                    VStack(spacing: 0) {
+                        NavigationLink(value: LibraryPage.artist(artist)) { ArtistRow(artist: artist) }
+                            .buttonStyle(.plain)
+                        if divided { Divider().overlay(theme.border).padding(.leading, 74) }
+                    }
+                }
+            }
+        }
     }
 }

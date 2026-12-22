@@ -2,7 +2,7 @@ import Foundation
 
 /// A folder the user linked (for example in iCloud Drive). Its songs play from where they are and
 /// are never copied into, or deleted by, Harmony.
-public struct LinkedFolder: Codable, Identifiable, Equatable, Sendable {
+public struct LinkedFolder: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public var name: String
     /// Security-scoped bookmark that reopens the folder on later launches.

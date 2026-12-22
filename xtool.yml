@@ -1,6 +1,13 @@
 version: 1
 bundleID: app.harmony.music
+product: Harmony
 infoPath: Harmony/Info.plist
+# The CarPlay entitlement in Harmony.entitlements only works in builds signed for the App Store.
+entitlementsPath: HarmonyWidgets/HarmonyWidgets.entitlements
 iconPath: AppIcon.png
 resources:
   - Harmony/PrivacyInfo.xcprivacy
+extensions:
+  - product: HarmonyWidgets
+    infoPath: HarmonyWidgets/Info.plist
+    entitlementsPath: HarmonyWidgets/HarmonyWidgets.entitlements

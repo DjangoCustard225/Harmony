@@ -3,6 +3,8 @@ import Combine
 import HarmonyCore
 
 struct LyricsView: View {
+    /// Whether the lyrics are part of the player, which has its own button to close them, instead of a sheet.
+    var embedded = false
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @EnvironmentObject private var interface: PlaybackInterfaceState
@@ -16,7 +18,7 @@ struct LyricsView: View {
     @State private var revision = UUID()
     @State private var activeLine: Int?
 
-    private let horizontalPadding: CGFloat = 28
+    private var horizontalPadding: CGFloat { embedded ? 4 : 28 }
     private let lyricAnchor = UnitPoint(x: 0.5, y: 0.38)
     private var player: PlayerStore { store.player }
     private var lyrics: StructuredLyrics? { versions.indices.contains(selection) ? versions[selection] : nil }
@@ -26,7 +28,8 @@ struct LyricsView: View {
     var body: some View {
         NavigationStack {
             content
-                .background { LyricsBackdrop() }
+                .background { if !embedded { LyricsBackdrop() } }
+                .containerBackground(.clear, for: .navigation)
                 .navigationTitle("").navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(.hidden, for: .navigationBar)
         }
@@ -135,8 +138,8 @@ struct LyricsView: View {
         }
         // Swiping down also closes the sheet; the system draws this as a Liquid Glass ✕ for
         // VoiceOver, Switch Control and anyone who doesn't know to swipe.
-        ToolbarItem(placement: .topBarTrailing) {
-            Button(role: .close) { dismiss() }
+        if !embedded {
+            ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
         }
     }
 

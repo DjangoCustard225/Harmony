@@ -4,6 +4,7 @@ import HarmonyCore
 struct AlbumDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
+    @Environment(\.wideLayout) private var wide
     let album: Album
     @State private var showingInfo = false
 
@@ -14,23 +15,26 @@ struct AlbumDetailView: View {
         let songs = current?.songs ?? []
         ScrollView {
             VStack(spacing: 0) {
-                CoverHeaderView(id: shown.coverArt)
-                VStack(spacing: 24) {
-                    VStack(spacing: 16) {
-                        heading(shown)
-                        if current != nil {
-                            PlaybackButtons(songs: songs) {
-                                FavoriteButton(id: album.id, kind: .album)
-                            }
+                CollectionHeader {
+                    CoverHeaderView(id: shown.coverArt, card: true)
+                } details: { alignment in
+                    heading(shown, alignment: alignment)
+                    if current != nil {
+                        PlaybackButtons(songs: songs, alignment: alignment) {
+                            FavoriteButton(id: album.id, kind: .album)
                         }
                     }
+                } compact: {
+                    CoverHeaderView(id: shown.coverArt)
+                }
+                Group {
                     if current == nil {
                         ContentUnavailableView("Album removed", systemImage: "square.stack")
                     } else {
                         trackList(songs, albumArtist: shown.artistName)
                     }
-                }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 28)
-            }.frame(maxWidth: 640).frame(maxWidth: .infinity)
+                }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 28)
+            }.frame(maxWidth: wide ? 1000 : 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
         .scrollIndicators(.never)
@@ -49,34 +53,33 @@ struct AlbumDetailView: View {
                     SongCollectionActions(songs: songs)
                     Button("Album Info", systemImage: "info.circle") { showingInfo = true }
                 } label: {
-                    Image(systemName: "ellipsis").foregroundStyle(.white)
+                    Image(systemName: "ellipsis").foregroundStyle(.primary)
                 }
                 .disabled(songs.isEmpty).accessibilityLabel("Album actions")
             }
         }
     }
 
-    private func heading(_ album: Album) -> some View {
+    private func heading(_ album: Album, alignment: HorizontalAlignment) -> some View {
         let details = [album.genre?.trimmingCharacters(in: .whitespacesAndNewlines), album.year.map(String.init)]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         // Spaced and sized like Apple Music's album header.
-        return VStack(spacing: 0) {
-            Text(album.name).font(.title2.weight(.bold)).foregroundStyle(.white)
+        return VStack(alignment: alignment, spacing: 0) {
+            Text(album.name).font(alignment == .leading ? .largeTitle.weight(.bold) : .title2.weight(.bold))
+                .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             if let artist = artist(of: album) {
-                NavigationLink {
-                    ArtistDetailView(artist: artist)
-                } label: {
-                    Text(album.artistName).font(.title3).foregroundStyle(.white.opacity(0.9))
+                NavigationLink(value: LibraryPage.artist(artist)) {
+                    Text(album.artistName).font(.title3).foregroundStyle(.primary.opacity(0.9))
                 }.buttonStyle(.plain).padding(.top, 4).accessibilityHint("Open artist page")
             } else {
-                Text(album.artistName).font(.title3).foregroundStyle(.white.opacity(0.9)).padding(.top, 4)
+                Text(album.artistName).font(.title3).foregroundStyle(.primary.opacity(0.9)).padding(.top, 4)
             }
             if !details.isEmpty {
-                Text(details).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
+                Text(details).font(.footnote.weight(.semibold)).foregroundStyle(.primary.opacity(0.6))
                     .padding(.top, 10)
             }
-        }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
+        }.collectionHeading(alignment)
     }
 
     private func artist(of album: Album) -> Artist? {
@@ -138,7 +141,7 @@ struct AlbumTrackRow: View {
                     }.font(.body).frame(width: 28)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(song.title).font(.body)
-                            .foregroundStyle(interface.current?.id == song.id ? theme.accent : .white).lineLimit(2)
+                            .foregroundStyle(interface.current?.id == song.id ? theme.accent : .primary).lineLimit(2)
                         if showArtist {
                             Text(song.artistName).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
                         }

@@ -62,6 +62,40 @@ final class PlayerStore: ObservableObject {
         let seconds = defaults.object(forKey: Self.crossfadeSecondsKey) as? Double ?? Self.defaultCrossfadeSeconds
         return min(max(seconds, Self.crossfadeRange.lowerBound), Self.crossfadeRange.upperBound)
     }
+    static let replayGainKey = "replayGain"
+    /// ReplayGain tags read from songs' files, for songs whose saved tags have none.
+    private var replayGains: [String: ReplayGain] = [:]
+
+    private var replayGainMode: ReplayGainMode {
+        UserDefaults.standard.string(forKey: Self.replayGainKey).flatMap(ReplayGainMode.init) ?? .off
+    }
+
+    /// The song's volume, or nil when its file has to be read first.
+    private func knownGain(of id: String) -> Float? {
+        let mode = replayGainMode
+        guard mode != .off else { return 1 }
+        if let saved = library?.track(id)?.metadata.map(ReplayGain.init), !saved.isEmpty {
+            return saved.scale(for: mode)
+        }
+        return replayGains[id]?.scale(for: mode)
+    }
+
+    private func gain(of id: String, url: URL) async -> Float {
+        if let known = knownGain(of: id) { return known }
+        replayGains[id] = await LocalMetadataReader.replayGain(url)
+        return knownGain(of: id) ?? 1
+    }
+
+    /// Applies a changed ReplayGain setting to the playing song and the one queued after it.
+    func refreshReplayGain() {
+        guard let library, let loadedSongID else { return }
+        var lookahead = queue
+        let next = lookahead.advance(automatic: true) ? lookahead.current?.id : nil
+        for id in Set([loadedSongID, next].compactMap { $0 }) {
+            guard let url = try? library.fileURL(id), library.isOnDevice(url) else { continue }
+            Task { player.setGain(await gain(of: id, url: url), for: id) }
+        }
+    }
     private var library: LocalMusicLibrary?
     private var clock: Timer?
     private var notifications: [NSObjectProtocol] = []
@@ -81,6 +115,8 @@ final class PlayerStore: ObservableObject {
     private var prefetching: Task<Void, Never>?
     private var savingQueue: Task<Void, Never>?
     private var savedPosition: Double = 0
+    /// Play was pressed before the saved queue was back, as a car does when it connects.
+    private var resumeWhenRestored = false
     var current: Song? { queue.current }
 
     init(artwork: ArtworkCache) {
@@ -194,6 +230,10 @@ final class PlayerStore: ObservableObject {
     /// Brings back the queue saved when Harmony last closed, paused where it was. `song` finds
     /// a song in the library by ID.
     func restoreSession(song: (String) -> Song?) {
+        defer {
+            if resumeWhenRestored { resume() }
+            resumeWhenRestored = false
+        }
         guard current == nil, let data = try? Data(contentsOf: LibraryLocations.queue),
             let saved = try? JSONDecoder().decode(PlaybackQueue.Saved.self, from: data),
             let restored = PlaybackQueue(saved, song: song)
@@ -254,6 +294,10 @@ final class PlayerStore: ObservableObject {
     /// Whether a song can be played or queued now; linked iCloud songs can't until they're
     /// downloaded. Set by the app.
     var isPlayable: (String) -> Bool = { _ in true }
+    /// Called when the song, its position or playing changes, for the widgets.
+    var onNowPlayingChange: () -> Void = {}
+    /// Whether playback was asked for and hasn't started yet.
+    var isOpening: Bool { wantsPlayback && !isPlaying && error == nil }
 
     /// Plays the songs from `index`, leaving out ones that can't play yet.
     func play(_ songs: [Song], at index: Int = 0, shuffle: Bool = false) {
@@ -300,13 +344,17 @@ final class PlayerStore: ObservableObject {
     func pause() {
         wantsPlayback = false
         resumeAfterInterruption = false
+        resumeWhenRestored = false
         buffering = false
         player.pause()
         syncPlaying()
         saveSession()
     }
     func resume() {
-        guard current != nil else { return }
+        guard current != nil else {
+            if library == nil { resumeWhenRestored = true }
+            return
+        }
         if error == nil, loadedSongID == nil, loading != nil {
             // Still opening the song: it starts once it's ready.
             try? activateAudio()
@@ -352,7 +400,8 @@ final class PlayerStore: ObservableObject {
 
     func next(automatic: Bool = false) {
         if queue.advance(automatic: automatic) {
-            loadCurrent(skipping: automatic)
+            // Skipping past a song that can't play beats stopping at it, above all in a car.
+            loadCurrent(skipping: true)
         } else if automatic {
             pause()
             atEnd = true
@@ -453,9 +502,19 @@ final class PlayerStore: ObservableObject {
                 // Leave other apps' audio alone when the song starts paused.
                 if autoplay { try activateAudio() }
                 buffering = autoplay
+                // A song that takes a while to open, such as from iCloud, is named on the lock
+                // screen and in the car meanwhile.
+                let announcing = Task {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled, self.playbackID == playbackID, loadedSongID == nil else { return }
+                    updateNowPlaying()
+                }
+                defer { announcing.cancel() }
                 let url = try await library.downloadedURL(song.id)
                 guard self.playbackID == playbackID else { return }
-                do { try await player.load(id: song.id, url: url, at: start) } catch {
+                let gain = await gain(of: song.id, url: url)
+                guard self.playbackID == playbackID else { return }
+                do { try await player.load(id: song.id, url: url, at: start, gain: gain) } catch {
                     guard self.playbackID == playbackID else { return }
                     return skipOrFail(
                         "This audio format could not be played. Import a supported file and try again.",
@@ -479,7 +538,8 @@ final class PlayerStore: ObservableObject {
                 // They're open by then, so a second failure reports normally instead of retrying.
                 await library.openLinkedFolders()
                 guard self.playbackID == playbackID else { return }
-                loadCurrent(autoplay: autoplay, at: start, skipping: skipping, attempts: attempts)
+                // Play may have been pressed while they opened.
+                loadCurrent(autoplay: wantsPlayback, at: start, skipping: skipping, attempts: attempts)
             } catch let error as LocalLibraryError {
                 guard self.playbackID == playbackID else { return }
                 // Linked-folder problems say what to do (reconnect the folder, or wait for iCloud).
@@ -519,7 +579,10 @@ final class PlayerStore: ObservableObject {
             player.setNext(id: nil, url: nil)
             return
         }
-        player.setNext(id: following.id, url: url, crossfade: fade)
+        let gain = knownGain(of: following.id)
+        player.setNext(id: following.id, url: url, crossfade: fade, gain: gain ?? 1)
+        // Read well before the song fades in.
+        if gain == nil { Task { player.setGain(await self.gain(of: following.id, url: url), for: following.id) } }
     }
 
     /// Asks for the next three songs; `queue` is already at `first`. While `first` downloads,
@@ -629,7 +692,8 @@ final class PlayerStore: ObservableObject {
     private func updateNowPlaying(force: Bool = false) {
         guard let song = current else { return }
         let rate: Float =
-            timeline.pendingSeek == nil && error == nil && wantsPlayback && isPlaying ? 1 : 0
+            timeline.pendingSeek == nil && error == nil && wantsPlayback && isPlaying && loadedSongID == song.id
+            ? 1 : 0
         let state = NowPlayingPublication.State(
             playbackID: playbackID, duration: duration, rate: rate,
             artworkRevision: artworkRevision, seekID: timeline.pendingSeek?.id,
@@ -647,6 +711,7 @@ final class PlayerStore: ObservableObject {
         ]
         if let mediaArtwork { info[MPMediaItemPropertyArtwork] = mediaArtwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        onNowPlayingChange()
     }
 
     deinit {

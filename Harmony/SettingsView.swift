@@ -1,4 +1,5 @@
 import SwiftUI
+import HarmonyCore
 
 /// The Settings tab: how Harmony looks and plays, and library upkeep.
 struct SettingsView: View {
@@ -13,6 +14,7 @@ struct SettingsView: View {
                 } label: {
                     Label("Crossfade", systemImage: "play.circle")
                 }
+                ReplayGainPicker()
             }
             .listRowBackground(theme.surface)
             LibrarySettings()
@@ -34,6 +36,22 @@ private struct AppearanceSettings: View {
             .pickerStyle(.menu)
         }
         .listRowBackground(theme.surface)
+    }
+}
+
+/// Evens out the volume between songs that have ReplayGain tags.
+private struct ReplayGainPicker: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage(PlayerStore.replayGainKey) private var mode = ReplayGainMode.off
+
+    var body: some View {
+        Picker(selection: $mode) {
+            ForEach(ReplayGainMode.allCases) { Text($0.title).tag($0) }
+        } label: {
+            Label("ReplayGain", systemImage: "speaker.wave.2")
+        }
+        .pickerStyle(.menu)
+        .onChange(of: mode) { store.player.refreshReplayGain() }
     }
 }
 

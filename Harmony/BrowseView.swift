@@ -68,9 +68,7 @@ private struct LinkedFolderRow: View {
         let available = store.isFolderAvailable(folder.id)
         Group {
             if available {
-                NavigationLink {
-                    FolderBrowserView(folder: folder, path: "")
-                } label: {
+                NavigationLink(value: LibraryPage.folder(folder, path: "")) {
                     label(available: true)
                 }
             } else {
@@ -138,9 +136,7 @@ struct FolderBrowserView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(listing.subfolders) { subfolder in
-                            NavigationLink {
-                                FolderBrowserView(folder: folder, path: subfolder.path)
-                            } label: {
+                            NavigationLink(value: LibraryPage.folder(folder, path: subfolder.path)) {
                                 SubfolderRow(subfolder: subfolder)
                             }
                             .buttonStyle(.plain)

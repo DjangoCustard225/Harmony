@@ -142,23 +142,33 @@ struct CoverHeaderView: View {
     let id: String?
     /// Cover IDs for a split cover, used instead of `id` when there are at least two.
     var mosaic: [String] = []
+    /// Only the cover, for the wide layout, which places it itself.
+    var card = false
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if card {
+            framed
+        } else {
+            framed
+                // About 65% of an iPhone's width, at most 280 points.
+                .frame(maxWidth: 280)
+                .padding(.horizontal, 68)
+                // Clears the status bar and the navigation bar's buttons.
+                .padding(.top, 127)
+                .padding(.bottom, 18)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var framed: some View {
         cover
-            // About 65% of an iPhone's width, at most 280 points.
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 280)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
                 // A faint light outline, so the cover stands out on dark pages.
                 RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.1))
             }
             .shadow(color: .black.opacity(0.2), radius: 14, y: 8)
-            .padding(.horizontal, 68)
-            // Clears the status bar and the navigation bar's buttons.
-            .padding(.top, 127)
-            .padding(.bottom, 18)
-            .frame(maxWidth: .infinity)
             .accessibilityHidden(true)
     }
 
@@ -171,17 +181,19 @@ struct CoverHeaderView: View {
     }
 }
 
-/// Fills an album or playlist page with a colour taken from its cover, as Apple Music does.
+/// Fills an album or playlist page with a colour taken from its cover, as Apple Music does on iPhone.
+/// Beside the sidebar pages keep the plain background, as they do on iPad.
 struct CoverPageBackground: ViewModifier {
     @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
+    @Environment(AppNavigation.self) private var navigation
     let id: String?
     @State private var color: Color?
 
     func body(content: Content) -> some View {
         content
-            .environment(\.appTheme, theme.onCoverColor)
-            .background { (color ?? .black).ignoresSafeArea() }
+            .environment(\.appTheme, navigation.hasSidebar ? theme : theme.onCoverColor)
+            .background { if !navigation.hasSidebar { (color ?? .black).ignoresSafeArea() } }
             .task(id: "\(store.sessionID):\(id ?? "")") {
                 guard let id, let library = store.library,
                     let image = await store.artwork.image(id: id, library: library, size: 600)

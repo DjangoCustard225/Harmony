@@ -5,6 +5,7 @@ struct ArtistDetailView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
     @AppStorage("artistDetailsEnabled") private var enabled = true
+    @Environment(\.wideLayout) private var wide
     let artist: Artist
     @State private var loading = true
     @State private var showsAbout = false
@@ -15,17 +16,22 @@ struct ArtistDetailView: View {
         let albums = store.albums.filter { $0.artistId == artist.id }
         ScrollView {
             VStack(spacing: 0) {
-                ArtworkHeaderView(id: nil, artist: artist)
-                VStack(alignment: .leading, spacing: 24) {
-                    Text(artist.name).font(.title2.weight(.bold))
-                        .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                CollectionHeader {
+                    ArtistPortraitView(artist: artist, cornerRadius: 0).clipShape(Circle())
+                        .shadow(color: .black.opacity(0.2), radius: 14, y: 8).accessibilityHidden(true)
+                } details: { alignment in
+                    Text(artist.name).font(alignment == .leading ? .largeTitle.weight(.bold) : .title2.weight(.bold))
+                        .collectionHeading(alignment)
                         .accessibilityAddTraits(.isHeader)
                     if !albums.isEmpty {
-                        let songs = store.songs(by: artist)
-                        PlaybackButtons(songs: songs) {
+                        PlaybackButtons(songs: store.songs(by: artist), alignment: alignment) {
                             FavoriteButton(id: artist.id, kind: .artist)
                         }
                     }
+                } compact: {
+                    ArtworkHeaderView(id: nil, artist: artist)
+                }
+                VStack(alignment: .leading, spacing: 24) {
                     if let biography = profile?.biography {
                         Button {
                             showsAbout = true
@@ -49,8 +55,8 @@ struct ArtistDetailView: View {
                             AlbumGrid(albums: albums)
                         }
                     }
-                }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 28)
-            }.frame(maxWidth: 640).frame(maxWidth: .infinity)
+                }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 28)
+            }.frame(maxWidth: wide ? 1000 : 640).frame(maxWidth: .infinity)
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
         .scrollIndicators(.never)

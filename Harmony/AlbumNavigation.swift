@@ -6,28 +6,37 @@ extension EnvironmentValues {
     @Entry var openAlbum: ((Album) -> Void)? = nil
 }
 
-/// An album or artist page asked for from outside a tab's navigation stack, such as the player.
-enum LibraryPage: Hashable {
-    case album(Album)
-    case artist(Artist)
-}
-
 /// A tab's navigation stack, with stable routes for opening albums from menus and pages the
 /// player asks for (see `AppStore.pageRequest`).
 struct AlbumNavigationStack<Root: View>: View {
     @Environment(AppStore.self) private var store
-    @State private var path = NavigationPath()
-    /// Whether this stack's tab is showing with the player closed, so a requested page slides in
-    /// where it can be seen.
-    var isActive: Bool
+    @Environment(AppNavigation.self) private var navigation
+    @Environment(\.appTheme) private var theme
+    @EnvironmentObject private var interface: PlaybackInterfaceState
+    let tab: AppTab
     @ViewBuilder var root: Root
 
+    /// Whether this stack's tab is showing with the player closed, so a requested page slides in
+    /// where it can be seen.
+    private var isActive: Bool { navigation.tab == tab && !interface.expanded }
+
     var body: some View {
-        NavigationStack(path: $path) {
-            root.navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
-                .navigationDestination(for: Artist.self) { ArtistDetailView(artist: $0) }
+        NavigationStack(path: navigation.path(tab)) {
+            root.navigationDestination(for: LibraryPage.self) { page in
+                switch page {
+                case .section(let section): LibrarySectionView(section: section)
+                case .album(let album): AlbumDetailView(album: album)
+                case .artist(let artist): ArtistDetailView(artist: artist)
+                case .playlist(let playlist): PlaylistDetailView(playlistID: playlist.id)
+                case .folder(let folder, let path): FolderBrowserView(folder: folder, path: path)
+                }
+            }
         }
-        .environment(\.openAlbum) { path.append($0) }
+        .id(navigation.revisions[tab])
+        .tint(theme.accent)
+        .floatingPlayer()
+        .reportsTabBarPlacement(for: tab)
+        .environment(\.openAlbum) { navigation.paths[tab, default: []].append(.album($0)) }
         .onChange(of: store.pageRequest, initial: true) { openRequestedPage() }
         .onChange(of: isActive) { openRequestedPage() }
     }
@@ -35,9 +44,19 @@ struct AlbumNavigationStack<Root: View>: View {
     private func openRequestedPage() {
         guard isActive, let page = store.pageRequest else { return }
         store.pageRequest = nil
-        switch page {
-        case .album(let album): path.append(album)
-        case .artist(let artist): path.append(artist)
+        navigation.paths[tab, default: []].append(page)
+    }
+}
+
+struct LibrarySectionView: View {
+    let section: LibrarySection
+    var body: some View {
+        switch section {
+        case .albums: LibraryView(category: .albums)
+        case .artists: LibraryView(category: .artists)
+        case .songs: LibraryView(category: .songs)
+        case .playlists: PlaylistsView()
+        case .favorites: FavoritesView()
         }
     }
 }

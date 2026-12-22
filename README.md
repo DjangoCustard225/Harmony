@@ -32,7 +32,10 @@ Harmony keeps your music on your device. Import audio files, browse your library
 - Make playlists, and star albums, artists and playlists as favorites.
 - Read embedded tags and synced or plain lyrics.
 - Crossfade between songs, with an adjustable length.
+- Even out the volume between songs with ReplayGain tags.
+- Add Home Screen and Lock Screen widgets.
 - Play from CarPlay.
+- Use it on iPhone and iPad, with a sidebar, a two-pane player and keyboard shortcuts on larger screens.
 - See artist photos and biographies when online.
 - Play MP3, AAC/M4A, ALAC, FLAC, WAV and AIFF files supported by iOS.
 
