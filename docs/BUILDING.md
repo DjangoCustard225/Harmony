@@ -29,6 +29,9 @@ Xcode uses the Icon Composer source `HarmonyIcon.icon`, which provides the dark 
 
 ## TestFlight
 
-The **Upload to TestFlight** workflow (`.github/workflows/testflight.yml`) runs by hand from the Actions tab. It tests, archives with automatic signing through an App Store Connect API key, checks the CarPlay and App Group entitlements and uploads the build.
+`Scripts/UploadToTestFlight.sh` tests, archives with automatic signing through an App Store Connect API key, checks the CarPlay and App Group entitlements and uploads the build. It needs a Mac, so it runs by hand from either:
 
-It needs three repository secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY` (the whole `.p8` file). The build number is `run number × 10 + attempt`; the version comes from `Harmony/Info.plist`.
+- **GitHub:** the **Upload to TestFlight** workflow in the Actions tab, with the repository secrets below.
+- **Codemagic:** the `testflight` workflow in `codemagic.yaml`, with the secrets in a variable group named `app_store_connect`.
+
+Both need `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY` (the whole `.p8` file). The build number is the minutes since the start of 2026, so it always goes up; the version comes from `Harmony/Info.plist`.
