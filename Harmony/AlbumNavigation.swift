@@ -29,6 +29,7 @@ struct AlbumNavigationStack<Root: View>: View {
                 case .artist(let artist): ArtistDetailView(artist: artist)
                 case .playlist(let playlist): PlaylistDetailView(playlistID: playlist.id)
                 case .folder(let folder, let path): FolderBrowserView(folder: folder, path: path)
+                case .songInfo(let song): TrackInfoView(song: song)
                 }
             }
         }

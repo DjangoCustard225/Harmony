@@ -331,6 +331,7 @@ final class PlayerStore: ObservableObject {
 
     /// Removes a song from Up Next; `index` is its position in the queue.
     func removeFromUpNext(at index: Int) { queue.removeUpcoming(at: [index]) }
+    func moveInUpNext(from source: Int, to destination: Int) { queue.moveUpcoming(from: source, to: destination) }
     func clearUpNext() { queue.clearUpcoming() }
     func toggleShuffle() { queue.toggleShuffle() }
 

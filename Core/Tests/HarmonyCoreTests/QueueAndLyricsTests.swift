@@ -2,24 +2,39 @@ import XCTest
 @testable import HarmonyCore
 
 final class QueueAndLyricsTests: XCTestCase {
-    func testSynchronizedLyricsOffsetsAndSeekPositions() {
-        let lines = [LyricLine(start: 1000, value: "First"), LyricLine(start: 2000, value: "Second")]
-        let early = StructuredLyrics(synced: true, offset: 100, line: lines)
-        XCTAssertNil(early.activeLineIndex(at: 0.8))
-        XCTAssertEqual(early.activeLineIndex(at: 0.9), 0)
-        XCTAssertEqual(early.activeLineIndex(at: 1.9), 1)
-        XCTAssertEqual(early.seekTime(for: 0)!, 0.9, accuracy: 0.001)
-        XCTAssertEqual(early.seekTime(for: 1)!, 1.9, accuracy: 0.001)
-        let late = StructuredLyrics(synced: true, offset: -100, line: lines)
-        XCTAssertNil(late.activeLineIndex(at: 1))
-        XCTAssertEqual(late.activeLineIndex(at: 1.1), 0)
-        XCTAssertEqual(late.seekTime(for: 0)!, 1.1, accuracy: 0.001)
-        XCTAssertNil(late.seekTime(for: -1))
-        XCTAssertNil(late.seekTime(for: 2))
-        XCTAssertNil(late.activeLineIndex(at: .nan))
-        let plain = StructuredLyrics(line: [LyricLine(value: "Text")])
-        XCTAssertNil(plain.activeLineIndex(at: 10))
-        XCTAssertNil(plain.seekTime(for: 0))
+    func testSynchronizedLyricsFollowTheOffset() {
+        let lines = [LyricLine(start: 1000, value: "First"), LyricLine(start: 2000, value: " Second ")]
+        let early = StructuredLyrics(synced: true, offset: 100, line: lines).cues
+        XCTAssertEqual(early.map(\.text), ["First", "Second"])
+        XCTAssertEqual(early[0].start, 0.9, accuracy: 0.001)
+        XCTAssertEqual(early[0].end, 1.9, accuracy: 0.001)
+        XCTAssertEqual(early[1].end, .infinity)
+        XCTAssertNil(early.index(at: 0.8))
+        XCTAssertEqual(early.index(at: 0.91), 0)
+        XCTAssertEqual(early.index(at: 60), 1)
+        XCTAssertNil(early.index(at: .nan))
+        let late = StructuredLyrics(synced: true, offset: -100, line: lines).cues
+        XCTAssertNil(late.index(at: 1))
+        XCTAssertEqual(late.index(at: 1.11), 0)
+        XCTAssertEqual(StructuredLyrics(synced: true, offset: 5000, line: lines).cues.map(\.start), [0, 0])
+        XCTAssertTrue(StructuredLyrics(line: [LyricLine(value: "Text")]).cues.isEmpty)
+    }
+
+    func testLongSilencesInLyricsBecomePauses() {
+        func cues(_ lines: [(Double, String)]) -> [LyricCue] {
+            StructuredLyrics(synced: true, line: lines.map { LyricLine(start: $0.0 * 1000, value: $0.1) }).cues
+        }
+        let song = cues([(6, "one"), (9, ""), (16, "two"), (18, ""), (19, "three"), (25, "")])
+        XCTAssertEqual(song.map(\.text), [nil, "one", nil, "two", "three"])
+        XCTAssertEqual(song[2], LyricCue(text: nil, start: 9, end: 16))
+        XCTAssertEqual(song[2].progress(at: 12.5), 0.5, accuracy: 0.001)
+        XCTAssertEqual(song[2].progress(at: 100), 1)
+        XCTAssertEqual(song[4].progress(at: 100), 1)
+        // Notes and repeated empty lines are one pause, and a song that starts singing at once has none.
+        XCTAssertEqual(
+            cues([(0, "♪"), (0.9, "one"), (3, "♪ ♪"), (6, ""), (12, "two")]).map(\.text), ["one", nil, "two"])
+        XCTAssertEqual(cues([(0, ""), (8, "one")]).map(\.text), [nil, "one"])
+        XCTAssertTrue(cues([(1, ""), (9, "♪")]).isEmpty)
     }
 
     func testQueueBoundariesRepeatAndPlayNext() throws {
@@ -165,6 +180,28 @@ final class QueueAndLyricsTests: XCTestCase {
         queue.toggleShuffle()
         XCTAssertEqual(queue.songs.map(\.id), ["1"])
         XCTAssertEqual(queue.current?.id, "1")
+    }
+
+    func testMovingUpcomingSongs() throws {
+        let songs = try decodeSongs() + decodeSongs()
+        var queue = PlaybackQueue()
+        queue.replace(songs, startingAt: 1)
+        queue.moveUpcoming(from: 2, to: 5)
+        XCTAssertEqual(queue.songs.map(\.id), ["1", "2", "1", "2", "3", "3"])
+        queue.moveUpcoming(from: 4, to: 2)
+        XCTAssertEqual(queue.songs.map(\.id), ["1", "2", "3", "1", "2", "3"])
+        // The current song and earlier ones stay put, and so do moves outside the queue.
+        queue.moveUpcoming(from: 1, to: 3)
+        queue.moveUpcoming(from: 3, to: 0)
+        queue.moveUpcoming(from: 3, to: 6)
+        XCTAssertEqual(queue.songs.map(\.id), ["1", "2", "3", "1", "2", "3"])
+        XCTAssertEqual(queue.index, 1)
+
+        // Moving songs while shuffled doesn't change the order shuffle returns to.
+        queue.replace(try decodeSongs(), startingAt: 0, shuffle: true)
+        queue.moveUpcoming(from: 1, to: 2)
+        queue.toggleShuffle()
+        XCTAssertEqual(queue.songs.map(\.id), ["1", "2", "3"])
     }
 
     private func decodeSongs() throws -> [Song] {

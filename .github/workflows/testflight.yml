@@ -51,7 +51,8 @@ jobs:
         shell: bash
         run: |
           # Each run, and each re-run of a run, gets a higher number than the one before.
-          BUILD=$((GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT))
+          # Build 422 was uploaded from another repository, so the numbers here start above it.
+          BUILD=$((400 + GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT))
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" Harmony/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" HarmonyWidgets/Info.plist
           echo "Uploading $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Harmony/Info.plist) (build $BUILD)"

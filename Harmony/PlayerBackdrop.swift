@@ -3,6 +3,10 @@ import SwiftUI
 struct PlayerBackdrop: View {
     @EnvironmentObject private var appearance: ArtworkAppearance
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The cover, blurred once into a small image. A live blur would be redrawn on every frame of the
+    /// player's animations.
+    @State private var glow: UIImage?
 
     var body: some View {
         GeometryReader { geometry in
@@ -10,10 +14,10 @@ struct PlayerBackdrop: View {
                 LinearGradient(
                     colors: [theme.playerPrimary, theme.playerSecondary, theme.playerPrimary], startPoint: .topLeading,
                     endPoint: .bottomTrailing)
-                if let image = appearance.image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .saturation(1.8).blur(radius: 65).opacity(0.55)
+                if let glow {
+                    Image(uiImage: glow).resizable().interpolation(.high).scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height).opacity(0.55)
+                        .id(ObjectIdentifier(glow)).transition(.opacity)
                 }
                 LinearGradient(
                     stops: [
@@ -23,6 +27,27 @@ struct PlayerBackdrop: View {
                     ], startPoint: .top, endPoint: .bottom)
             }.frame(width: geometry.size.width, height: geometry.size.height).clipped()
         }.allowsHitTesting(false).accessibilityHidden(true)
+            .task(id: appearance.image.map(ObjectIdentifier.init)) {
+                let image = appearance.image
+                let blurred = await Task.detached(priority: .userInitiated) { image.flatMap(Self.blurred) }.value
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion || glow == nil ? nil : .easeInOut(duration: 0.45)) { glow = blurred }
+            }
+    }
+
+    nonisolated private static func blurred(_ image: UIImage) -> UIImage? {
+        let side: CGFloat = 128
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let small = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            image.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        guard let input = CIImage(image: small) else { return nil }
+        let output = input.clampedToExtent()
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.8])
+            .applyingGaussianBlur(sigma: 10).cropped(to: input.extent)
+        return CIContext().createCGImage(output, from: output.extent).map { UIImage(cgImage: $0) }
     }
 }
 

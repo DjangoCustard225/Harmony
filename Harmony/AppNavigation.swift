@@ -25,6 +25,7 @@ enum LibraryPage: Hashable {
     case artist(Artist)
     case playlist(Playlist)
     case folder(LinkedFolder, path: String)
+    case songInfo(Song)
 }
 
 enum AppTab: Hashable {

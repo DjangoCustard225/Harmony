@@ -361,46 +361,57 @@ struct SongRemoval {
 /// The "…" button at the end of a song row.
 struct SongMenu: View {
     @Environment(\.appTheme) private var theme
-    @Environment(AppStore.self) private var store
     let song: Song
     var removal: SongRemoval? = nil
     /// Off on the song's own album page.
     var showsAlbum = true
-    /// Song Info opens a page, so it needs a navigation stack around the menu.
-    var showsFileActions = true
+    /// Whether the menu is in the player, which closes to show a page.
+    var inPlayer = false
     var body: some View {
         Menu {
-            Group {
-                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                    store.player.playNext([song])
-                }
-                Button("Add to Queue", systemImage: "text.badge.plus") { store.player.addToQueue([song]) }
-            }
-            .disabled(!store.isDownloaded(song.id))
-            AddToPlaylistMenu(songs: [song])
-            let album = showsAlbum ? store.album(song.albumId) : nil
-            let artist = store.artistPage(for: song)
-            if album != nil || artist != nil {
-                Menu {
-                    if let album {
-                        Button("Album", systemImage: "square.stack") { store.pageRequest = .album(album) }
-                    }
-                    if let artist {
-                        Button("Artist", systemImage: "music.microphone") { store.pageRequest = .artist(artist) }
-                    }
-                } label: {
-                    Label("Go to", systemImage: "arrow.forward.circle")
-                }
-            }
-            if let removal {
-                Button(removal.title, systemImage: "minus.circle", role: .destructive, action: removal.action)
-            }
-            if showsFileActions { SongFileActions(song: song) }
+            SongMenuItems(song: song, removal: removal, showsAlbum: showsAlbum, inPlayer: inPlayer)
         } label: {
             Image(systemName: "ellipsis").font(.body).foregroundStyle(theme.secondary).frame(width: 36, height: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Actions for \(song.title)")
+    }
+}
+
+/// What a song's menu offers, behind its "…" button or a long press.
+struct SongMenuItems: View {
+    @Environment(AppStore.self) private var store
+    let song: Song
+    var removal: SongRemoval? = nil
+    var showsAlbum = true
+    var inPlayer = false
+    var body: some View {
+        Group {
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                store.player.playNext([song])
+            }
+            Button("Add to Queue", systemImage: "text.badge.plus") { store.player.addToQueue([song]) }
+        }
+        .disabled(!store.isDownloaded(song.id))
+        AddToPlaylistMenu(songs: [song])
+        let album = showsAlbum ? store.album(song.albumId) : nil
+        let artist = store.artistPage(for: song)
+        if album != nil || artist != nil {
+            Menu {
+                if let album {
+                    Button("Album", systemImage: "square.stack") { store.pageRequest = .album(album) }
+                }
+                if let artist {
+                    Button("Artist", systemImage: "music.microphone") { store.pageRequest = .artist(artist) }
+                }
+            } label: {
+                Label("Go to", systemImage: "arrow.forward.circle")
+            }
+        }
+        if let removal {
+            Button(removal.title, systemImage: "minus.circle", role: .destructive, action: removal.action)
+        }
+        SongFileActions(song: song, inPlayer: inPlayer)
     }
 }
 

@@ -92,6 +92,15 @@ public struct PlaybackQueue: Sendable {
             return false
         }
     }
+    /// Moves a song that's still to come to another place after the current one. Both are positions in
+    /// `songs`, the second being where the song ends up. While shuffled, the unshuffled order stays.
+    public mutating func moveUpcoming(from source: Int, to destination: Int) {
+        guard source > index, destination > index, source != destination, songs.indices.contains(source),
+            songs.indices.contains(destination)
+        else { return }
+        songs.insert(songs.remove(at: source), at: destination)
+        if !shuffled { original = songs }
+    }
     /// The queue as song IDs, for saving between launches.
     public struct Saved: Codable, Equatable, Sendable {
         public var songIDs: [String]

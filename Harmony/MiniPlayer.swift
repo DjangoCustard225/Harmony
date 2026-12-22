@@ -84,7 +84,7 @@ struct FloatingPlayer: View {
                     }.contentShape(Rectangle())
                 }.accessibilityLabel("Now playing: \(song.title) by \(song.artistName). Open player")
                     .padding(.horizontal, 8)
-                SongMenu(song: song, showsFileActions: false)
+                SongMenu(song: song, inPlayer: true)
                 button("quote.bubble", label: "Lyrics", small: true, on: true) { open(.lyrics) }
                 button("list.bullet", label: "Queue", small: true, on: true) { open(.queue) }
             }
