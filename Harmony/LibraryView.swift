@@ -23,8 +23,7 @@ struct LibraryHomeView: View {
                     }
                 }
                 if !store.isLibraryLoaded {
-                    // Shown only while a large library is read at launch.
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                    LibraryLoadingIndicator().frame(maxWidth: .infinity).padding(.top, 40)
                 } else if store.recentAlbums.isEmpty {
                     LibraryEmptyState(title: "No music yet", symbol: "music.note").padding(.top, 40)
                 } else {
@@ -56,6 +55,18 @@ struct LibraryHomeView: View {
             .padding(.vertical, 14).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Shown at launch while a large library is read. Most are ready sooner, so it waits rather than flash.
+struct LibraryLoadingIndicator: View {
+    @State private var visible = false
+
+    var body: some View {
+        ProgressView().opacity(visible ? 1 : 0).task {
+            try? await Task.sleep(for: .milliseconds(400))
+            visible = true
+        }
     }
 }
 

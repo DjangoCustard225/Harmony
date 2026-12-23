@@ -37,7 +37,7 @@ struct PlaylistsView: View {
                     Label("No playlists yet", systemImage: "music.note.list")
                 } actions: {
                     Button("New Playlist", systemImage: "plus") { store.newPlaylistRequest = [] }
-                        .buttonStyle(.glass).controlSize(.large)
+                        .buttonStyle(.glass).controlSize(.large).padding(.top, 8)
                     if store.songs.isEmpty { ImportMusicButton() }
                 }
             } else {

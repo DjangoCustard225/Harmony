@@ -14,7 +14,7 @@ struct PlayerSeekView: View {
         let isScrubbing = scrubbing && scrubPlaybackID == playbackID
         let slider = MinimalSeekSlider(
             thickness: timesBelow ? 6 : 2, value: isScrubbing ? scrub : player.elapsed,
-            duration: player.canSeek ? player.duration : 0,
+            duration: player.duration, isEnabled: player.canSeek,
             onChange: { if player.playbackID == playbackID { scrub = $0 } },
             onCommit: { if player.playbackID == playbackID { player.seek($0) } }
         ) { editing in
@@ -53,13 +53,13 @@ struct PlayerSeekView: View {
                 scrubPlaybackID = nil
             }
     }
-
 }
 
 private struct MinimalSeekSlider: UIViewRepresentable {
     let thickness: CGFloat
     let value: Double
     let duration: Double
+    let isEnabled: Bool
     var onChange: (Double) -> Void
     var onCommit: (Double) -> Void
     var onEditingChanged: (Bool) -> Void
@@ -78,7 +78,7 @@ private struct MinimalSeekSlider: UIViewRepresentable {
     func updateUIView(_ control: SeekControl, context: Context) {
         context.coordinator.parent = self
         control.duration = duration.isFinite ? max(0, duration) : 0
-        control.isEnabled = control.duration > 0
+        control.isEnabled = isEnabled && control.duration > 0
         // UIKit can still report isTracking while delivering editingDidEnd. Our own
         // editing flag is already cleared then, so the final actual time must be applied.
         if !control.scrubbing { control.value = min(max(0, value), control.duration) }

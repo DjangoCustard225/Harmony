@@ -30,7 +30,7 @@ public enum SongSortOrder: String, CaseIterable, Identifiable, Sendable {
 
 extension LocalLibraryIndex {
     public func songs(sortedBy order: SongSortOrder, reversed: Bool = false) -> [Song] {
-        tracks.sorted { lhs, rhs in
+        tracks.concurrentlySorted { lhs, rhs in
             let a = lhs.song, b = rhs.song
             let primary: ComparisonResult
             switch order {

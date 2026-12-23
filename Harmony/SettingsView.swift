@@ -101,10 +101,10 @@ private struct LibrarySettings: View {
         Section("Library") {
             Button("Import Music", systemImage: "plus") { store.importMode = .files }
                 .disabled(store.libraryBusy)
-            TaskButton("Refresh Library", busy: store.refreshingLibrary) {
+            TaskButton("Refresh Library", systemImage: "arrow.clockwise", busy: store.refreshingLibrary) {
                 await store.refreshLibraryFromDisk()
             }
-            TaskButton("Refresh Metadata", busy: store.refreshingMetadata) {
+            TaskButton("Refresh Metadata", systemImage: "tag", busy: store.refreshingMetadata) {
                 await store.refreshImportedMetadata(force: true)
             }
             NavigationLink {
@@ -114,7 +114,7 @@ private struct LibrarySettings: View {
             }
             .disabled(store.libraryBusy)
             LibraryProgressRow()
-            Toggle("Fetch Artist Info", isOn: $artistDetails).tint(theme.switchTint)
+            Toggle("Fetch Artist Info", systemImage: "person.crop.circle", isOn: $artistDetails).tint(theme.switchTint)
         }
         .listRowBackground(theme.surface)
     }
@@ -124,11 +124,13 @@ private struct LibrarySettings: View {
 private struct TaskButton: View {
     @Environment(AppStore.self) private var store
     let title: String
+    let systemImage: String
     let busy: Bool
     let action: () async -> Void
 
-    init(_ title: String, busy: Bool, action: @escaping () async -> Void) {
+    init(_ title: String, systemImage: String, busy: Bool, action: @escaping () async -> Void) {
         self.title = title
+        self.systemImage = systemImage
         self.busy = busy
         self.action = action
     }
@@ -138,7 +140,7 @@ private struct TaskButton: View {
             Task { await action() }
         } label: {
             HStack {
-                Label(title, systemImage: "arrow.clockwise")
+                Label(title, systemImage: systemImage)
                 Spacer()
                 if busy { ProgressView() }
             }

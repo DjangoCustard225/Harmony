@@ -106,7 +106,8 @@ final class LocalLibraryTests: XCTestCase {
         XCTAssertEqual(album.duration, 180)
         XCTAssertEqual(album.songs.count, 3)
         XCTAssertEqual(album.coverArt, "2")
-        XCTAssertEqual(library.artists.first { $0.name == "Band" }?.albums.map(\.id), [album.id])
+        let artists = LocalLibraryIndex.artists(from: library.albums)
+        XCTAssertEqual(artists.first { $0.name == "Band" }?.albums.map(\.id), [album.id])
     }
     func testMissingMetadataHasUsefulFallbacks() {
         let track = LocalTrack(filename: "a.wav", title: "  ", artist: nil, album: " ")
@@ -128,12 +129,16 @@ final class LocalLibraryTests: XCTestCase {
         let library = LocalLibraryIndex(tracks: [
             LocalTrack(id: "1", filename: "a.mp3", title: "Été", artist: "Band", album: "Summer")
         ])
-        XCTAssertEqual(library.search("ete").songs.map(\.id), ["1"])
-        XCTAssertEqual(library.search("  BAND ").songs.count, 1)
-        XCTAssertEqual(library.search("summer").albums.count, 1)
-        XCTAssertEqual(library.search("Band").artists.count, 1)
-        XCTAssertTrue(library.search(" ").isEmpty)
-        XCTAssertTrue(library.search("winter").isEmpty)
+        let catalog = LibraryCatalog(index: library, songOrder: .title, reversed: false)
+        func search(_ query: String) -> SearchResults {
+            SearchResults.matching(query, albums: catalog.albums, artists: catalog.artists, songs: catalog.songs)
+        }
+        XCTAssertEqual(search("ete").songs.map(\.id), ["1"])
+        XCTAssertEqual(search("  BAND ").songs.count, 1)
+        XCTAssertEqual(search("summer").albums.count, 1)
+        XCTAssertEqual(search("Band").artists.count, 1)
+        XCTAssertTrue(search(" ").isEmpty)
+        XCTAssertTrue(search("winter").isEmpty)
     }
     func testManifestRoundTripPreservesFilesArtworkAndLyrics() throws {
         let track = LocalTrack(
@@ -141,7 +146,7 @@ final class LocalLibraryTests: XCTestCase {
             lyrics: "First\nSecond")
         let original = LocalLibraryIndex(tracks: [track])
         let restored = try JSONDecoder().decode(LocalLibraryIndex.self, from: JSONEncoder().encode(original))
-        XCTAssertEqual(restored.songs, original.songs)
+        XCTAssertEqual(restored.tracks.map(\.song), original.tracks.map(\.song))
         XCTAssertEqual(restored.tracks[0].filename, "1.m4a")
         XCTAssertEqual(restored.tracks[0].artworkFilename, "1.art")
         XCTAssertEqual(restored.tracks[0].lyrics, "First\nSecond")
@@ -153,9 +158,8 @@ final class LocalLibraryTests: XCTestCase {
         var library = LocalLibraryIndex(tracks: [a, b])
         library.remove("a")
         XCTAssertEqual(library.albums[0].songs.count, 1)
-        XCTAssertEqual(library.songs.map(\.id), ["b"])
+        XCTAssertEqual(library.tracks.map(\.id), ["b"])
         library.remove("b")
         XCTAssertTrue(library.albums.isEmpty)
-        XCTAssertTrue(library.artists.isEmpty)
     }
 }

@@ -32,7 +32,7 @@ final class PlayerPresenterController: UIViewController {
     init(store: AppStore) {
         self.store = store
         super.init(nibName: nil, bundle: nil)
-        // UIKit owns the window lifetime directly, including closes initiated from the queue sheet.
+        // UIKit owns the window lifetime directly, including closes started inside the player.
         presentationSubscription = store.player.$expanded.removeDuplicates()
             .receive(on: RunLoop.main).sink { [weak self] expanded in
                 self?.setPresented(expanded, reduceMotion: UIAccessibility.isReduceMotionEnabled)
@@ -102,7 +102,6 @@ final class PlayerPresenterController: UIViewController {
             playerWindow = nil
         }
     }
-
 }
 
 @MainActor
@@ -218,7 +217,7 @@ private final class PlayerSurfaceController: UIViewController, UIGestureRecogniz
         case .began:
             pullOrigin = translation
             pullActive = true
-            motion.begin(overscroll: 0)
+            motion.begin()
         case .changed:
             guard pullActive else { return }
             motion.drag(by: translation - pullOrigin)

@@ -30,16 +30,16 @@ final class FLACArtworkTests: XCTestCase {
         XCTAssertNil(try extract(Data("fLaC".utf8) + block(type: 6, data: Data(repeating: 255, count: 20), last: true)))
     }
 
-    func testRecoveredArtworkPersistsWithoutChangingTrackMetadata() throws {
+    func testArtworkPersistsWithTheTrack() throws {
         let track = LocalTrack(
-            id: "existing", filename: "song.flac", title: "Title", artist: "Artist", album: "Album", track: 2)
-        var library = LocalLibraryIndex(tracks: [track])
-        library.setArtwork(for: track.id, filename: "existing.artwork")
+            id: "existing", filename: "song.flac", title: "Title", artist: "Artist", album: "Album", track: 2,
+            artworkFilename: "existing.artwork")
+        let library = LocalLibraryIndex(tracks: [track])
         let restored = try JSONDecoder().decode(LocalLibraryIndex.self, from: JSONEncoder().encode(library))
         XCTAssertEqual(restored.tracks[0].artworkFilename, "existing.artwork")
-        XCTAssertEqual(restored.songs[0].coverArt, track.id)
-        XCTAssertEqual(restored.songs[0].title, "Title")
-        XCTAssertEqual(restored.songs[0].track, 2)
+        XCTAssertEqual(restored.tracks[0].song.coverArt, track.id)
+        XCTAssertEqual(restored.tracks[0].song.title, "Title")
+        XCTAssertEqual(restored.tracks[0].song.track, 2)
         XCTAssertEqual(restored.albums[0].coverArt, track.id)
     }
 

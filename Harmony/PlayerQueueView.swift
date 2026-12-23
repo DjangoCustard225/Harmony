@@ -103,6 +103,7 @@ private struct QueueList: UIViewRepresentable {
         private var parent: QueueList
         private var isScrolled = false
         private var songs: [Row: Song] = [:]
+        private var shownSongs: [Song]?
         private var source: UICollectionViewDiffableDataSource<Int, Row>?
 
         init(_ parent: QueueList) { self.parent = parent }
@@ -145,7 +146,9 @@ private struct QueueList: UIViewRepresentable {
 
         func update(_ parent: QueueList, animated: Bool) {
             self.parent = parent
-            guard let source else { return }
+            // This runs for every change of the player's interface, most of which leave the queue as it is.
+            guard let source, parent.songs != shownSongs else { return }
+            shownSongs = parent.songs
             var seen: [String: Int] = [:]
             var updated: [Row: Song] = [:]
             let rows = parent.songs.map { song in

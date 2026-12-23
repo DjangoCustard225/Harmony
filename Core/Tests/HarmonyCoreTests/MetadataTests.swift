@@ -90,18 +90,17 @@ final class MetadataTests: XCTestCase {
             id: old.id, filename: old.filename, title: metadata.title!, artist: metadata.artist,
             album: metadata.album, albumArtist: metadata.albumArtist, lyrics: "[00:01.00]Example",
             added: old.added, metadata: metadata, metadataVersion: 1)
-        library.replace(refreshed)
+        library.replace([refreshed])
         let restored = try JSONDecoder().decode(LocalLibraryIndex.self, from: JSONEncoder().encode(library))
         XCTAssertEqual(restored.tracks[0].id, old.id)
         XCTAssertEqual(restored.tracks[0].filename, old.filename)
         XCTAssertEqual(restored.tracks[0].added, old.added)
         XCTAssertEqual(restored.tracks[0].metadata?.sampleRate, 44100)
-        XCTAssertEqual(restored.songs[0].artistName, "Lead; Guest")
+        XCTAssertEqual(restored.tracks[0].song.artistName, "Lead; Guest")
         XCTAssertEqual(restored.albums[0].artistName, "Band")
         XCTAssertEqual(restored.albums[0].year, 2020)
         XCTAssertEqual(restored.albums[0].genre, "Pop")
-        XCTAssertEqual(restored.artists[0].name, "Band")
-        XCTAssertEqual(restored.search("Band").songs.count, 1)
+        XCTAssertEqual(LocalLibraryIndex.artists(from: restored.albums)[0].name, "Band")
     }
     func testRefreshingMetadataPreservesShuffledQueueAndCurrentTrack() {
         let old = (1...3).map {
@@ -114,7 +113,7 @@ final class MetadataTests: XCTestCase {
         var queue = PlaybackQueue()
         queue.replace(old, startingAt: 1, shuffle: true)
         queue.repeatMode = .all
-        queue.append(old[1], next: true)
+        queue.append([old[1]], next: true)
         let order = queue.songs.map(\.id)
         queue.refreshMetadata(updated)
         XCTAssertEqual(queue.songs.map(\.id), order)

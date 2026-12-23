@@ -1,45 +1,19 @@
 import HarmonyCore
 import SwiftUI
 
-/// The current song's lyrics. The player loads them as the song starts, so opening them doesn't wait.
+/// The current song's lyrics, read as the song starts, so they're ready when they open.
 @MainActor @Observable
 final class LyricsModel {
     private(set) var versions: [StructuredLyrics] = []
-    private(set) var loading = true
-    private(set) var message: String?
     var selection = 0 { didSet { edition += 1 } }
     /// Goes up whenever `lyrics` changes, so views needn't compare every line.
     private(set) var edition = 0
-    @ObservationIgnored private var revision = UUID()
 
     var lyrics: StructuredLyrics? { versions.indices.contains(selection) ? versions[selection] : nil }
 
-    func load(from store: AppStore) async {
-        let request = UUID()
-        revision = request
-        versions = []
+    func load(from store: AppStore) {
+        versions = store.player.current.flatMap { store.library?.lyrics(for: $0) } ?? []
         selection = 0
-        message = nil
-        loading = true
-        guard let library = store.library, let song = store.player.current else {
-            loading = false
-            return
-        }
-        let session = store.sessionID
-        func isCurrent() -> Bool {
-            revision == request && store.sessionID == session && store.player.current?.id == song.id
-                && !Task.isCancelled
-        }
-        do {
-            let values = try await library.lyrics(for: song)
-            guard isCurrent() else { return }
-            versions = values
-            edition += 1
-        } catch {
-            guard isCurrent() else { return }
-            message = error.localizedDescription
-        }
-        loading = false
     }
 }
 
@@ -47,7 +21,7 @@ struct LyricsView: View {
     let model: LyricsModel
     /// The lyrics keep their place in the song behind the artwork too, so opening them has nothing left to
     /// lay out or scroll. They only animate while they show.
-    var isVisible = true
+    let isVisible: Bool
     @Environment(AppStore.self) private var store
     @State private var isScrolled = false
 
@@ -57,18 +31,7 @@ struct LyricsView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if model.loading {
-            ProgressView().tint(.white).padding(.top, 60).accessibilityLabel("Loading lyrics")
-        } else if let message = model.message {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Couldn't load lyrics").font(.headline)
-                Text(message).foregroundStyle(.white.opacity(0.6))
-                Button("Try again", systemImage: "arrow.clockwise") { Task { await model.load(from: store) } }
-                    .buttonStyle(.bordered)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, NowPlayingView.panelMargin).padding(.top, NowPlayingView.panelFade)
-        } else if let lyrics = model.lyrics {
+        if let lyrics = model.lyrics {
             if lyrics.synced {
                 SyncedLyrics(
                     lyrics: lyrics, edition: model.edition, isVisible: isVisible, player: store.player,

@@ -75,6 +75,26 @@ final class SongSortTests: XCTestCase {
         XCTAssertEqual(TimeLabel.duration(149), "2 min")
         XCTAssertEqual(TimeLabel.duration(3599), "1 hr")
         XCTAssertEqual(TimeLabel.duration(3900), "1 hr 5 min")
+    }
+
+    func testClockShowsHoursOnlyWhenNeeded() {
         XCTAssertEqual(TimeLabel.clock(65.9), "1:05")
+        XCTAssertEqual(TimeLabel.clock(3599), "59:59")
+        XCTAssertEqual(TimeLabel.clock(3600), "1:00:00")
+        XCTAssertEqual(TimeLabel.clock(4530), "1:15:30")
+        XCTAssertEqual(TimeLabel.clock(-1), "0:00")
+        XCTAssertEqual(TimeLabel.clock(.infinity), "0:00")
+    }
+
+    func testLongListsSortTheSameAcrossCores() {
+        // Many equal keys, to show that equal elements keep their order.
+        let values = (0..<5003).map { (key: $0 * 7919 % 97, position: $0) }
+        let sorted = values.concurrentlySorted { $0.key < $1.key }
+        let expected = values.sorted { ($0.key, $0.position) < ($1.key, $1.position) }
+        XCTAssertEqual(sorted.map(\.position), expected.map(\.position))
+        for count in [0, 1, 511, 512, 513, 1025] {
+            let numbers = (0..<count).map { ($0 * 7919 + 13) % 1009 }
+            XCTAssertEqual(numbers.concurrentlySorted { $0 < $1 }, numbers.sorted())
+        }
     }
 }

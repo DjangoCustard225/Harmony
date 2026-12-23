@@ -52,7 +52,6 @@ public struct PlaybackQueue: Sendable {
     public mutating func select(_ index: Int) { if songs.indices.contains(index) { self.index = index } }
     /// The songs after the current one.
     public var upcoming: ArraySlice<Song> { songs.isEmpty ? [] : songs[(index + 1)...] }
-    public mutating func append(_ song: Song, next: Bool) { append([song], next: next) }
     /// Adds songs after the current one (`next`) or at the end, in the given order.
     public mutating func append(_ added: [Song], next: Bool) {
         guard !added.isEmpty else { return }

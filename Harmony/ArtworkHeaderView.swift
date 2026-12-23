@@ -76,7 +76,6 @@ struct ArtworkHeaderView: View {
             ArtworkView(id: mosaic.first ?? id, size: 1200, cornerRadius: 0)
         }
     }
-
 }
 
 struct ArtworkScrollEdges: ViewModifier {

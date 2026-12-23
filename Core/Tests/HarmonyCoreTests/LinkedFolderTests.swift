@@ -111,7 +111,7 @@ final class LinkedFolderTests: XCTestCase {
         for name in [
             "Album/a.flac", "Album/.b.mp3.icloud", "Album/.notes.txt.icloud", "Album/.hidden/c.flac", ".DS_Store",
         ] {
-            fm.createFile(atPath: root.appendingPathComponent(name).path, contents: Data())
+            _ = fm.createFile(atPath: root.appendingPathComponent(name).path, contents: Data())
         }
         let scan = try MusicFolderScan.scan(root)
         XCTAssertEqual(scan.files.compactMap { MusicFolderScan.relativePath(of: $0, in: root) }, ["Album/a.flac"])

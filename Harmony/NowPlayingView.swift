@@ -1,10 +1,7 @@
 import SwiftUI
 import HarmonyCore
 
-enum PlayerPanel: Equatable, Identifiable {
-    case lyrics, queue
-    var id: Self { self }
-}
+enum PlayerPanel { case lyrics, queue }
 
 /// The lyrics or queue open inside the player, as in Apple Music: the artwork shrinks into a corner, the
 /// title moves beside it and the panel rises into the space below, while the controls stay still.
@@ -77,7 +74,7 @@ struct NowPlayingView: View {
             guard !isOpen, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
             panelsPrimed = false
         }
-        .task(id: "\(store.sessionID):\(interface.current?.id ?? "")") { await lyrics.load(from: store) }
+        .task(id: "\(store.sessionID):\(interface.current?.id ?? "")") { lyrics.load(from: store) }
         // "Go to" and Song Info in a song's menu.
         .onChange(of: store.pageRequest) { _, page in if page != nil { close() } }
         .songPrompts()
@@ -373,7 +370,7 @@ struct NowPlayingView: View {
     private var largeControls: some View {
         VStack(spacing: 24) {
             playback
-            panelButtons(open: panel)
+            panelButtons
         }.buttonStyle(.plain).foregroundStyle(.white)
     }
 
@@ -537,15 +534,15 @@ struct NowPlayingView: View {
         }.accessibilityLabel(label).accessibilityAddTraits(on ? .isSelected : []).hoverEffect()
     }
 
-    private func panelButtons(open: PlayerPanel?) -> some View {
+    private var panelButtons: some View {
         HStack(spacing: 12) {
-            panelButton("Lyrics", symbol: "quote.bubble", value: .lyrics, open: open)
-            panelButton("Queue", symbol: "list.bullet", value: .queue, open: open)
+            panelButton("Lyrics", symbol: "quote.bubble", value: .lyrics)
+            panelButton("Queue", symbol: "list.bullet", value: .queue)
         }
     }
 
-    private func panelButton(_ title: String, symbol: String, value: PlayerPanel, open: PlayerPanel?) -> some View {
-        let selected = open == value
+    private func panelButton(_ title: String, symbol: String, value: PlayerPanel) -> some View {
+        let selected = panel == value
         return Button {
             toggle(value)
         } label: {

@@ -58,11 +58,9 @@ struct ArtworkView: View {
                     image = nil
                     return
                 }
-                image = store.artwork.cachedImage(id: id, size: size)
-                if image != nil { return }
+                // The previous cover stays until the new one is ready, so nothing flashes in between.
                 let result = await store.artwork.image(id: id, library: library, size: size)
-                guard !Task.isCancelled else { return }
-                image = result
+                if !Task.isCancelled { image = result }
             }
             .accessibilityHidden(true)
     }
@@ -183,15 +181,17 @@ struct PlaybackButtons<Trailing: View>: View {
                         // White on dark pages, black on light ones.
                         let light = colorScheme == .light
                         Label("Play", systemImage: "play.fill")
-                            .font(.headline).foregroundStyle(light ? .white : .black)
+                            .font(.headline).foregroundStyle((light ? Color.white : .black).opacity(playable ? 1 : 0.6))
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .frame(width: 160, height: GlassCircle.side)
                             .contentShape(.capsule)
-                            .glassEffect(.regular.tint(light ? .black : .white).interactive(), in: .capsule)
+                            .glassEffect(
+                                .regular.tint((light ? Color.black : .white).opacity(playable ? 1 : 0.35))
+                                    .interactive(playable), in: .capsule)
                     }
                 }
                 // Nothing to play yet; the trailing button stays available, for example on an empty playlist.
-                .disabled(!playable).opacity(playable ? 1 : 0.5)
+                .disabled(!playable)
                 trailing
             }
             .buttonStyle(.plain)
@@ -200,15 +200,18 @@ struct PlaybackButtons<Trailing: View>: View {
     }
 }
 
-/// A round Liquid Glass button face with a symbol, used beside the Play button.
+/// A round Liquid Glass button face with a symbol, used beside the Play button. Glass ignores
+/// `opacity`, so a disabled button dims its symbol.
 struct GlassCircle: View {
     static let side: CGFloat = 52
+    @Environment(\.isEnabled) private var isEnabled
     let symbol: String
     var body: some View {
-        Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(.primary)
+        Image(systemName: symbol).font(.title3.weight(.semibold))
+            .foregroundStyle(.primary.opacity(isEnabled ? 1 : 0.35))
             .frame(width: Self.side, height: Self.side)
             .contentShape(.circle)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .glassEffect(.regular.interactive(isEnabled), in: .circle)
     }
 }
 
@@ -452,7 +455,9 @@ struct LibraryEmptyState: View {
     let title: String
     let symbol: String
     var body: some View {
-        if store.library == nil {
+        if !store.isLibraryLoaded {
+            LibraryLoadingIndicator()
+        } else if store.library == nil {
             ContentUnavailableView(
                 "Library unavailable", systemImage: "exclamationmark.triangle",
                 description: Text("Harmony couldn’t open your music. Restart the app to try again."))
@@ -460,7 +465,7 @@ struct LibraryEmptyState: View {
             ContentUnavailableView {
                 Label(title, systemImage: symbol)
             } actions: {
-                ImportMusicButton()
+                ImportMusicButton().padding(.top, 8)
             }
         }
     }

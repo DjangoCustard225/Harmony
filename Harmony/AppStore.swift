@@ -26,13 +26,13 @@ final class AppStore {
     var songOrder = SongSortOrder(rawValue: UserDefaults.standard.string(forKey: "songSortOrder") ?? "") ?? .title {
         didSet {
             UserDefaults.standard.set(songOrder.rawValue, forKey: "songSortOrder")
-            refreshSongOrder()
+            Task { await refreshLibrary() }
         }
     }
     var songSortReversed = UserDefaults.standard.bool(forKey: "songSortReversed") {
         didSet {
             UserDefaults.standard.set(songSortReversed, forKey: "songSortReversed")
-            refreshSongOrder()
+            Task { await refreshLibrary() }
         }
     }
     var notice: String?
@@ -150,7 +150,7 @@ final class AppStore {
             libraryRevision += 1
             apply(catalog)
             // The order may have changed while the library was read.
-            if songOrder != order || songSortReversed != reversed { refreshSongOrder() }
+            if songOrder != order || songSortReversed != reversed { Task { await refreshLibrary() } }
             player.restoreSession { self.catalog.songsByID[$0] }
         } catch { notice = "Your library couldn't be opened: \(error.localizedDescription)" }
         isLibraryLoaded = true
@@ -185,15 +185,12 @@ final class AppStore {
         guard !libraryBusy else { return }
         refreshingMetadata = true
         defer { refreshingMetadata = false; Task { await processImports() } }
-        do {
-            guard let result = try await library?.refreshImportedMetadata(force: force) else { return }
-            if result.changed { libraryDidChange(refreshPlayerMetadata: true) }
-            // The launch-time check stays silent; a requested refresh reports files it couldn't read.
-            if force, !result.failures.isEmpty {
-                notice =
-                    "Couldn’t refresh \(counted(result.failures.count, "song")).\n\n" + Self.list(result.failures)
-            }
-        } catch { notice = "Music metadata couldn't be refreshed: \(error.localizedDescription)" }
+        guard let result = await library?.refreshImportedMetadata(force: force) else { return }
+        if result.changed { await libraryDidChange(refreshPlayerMetadata: true) }
+        // The launch-time check stays silent; a requested refresh reports files it couldn't read.
+        if force, !result.failures.isEmpty {
+            notice = "Couldn’t refresh \(counted(result.failures.count, "song")).\n\n" + Self.list(result.failures)
+        }
     }
     func refreshLibraryFromDisk() async {
         await waitUntilLoaded()
@@ -209,23 +206,38 @@ final class AppStore {
             player.removeFromQueue(Set(missing.map(\.id)))
             syncPlaylists { $0.removeSongs(Set(missing.map(\.id))) }
             let scan = try await library.filesForRefresh()
-            var summary = await importBatch(library.unindexedFiles(scan.files), into: library, inPlace: true)
+            var summary = await importBatch(library.unindexedFiles(scan.files), into: library)
             summary.missing += missing.count
             summary.failures.insert(contentsOf: scan.warnings, at: 0)
             for folder in library.index.folders {
                 summary.merge(await syncFolder(folder.id, in: library))
             }
-            if summary.changedLibrary { libraryDidChange() }
+            if summary.changedLibrary { await libraryDidChange() }
             showImportSummary(summary, emptyMessage: "Harmony’s music folder is up to date.")
         } catch {
-            if !missing.isEmpty { libraryDidChange() }
+            if !missing.isEmpty { await libraryDidChange() }
             notice = "Harmony’s music folder couldn’t be scanned: \(error.localizedDescription)"
         }
     }
-    func refreshLibrary() {
+    /// The latest sort of the library for its pages; an earlier one still running is dropped.
+    @ObservationIgnored private var cataloging: Task<Void, Never>?
+    /// Sorts the library again after a change, off the main thread, and returns once the pages show it.
+    func refreshLibrary() async {
         guard let library else { return }
         libraryRevision += 1
-        apply(LibraryCatalog(index: library.index, songOrder: songOrder, reversed: songSortReversed))
+        let index = library.index, order = songOrder, reversed = songSortReversed
+        cataloging?.cancel()
+        cataloging = Task {
+            let catalog = await Task.detached(priority: .userInitiated) {
+                LibraryCatalog(index: index, songOrder: order, reversed: reversed)
+            }.value
+            if !Task.isCancelled { apply(catalog) }
+        }
+        var current = cataloging
+        while let task = current {
+            await task.value
+            current = cataloging == task ? nil : cataloging
+        }
     }
     private func apply(_ catalog: LibraryCatalog) {
         self.catalog = catalog
@@ -259,16 +271,11 @@ final class AppStore {
     }
     /// `refreshPlayerMetadata` is for tag rereads, which can also replace artwork; imports and
     /// removals only add or drop IDs, so cached artwork stays valid.
-    private func libraryDidChange(refreshPlayerMetadata: Bool = false) {
+    private func libraryDidChange(refreshPlayerMetadata: Bool = false) async {
         if refreshPlayerMetadata { artwork.clear() }
-        refreshLibrary()
-        if refreshPlayerMetadata { player.refreshMetadata(songs) }
+        await refreshLibrary()
+        if refreshPlayerMetadata { player.refreshMetadata(Array(catalog.songsByID.values)) }
         sessionID = UUID()
-    }
-    private func refreshSongOrder() {
-        guard let library else { return }
-        catalog.sortSongs(library.index, by: songOrder, reversed: songSortReversed)
-        songs = catalog.songs
     }
     /// The album with this ID as the library has it now, with its songs in disc and track order.
     func album(_ id: String?) -> Album? { id.flatMap { catalog.albumsByID[$0] } }
@@ -450,7 +457,7 @@ final class AppStore {
         }
         // Launch-time rescans that found nothing stay out of the way.
         guard requested || summary.changedLibrary else { return }
-        libraryDidChange()
+        await libraryDidChange()
         if requested { showImportSummary(summary, emptyMessage: emptyMessage) }
     }
     private func showImportSummary(_ summary: ImportSummary, emptyMessage: String) {
@@ -482,27 +489,23 @@ final class AppStore {
         if failures.count > 5 { text += "\n\nAnd \(failures.count - 5) more items couldn’t be read." }
         return text
     }
-    /// `inPlace` indexes files already in Harmony's folder instead of copying them in.
-    private func importBatch(_ urls: [URL], into library: LocalMusicLibrary, inPlace: Bool = false) async
-        -> ImportSummary
-    {
+    private func importBatch(_ urls: [URL], into library: LocalMusicLibrary) async -> ImportSummary {
         var summary = ImportSummary()
         importProgress = "Checking existing songs…"
         do { summary.failures += try await library.refreshFingerprints() } catch {
             summary.failures.append("Couldn’t check existing songs: \(error.localizedDescription)")
             return summary
         }
-        for (index, url) in urls.enumerated() {
-            importProgress = "Importing \(index + 1) of \(urls.count)…"
-            do {
-                switch try await inPlace ? library.addExistingFile(url) : library.importFile(url) {
-                case .added: summary.added += 1
-                case .duplicate where inPlace: summary.removedCopies += 1
-                case .duplicate: summary.duplicates += 1
-                }
-            } catch {
-                summary.failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+        if !urls.isEmpty { importProgress = "Importing 1 of \(urls.count)…" }
+        await library.importFiles(urls) { position, result in
+            switch result {
+            case .success(.added): summary.added += 1
+            case .success(.duplicate): summary.duplicates += 1
+            case .success(.removedCopy): summary.removedCopies += 1
+            case .failure(let error):
+                summary.failures.append("\(urls[position].lastPathComponent): \(error.localizedDescription)")
             }
+            if position + 1 < urls.count { importProgress = "Importing \(position + 2) of \(urls.count)…" }
         }
         // Songs are added with batched saves; write the rest now.
         library.flush()
@@ -571,7 +574,7 @@ final class AppStore {
             let removed = Set(try library.unlink(id).map(\.id))
             player.removeFromQueue(removed)
             // Playlists keep these songs, hidden until the folder is linked again (see RetiredTrack).
-            libraryDidChange()
+            Task { await libraryDidChange() }
         } catch { notice = "The folder couldn’t be unlinked: \(error.localizedDescription)" }
     }
     func showHiddenSongs(inFolder id: String) async {
@@ -606,27 +609,34 @@ final class AppStore {
     private(set) var notDownloaded: [String: Set<String>] = [:]
     private var downloadWatch: Task<Void, Never>?
 
-    /// Checks again, and asks again for, linked songs that aren't on the device. Returns whether
-    /// any are left.
-    func refreshDownloads() async -> Bool {
-        guard let library else { return false }
+    /// Asks again for linked songs that aren't on the device, looking at every song or only at the
+    /// ones known to be missing. Returns how many are left.
+    private func refreshDownloads(all: Bool) async -> Int {
+        guard let library else { return 0 }
         let folders = library.index.folders
         for folder in folders where library.isAvailable(folder.id) {
-            let left = await library.downloadMissing(inFolder: folder.id)
-            if notDownloaded[folder.id] != left { notDownloaded[folder.id] = left }
+            let known = all ? nil : notDownloaded[folder.id] ?? []
+            if known?.isEmpty == true { continue }
+            let left = await library.downloadMissing(inFolder: folder.id, only: known)
+            guard !Task.isCancelled else { return 0 }
+            if notDownloaded[folder.id] ?? [] != left { notDownloaded[folder.id] = left }
         }
         let linked = Set(folders.map(\.id))
         for id in notDownloaded.keys where !linked.contains(id) { notDownloaded[id] = nil }
-        return notDownloaded.values.contains { !$0.isEmpty }
+        return notDownloaded.values.reduce(0) { $0 + $1.count }
     }
 
-    /// Keeps checking until every linked song is on the device.
+    /// Keeps checking until every linked song is on the device: every two seconds while songs keep
+    /// arriving, then less and less often, for example without a connection or free space.
     func watchDownloads() {
-        guard downloadWatch == nil else { return }
+        downloadWatch?.cancel()
         downloadWatch = Task {
-            defer { downloadWatch = nil }
-            while await refreshDownloads(), !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
+            var left = await refreshDownloads(all: true)
+            var wait = 2.0
+            while left > 0, (try? await Task.sleep(for: .seconds(wait))) != nil {
+                let now = await refreshDownloads(all: false)
+                wait = now < left ? 2 : min(60, wait * 1.5)
+                left = now
             }
         }
     }
@@ -648,10 +658,15 @@ final class AppStore {
             duplicateWarnings = try await library.refreshFingerprints { checked, total in
                 self.duplicateProgress = "Checked \(checked) of \(total) songs"
             }
-            duplicateGroups = library.index.duplicateGroups
-            similarGroups = library.index.similarGroups
+            await findDuplicates(in: library)
         } catch { duplicateWarnings = [error.localizedDescription]; duplicateScanFailed = true }
         return true
+    }
+    private func findDuplicates(in library: LocalMusicLibrary) async {
+        let index = library.index
+        (duplicateGroups, similarGroups) = await Task.detached(priority: .userInitiated) {
+            (index.duplicateGroups, index.similarGroups)
+        }.value
     }
     /// A nil selection removes every duplicate after a fresh scan, keeping the oldest copy.
     func removeDuplicates(_ ids: Set<String>? = nil) async {
@@ -694,9 +709,8 @@ final class AppStore {
                     await Task.yield()
                 }
             }
-            duplicateGroups = library.index.duplicateGroups
-            similarGroups = library.index.similarGroups
-            if removed > 0 { libraryDidChange() }
+            await findDuplicates(in: library)
+            if removed > 0 { await libraryDidChange() }
             duplicateResult =
                 removed == 0
                 ? "No copies removed. The library may have changed."
@@ -716,8 +730,10 @@ final class AppStore {
         guard !libraryBusy else { notice = "Wait for the library operation to finish."; return false }
         do {
             try library?.edit(id, fields: fields)
-            refreshLibrary()
-            player.refreshMetadata(songs)
+            Task {
+                await refreshLibrary()
+                player.refreshMetadata(songs)
+            }
             return true
         } catch {
             notice = "The song couldn’t be updated: \(error.localizedDescription)"
@@ -738,7 +754,7 @@ final class AppStore {
             try library?.remove(song.id)
             player.removeFromQueue([song.id])
             syncPlaylists { $0.removeSongs([song.id]) }
-            libraryDidChange()
+            Task { await libraryDidChange() }
         } catch { notice = error.localizedDescription }
     }
 }

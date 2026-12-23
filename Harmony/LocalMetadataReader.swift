@@ -3,11 +3,10 @@ import HarmonyCore
 
 enum LocalMetadataReader {
     static let version = 1
-    static func read(_ url: URL) async throws -> TrackMetadata {
+    static func read(_ url: URL, asset: AVURLAsset) async throws -> TrackMetadata {
         var result =
             try await Task.detached(priority: .utility) { try FLACMetadata.read(from: url) }.value ?? TrackMetadata()
         result.fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
-        let asset = AVURLAsset(url: url)
         if result.duration == nil, let seconds = try? await asset.load(.duration).seconds, seconds.isFinite {
             result.duration = seconds
         }

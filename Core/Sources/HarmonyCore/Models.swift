@@ -25,7 +25,7 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
     public let album: String?
     public let albumId: String?
     public let artistId: String?
-    public var coverArt: String?
+    public let coverArt: String?
     public let duration: Int?
     public let track: Int?
     public let discNumber: Int?
@@ -97,10 +97,12 @@ public enum AlbumOrder: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum TimeLabel {
+    /// A position or length, such as "3:07" or "1:15:30".
     public static func clock(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "0:00" }
         let value = Int(max(0, seconds))
-        return String(format: "%d:%02d", value / 60, value % 60)
+        guard value >= 3600 else { return String(format: "%d:%02d", value / 60, value % 60) }
+        return String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60)
     }
 
     /// A total length rounded to the minute, such as "48 min" or "1 hr 5 min". Anything playable

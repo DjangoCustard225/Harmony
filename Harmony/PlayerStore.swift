@@ -16,6 +16,33 @@ final class PlaybackInterfaceState: ObservableObject {
     let levels = AudioLevelMeter()
 }
 
+/// Changes to the app's audio session. They ask the system's audio service and can take longer than a
+/// frame, so they run in order on their own queue.
+private enum AudioSession {
+    private static let queue = DispatchQueue(label: "app.harmony.music.session", qos: .userInitiated)
+
+    private static func start() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+        try session.setActive(true)
+    }
+
+    /// Returns once other apps' audio has stopped.
+    static func activate() throws { try queue.sync { try start() } }
+
+    static func activateInBackground() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { continuation.resume(with: Result { try start() }) }
+        }
+    }
+
+    static func deactivate() {
+        queue.async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+}
+
 @MainActor
 final class PlayerStore: ObservableObject {
     let interface = PlaybackInterfaceState()
@@ -28,7 +55,11 @@ final class PlayerStore: ObservableObject {
         }
     }
     @Published private(set) var isPlaying = false {
-        didSet { if interface.isPlaying != isPlaying { interface.isPlaying = isPlaying } }
+        didSet {
+            guard isPlaying != oldValue else { return }
+            interface.isPlaying = isPlaying
+            runClock()
+        }
     }
     @Published private(set) var buffering = false {
         didSet { if interface.buffering != buffering { interface.buffering = buffering } }
@@ -98,6 +129,7 @@ final class PlayerStore: ObservableObject {
     }
     private var library: LocalMusicLibrary?
     private var clock: Timer?
+    private lazy var inBackground = UIApplication.shared.applicationState == .background
     private var notifications: [NSObjectProtocol] = []
     private var remoteCommands: RemotePlaybackCommands?
     private var artworkTask: Task<Void, Never>?
@@ -127,13 +159,38 @@ final class PlayerStore: ObservableObject {
         remoteCommands = RemotePlaybackCommands(player: self)
     }
 
-    private func configurePlayerObservation() {
-        let clock = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+    /// Moves the time along while a song plays. Nothing shows it in the background, where it only
+    /// keeps the saved position fresh.
+    private func runClock() {
+        clock?.invalidate()
+        clock = nil
+        guard isPlaying else { return }
+        let interval = inBackground ? 1 : 0.1
+        let clock = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        clock.tolerance = interval / 10
         // Common modes keep the time moving while a list scrolls.
         RunLoop.main.add(clock, forMode: .common)
         self.clock = clock
+    }
+
+    private func configurePlayerObservation() {
+        for (name, background) in [
+            (UIApplication.didEnterBackgroundNotification, true),
+            (UIApplication.willEnterForegroundNotification, false),
+        ] {
+            notifications.append(
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.inBackground = background
+                        // The first frame back already shows the right time.
+                        self.tick()
+                        self.runClock()
+                    }
+                })
+        }
         notifications.append(
             NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main
@@ -203,7 +260,7 @@ final class PlayerStore: ObservableObject {
                 Task { @MainActor in
                     guard let self else { return }
                     do {
-                        if self.wantsPlayback { try self.activateAudio() }
+                        if self.wantsPlayback { try AudioSession.activate() }
                         try self.player.rebuild()
                     } catch { self.fail("Audio playback stopped. Try again.") }
                     self.syncPlaying()
@@ -358,7 +415,7 @@ final class PlayerStore: ObservableObject {
         }
         if error == nil, loadedSongID == nil, loading != nil {
             // Still opening the song: it starts once it's ready.
-            try? activateAudio()
+            try? AudioSession.activate()
             wantsPlayback = true
             buffering = true
             return
@@ -368,7 +425,7 @@ final class PlayerStore: ObservableObject {
             return
         }
         do {
-            try activateAudio()
+            try AudioSession.activate()
             resumeAfterInterruption = false
             if atEnd { seek(0) }
             wantsPlayback = true
@@ -455,7 +512,7 @@ final class PlayerStore: ObservableObject {
         error = nil
         expanded = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        AudioSession.deactivate()
     }
 
     private func cancelItemWork() {
@@ -463,12 +520,6 @@ final class PlayerStore: ObservableObject {
         artworkTask = nil
         prefetching?.cancel()
         prefetching = nil
-    }
-
-    private func activateAudio() throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
-        try session.setActive(true)
     }
 
     /// Loads the current song. When `skipping`, a song that can't be played gives way to the next
@@ -500,17 +551,18 @@ final class PlayerStore: ObservableObject {
                 }
             }
             do {
-                // Leave other apps' audio alone when the song starts paused.
-                if autoplay { try activateAudio() }
-                buffering = autoplay
-                // A song that takes a while to open, such as from iCloud, is named on the lock
-                // screen and in the car meanwhile.
+                // A song that takes a while to open, such as from iCloud, shows a spinner and is named
+                // on the lock screen and in the car meanwhile. Most open before that would be seen.
                 let announcing = Task {
-                    try? await Task.sleep(for: .milliseconds(500))
+                    try? await Task.sleep(for: .milliseconds(300))
                     guard !Task.isCancelled, self.playbackID == playbackID, loadedSongID == nil else { return }
+                    buffering = wantsPlayback
                     updateNowPlaying()
                 }
                 defer { announcing.cancel() }
+                // Leave other apps' audio alone when the song starts paused.
+                if autoplay { try await AudioSession.activateInBackground() }
+                guard self.playbackID == playbackID else { return }
                 let url = try await library.downloadedURL(song.id)
                 guard self.playbackID == playbackID else { return }
                 let gain = await gain(of: song.id, url: url)

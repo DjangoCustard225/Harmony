@@ -131,7 +131,7 @@ struct PlaylistDetailView: View {
         } actions: {
             if !store.songs.isEmpty {
                 Button("Add Songs", systemImage: "plus") { addingSongs = true }
-                    .buttonStyle(.glass).controlSize(.large)
+                    .buttonStyle(.glass).controlSize(.large).padding(.top, 8)
             }
         }
     }

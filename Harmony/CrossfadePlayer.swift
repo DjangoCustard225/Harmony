@@ -10,8 +10,9 @@ import os
 /// and the tail of a fade-out are skipped, and the basslines trade places halfway so they
 /// never pile up.
 ///
-/// Engine work happens on a private queue; the player's methods wait for it, so they return
-/// once the change is made. Events arrive on the main actor.
+/// Engine work happens on a private queue. Playing, pausing and seeking wait for it, so they return
+/// once the change is made; opening files doesn't, and neither does reading `timing` or `isPlaying`,
+/// which the interface does all the time. Events arrive on the main actor.
 final class CrossfadePlayer: @unchecked Sendable {
     enum Event {
         /// The song queued with `setNext` began fading in.
@@ -162,13 +163,29 @@ final class CrossfadePlayer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "app.harmony.music.audio", qos: .userInitiated)
     /// Measures songs for crossfades away from `queue`, so reading never waits on it.
     private let analysis = DispatchQueue(label: "app.harmony.music.analysis", qos: .utility)
-    private var engine = AVAudioEngine()
+    /// Made with the first song: starting up the audio hardware would slow the app's launch.
+    private var engine: AVAudioEngine?
     private var node: AVAudioSourceNode?
     private let output = Output()
     /// Collects played chunks from `output` while playing.
     private var poller: DispatchSourceTimer?
     private let meter: AudioLevelMeter
     private let onEvent: @MainActor (Event) -> Void
+
+    /// What `timing` and `isPlaying` report, kept up to date by `publishStatus()`.
+    private struct Status {
+        var playing = false
+        var hasSong = false
+        /// Where the song's reading began and its length, in seconds.
+        var origin = 0.0
+        var duration = 0.0
+        /// Where the song begins on the node, once it's scheduled.
+        var nodeStart: AVAudioFramePosition?
+        var nodeRate = 1.0
+        /// The jump these belong to, matched against `Output.position`.
+        var generation = 0
+    }
+    private let status = OSAllocatedUnfairLock(initialState: Status())
 
     // Everything below is only touched on `queue`.
     private var format: AVAudioFormat?
@@ -191,13 +208,6 @@ final class CrossfadePlayer: @unchecked Sendable {
     init(meter: AudioLevelMeter, onEvent: @escaping @MainActor (Event) -> Void) {
         self.meter = meter
         self.onEvent = onEvent
-        installMeter()
-    }
-
-    private func installMeter() {
-        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [meter] buffer, _ in
-            meter.consume(buffer)
-        }
     }
 
     /// Opens the song at `seconds` in, ready to play, and drops anything queued. Opening a file
@@ -208,6 +218,7 @@ final class CrossfadePlayer: @unchecked Sendable {
             queue.async {
                 continuation.resume(
                     with: Result {
+                        defer { self.publishStatus() }
                         let track = try Track(id: id, url: url, gain: gain)
                         try self.connect()
                         guard let format = self.format, track.configure(output: format) else {
@@ -226,36 +237,33 @@ final class CrossfadePlayer: @unchecked Sendable {
     /// one unusable, and carries on from the same place.
     func rebuild() throws {
         queue.sync {
-            engine.mainMixerNode.removeTap(onBus: 0)
-            engine.stop()
-            engine = AVAudioEngine()
+            engine?.mainMixerNode.removeTap(onBus: 0)
+            engine?.stop()
+            engine = nil
             node = nil
             format = nil
-            installMeter()
         }
         try recover()
     }
 
     /// Queues the song to crossfade in at the end of the current one, or takes the queued one
     /// out with nil. A song with another sample rate or channel count is converted as it plays.
-    /// Returns false when nothing could be queued; the caller then starts the next song
-    /// normally after `ended`.
+    /// When it can't be opened nothing is queued, and the caller starts the next song after `ended`.
     ///
     /// `crossfade` is how many seconds the two songs overlap at most.
-    @discardableResult
-    func setNext(id: String?, url: URL?, crossfade: Double = 0, gain: Float = 1) -> Bool {
-        queue.sync {
-            guard let current = tracks.first, !ended, let format else { return false }
+    func setNext(id: String?, url: URL?, crossfade: Double = 0, gain: Float = 1) {
+        queue.async { [self] in
+            guard let current = tracks.first, !ended, let format else { return }
             let overlap = AVAudioFramePosition(max(0, crossfade) * format.sampleRate)
-            if tracks.count > 1, tracks[1].id == id, tracks[1].requestedOverlap == overlap { return true }
-            let next: Track? = id.flatMap { id in url.flatMap { try? Track(id: id, url: $0, gain: gain) } }
-            guard let next else { return replaceNext(with: nil) }
-            if !next.configure(output: format) { return replaceNext(with: nil) }
+            if tracks.count > 1, tracks[1].id == id, tracks[1].requestedOverlap == overlap { return }
+            defer { publishStatus() }
+            guard let id, let url, let next = try? Track(id: id, url: url, gain: gain),
+                next.configure(output: format)
+            else { return replaceNext(with: nil) }
             next.requestedOverlap = overlap
             next.planned = overlap == 0
-            guard replaceNext(with: next) else { return false }
+            replaceNext(with: next)
             if !next.planned { measure(next, after: current) }
-            return true
         }
     }
 
@@ -266,10 +274,11 @@ final class CrossfadePlayer: @unchecked Sendable {
 
     func play() throws {
         try queue.sync {
-            guard !tracks.isEmpty else { return }
+            guard !tracks.isEmpty, let engine else { return }
             if !engine.isRunning { try engine.start() }
             output.resume()
             playing = true
+            publishStatus()
             startPolling()
         }
     }
@@ -278,11 +287,12 @@ final class CrossfadePlayer: @unchecked Sendable {
         queue.sync {
             output.pause()
             playing = false
+            publishStatus()
             stopPolling()
             // Let the fade out play before the engine stops.
             queue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
                 guard let self, !self.playing else { return }
-                self.engine.pause()
+                self.engine?.pause()
             }
         }
     }
@@ -294,6 +304,7 @@ final class CrossfadePlayer: @unchecked Sendable {
             if tracks.count > 1 { tracks[1].nodeStart = nil }
             quickStart = true
             start(current, at: seconds)
+            publishStatus()
         }
     }
 
@@ -303,8 +314,9 @@ final class CrossfadePlayer: @unchecked Sendable {
             discardScheduled()
             output.clear()
             tracks = []
-            engine.stop()
+            engine?.stop()
             playing = false
+            publishStatus()
             stopPolling()
         }
     }
@@ -314,6 +326,7 @@ final class CrossfadePlayer: @unchecked Sendable {
     func recover() throws {
         try queue.sync {
             guard let current = tracks.first else { return }
+            defer { publishStatus() }
             let position = currentTime(of: current)
             let wasPlaying = playing
             discardScheduled()
@@ -324,23 +337,39 @@ final class CrossfadePlayer: @unchecked Sendable {
             if tracks.count > 1 { tracks[1].nodeStart = nil }
             start(current, at: position)
             if wasPlaying {
-                try engine.start()
+                try engine?.start()
                 output.resume()
             }
         }
     }
 
-    /// The playing song's position and length in seconds.
+    /// The playing song's position and length in seconds; nil without a song, or for the moment a
+    /// jump takes.
     var timing: (elapsed: Double, duration: Double)? {
-        queue.sync {
-            guard let current = tracks.first else { return nil }
-            return (currentTime(of: current), current.duration)
-        }
+        let status = status.withLock { $0 }
+        guard status.hasSong else { return nil }
+        guard let start = status.nodeStart else { return (status.origin, status.duration) }
+        let position = output.position
+        guard position.generation == status.generation else { return nil }
+        let elapsed = status.origin + Double(max(0, position.frames - start)) / status.nodeRate
+        return (min(status.duration, elapsed), status.duration)
     }
 
-    var isPlaying: Bool { queue.sync { playing } }
+    var isPlaying: Bool { status.withLock { $0.playing } }
 
     // MARK: - On the queue
+
+    private func publishStatus() {
+        var value = Status(playing: playing, generation: generation)
+        if let current = tracks.first {
+            value.hasSong = true
+            value.origin = Double(current.startFrame) / current.format.sampleRate
+            value.duration = current.duration
+            value.nodeStart = current.nodeStart
+            value.nodeRate = current.nodeRate
+        }
+        status.withLock { [value] in $0 = value }
+    }
 
     private static func compatible(_ a: AVAudioFormat, _ b: AVAudioFormat) -> Bool {
         a.sampleRate == b.sampleRate && a.channelCount == b.channelCount
@@ -348,6 +377,7 @@ final class CrossfadePlayer: @unchecked Sendable {
 
     /// Sets the engine up to play at the output's sample rate, in stereo, unless it already does.
     private func connect() throws {
+        let engine = engine ?? makeEngine()
         let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
         guard let wanted = AVAudioFormat(standardFormatWithSampleRate: rate > 0 ? rate : 48_000, channels: 2) else {
             throw CocoaError(.featureUnsupported)
@@ -366,6 +396,15 @@ final class CrossfadePlayer: @unchecked Sendable {
         format = wanted
         output.reset(fadeFrames: Int(wanted.sampleRate * 0.005))
         engine.prepare()
+    }
+
+    private func makeEngine() -> AVAudioEngine {
+        let engine = AVAudioEngine()
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [meter] buffer, _ in
+            meter.consume(buffer)
+        }
+        self.engine = engine
+        return engine
     }
 
     /// Forgets the chunks handed to `output`; the next one replaces them.
@@ -412,7 +451,7 @@ final class CrossfadePlayer: @unchecked Sendable {
         feed()
     }
 
-    private func replaceNext(with next: Track?) -> Bool {
+    private func replaceNext(with next: Track?) {
         if tracks.count > 1 {
             if tracks[1].nodeStart != nil {
                 // Its chunks are already on the node and can't be taken off one by one: start
@@ -423,15 +462,13 @@ final class CrossfadePlayer: @unchecked Sendable {
                 if let next { tracks.append(next) }
                 discardScheduled()
                 quickStart = true
-                start(current, at: position)
-                return next != nil
+                return start(current, at: position)
             }
             tracks.removeLast(tracks.count - 1)
         }
-        guard let next else { return false }
+        guard let next else { return }
         tracks.append(next)
         feed()
-        return true
     }
 
     /// Keeps a few chunks waiting on the node, moving on to the queued song when the current
@@ -611,14 +648,13 @@ final class CrossfadePlayer: @unchecked Sendable {
             Task { @MainActor in onEvent(event) }
         }
         feed()
+        publishStatus()
     }
-
-    private func nodeFrame() -> AVAudioFramePosition { output.played }
 
     private func currentTime(of track: Track) -> Double {
         let from = Double(track.startFrame) / track.format.sampleRate
         guard let start = track.nodeStart else { return from }
-        return min(track.duration, from + Double(max(0, nodeFrame() - start)) / track.nodeRate)
+        return min(track.duration, from + Double(max(0, output.position.frames - start)) / track.nodeRate)
     }
 }
 
@@ -656,8 +692,9 @@ private final class Output: @unchecked Sendable {
         var outgoingOffset = 0
         var outgoingLeft = 0
         var played: [Chunk] = []
-        /// Frames played since the last jump.
+        /// Frames played since the last jump, and which jump that was.
         var frames: Int64 = 0
+        var generation = 0
         var playing = false
         var gain: Float = 0
         var target: Float = 1
@@ -666,8 +703,8 @@ private final class Output: @unchecked Sendable {
 
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
-    /// Frames played since the last jump.
-    var played: Int64 { state.withLockUnchecked { $0.frames } }
+    /// Frames played since the last jump, which `generation` tells apart.
+    var position: (frames: Int64, generation: Int) { state.withLockUnchecked { ($0.frames, $0.generation) } }
 
     func reset(fadeFrames: Int) {
         state.withLockUnchecked { state in
@@ -698,6 +735,7 @@ private final class Output: @unchecked Sendable {
             state.chunks = [chunk]
             state.offset = 0
             state.frames = 0
+            state.generation = chunk.generation
         }
     }
 

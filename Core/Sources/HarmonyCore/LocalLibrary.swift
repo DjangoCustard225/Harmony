@@ -13,10 +13,10 @@ public struct FileFingerprint: Codable, Equatable, Sendable {
 }
 
 public struct LocalTrack: Codable, Identifiable, Sendable {
-    public private(set) var song: Song
+    public let song: Song
     /// The file's path inside Harmony's folder, or inside its linked folder when `folderID` is set.
     public private(set) var filename: String
-    public private(set) var artworkFilename: String?
+    public let artworkFilename: String?
     public private(set) var lyrics: String?
     public let added: Date
     public private(set) var metadata: TrackMetadata?
@@ -108,10 +108,6 @@ public struct LocalTrack: Codable, Identifiable, Sendable {
             artworkFilename: artworkFilename, lyrics: lyrics, added: added, metadata: metadata,
             originalFilename: originalFilename, metadataVersion: metadataVersion, fingerprint: fingerprint,
             edits: edits, folderID: folderID)
-    }
-    fileprivate mutating func setArtwork(filename: String) {
-        artworkFilename = filename
-        song.coverArt = id
     }
     fileprivate mutating func setFingerprint(_ value: FileFingerprint?) { fingerprint = value }
     /// Whether this track holds copies that older versions stored (see `TrackMetadata.compacted`).
@@ -215,22 +211,21 @@ public struct LocalLibraryIndex: Codable, Sendable {
         tracks.append(track)
         retired.removeAll { $0.id == track.id }
     }
-    public mutating func remove(_ id: String) {
-        guard tracks.contains(where: { $0.id == id }) else { return }
-        tracks.removeAll { $0.id == id }
+    public mutating func remove(_ id: String) { remove([id]) }
+    public mutating func remove(_ ids: Set<String>) {
+        guard tracks.contains(where: { ids.contains($0.id) }) else { return }
+        tracks.removeAll { ids.contains($0.id) }
         retrySkipped()
     }
     /// A skipped copy may now be the only one left, so the next scans check them again.
     private mutating func retrySkipped() {
         for position in folders.indices { folders[position].skipped = [] }
     }
-    public mutating func setArtwork(for id: String, filename: String) {
-        guard let position = tracks.firstIndex(where: { $0.id == id }) else { return }
-        tracks[position].setArtwork(filename: filename)
-    }
-    public mutating func replace(_ track: LocalTrack) {
-        guard let position = tracks.firstIndex(where: { $0.id == track.id }) else { return }
-        tracks[position] = track
+    /// Swaps in new versions of tracks, matched by ID.
+    public mutating func replace(_ updated: [LocalTrack]) {
+        let byID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        guard !byID.isEmpty else { return }
+        tracks = tracks.map { byID[$0.id] ?? $0 }
     }
     public mutating func setFingerprint(_ fingerprint: FileFingerprint?, for id: String) {
         guard let position = tracks.firstIndex(where: { $0.id == id }) else { return }
@@ -276,9 +271,6 @@ public struct LocalLibraryIndex: Codable, Sendable {
         .map { $0.sorted { $0.added == $1.added ? $0.id < $1.id : $0.added < $1.added } }
         .sorted { $0[0].song.title.localizedStandardCompare($1[0].song.title) == .orderedAscending }
     }
-    public var songs: [Song] {
-        tracks.map(\.song).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-    }
     public var albums: [Album] {
         Dictionary(grouping: tracks, by: { $0.song.albumId ?? "" }).map { id, entries in
             let ordered = entries.map(\.song).sorted {
@@ -297,18 +289,13 @@ public struct LocalLibraryIndex: Codable, Sendable {
                 song: ordered)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
-    public var artists: [Artist] { Self.artists(from: albums) }
-    /// Artists for already-grouped `albums`, so callers that have them don't group the library twice.
+    /// Artists for already-grouped `albums`, so the library isn't grouped twice.
     public static func artists(from albums: [Album]) -> [Artist] {
         Dictionary(grouping: albums, by: { $0.artistId ?? "" }).map { id, albums in
             Artist(
                 id: id, name: albums[0].artistName, coverArt: albums.compactMap(\.coverArt).first,
                 album: albums)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-    public func search(_ query: String) -> SearchResults {
-        let albums = albums
-        return SearchResults.matching(query, albums: albums, artists: Self.artists(from: albums), songs: songs)
     }
 }
 

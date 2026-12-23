@@ -88,8 +88,7 @@ final class LibraryCatalogTests: XCTestCase {
         XCTAssertEqual(catalog.albumsByID[catalog.albums[1].id]?.year, 1999)
         XCTAssertEqual(catalog.songsByID["3"]?.title, "Middle")
 
-        var resorted = catalog
-        resorted.sortSongs(index, by: .title, reversed: true)
-        XCTAssertEqual(resorted.songs.map(\.title), ["Zeta", "Middle", "Alpha"])
+        let reversed = LibraryCatalog(index: index, songOrder: .title, reversed: true)
+        XCTAssertEqual(reversed.songs.map(\.title), ["Zeta", "Middle", "Alpha"])
     }
 }

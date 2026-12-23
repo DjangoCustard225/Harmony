@@ -4,6 +4,12 @@
 
     extension FileFingerprint {
         /// Reads a file incrementally and rejects files that change during hashing.
+        /// Whether the file still has the size and date it was hashed with. Only looks at its attributes.
+        public func isCurrent(at url: URL) -> Bool {
+            guard let values = try? FileManager.default.attributesOfItem(atPath: url.path) else { return false }
+            return (values[.size] as? NSNumber)?.int64Value == size && values[.modificationDate] as? Date == modified
+        }
+
         public static func read(_ url: URL, cached: FileFingerprint? = nil) throws -> FileFingerprint {
             func stamp() throws -> (Int64, Date) {
                 let values = try FileManager.default.attributesOfItem(atPath: url.path)

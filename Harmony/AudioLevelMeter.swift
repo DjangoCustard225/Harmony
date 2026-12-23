@@ -17,14 +17,22 @@ final class AudioLevelMeter: @unchecked Sendable {
         var peaks = [Float](repeating: 1e-6, count: AudioLevelMeter.bands)
         var samples = [Float](repeating: 0, count: AudioLevelMeter.size)
         var filled = 0
+        /// When the levels were last read, in nanoseconds since the device started.
+        var lastRead: UInt64 = 0
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let fft = vDSP.FFT(log2n: 10, radix: .radix2, ofType: DSPSplitComplex.self)
     private let window = vDSP.window(
         ofType: Float.self, usingSequence: .hanningDenormalized, count: size, isHalfWindow: false)
 
-    /// The latest level of each band, from 0 to 1.
-    var levels: [Float] { state.withLock { $0.levels } }
+    /// The latest level of each band, from 0 to 1. Audio is only analysed while something reads them.
+    var levels: [Float] {
+        let now = DispatchTime.now().uptimeNanoseconds
+        return state.withLock { state in
+            state.lastRead = now
+            return state.levels
+        }
+    }
 
     /// Lets the bars fall back to rest, for example after the audio is replaced.
     func reset() {
@@ -45,7 +53,13 @@ final class AudioLevelMeter: @unchecked Sendable {
             return UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: count)
         }
         guard let first = channels.first, !first.isEmpty else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
         state.withLockUnchecked { state in
+            // Nothing shows the bars, as when the screen is locked.
+            guard now < state.lastRead + 1_000_000_000 else {
+                state.filled = 0
+                return
+            }
             for frame in 0..<first.count {
                 var sum: Float = 0
                 for channel in channels where frame < channel.count { sum += channel[frame] }

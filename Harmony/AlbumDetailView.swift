@@ -95,7 +95,7 @@ struct AlbumDetailView: View {
             Divider().overlay(theme.border)
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                 VStack(alignment: .leading, spacing: 0) {
-                    if multipleDiscs, index == 0 || songs[index - 1].discNumber != song.discNumber {
+                    if multipleDiscs, index == 0 || (songs[index - 1].discNumber ?? 1) != (song.discNumber ?? 1) {
                         Text("DISC \(song.discNumber ?? 1)").font(.caption.weight(.semibold)).tracking(1.5)
                             .foregroundStyle(theme.secondary).padding(.top, 18).padding(.bottom, 8)
                     }
