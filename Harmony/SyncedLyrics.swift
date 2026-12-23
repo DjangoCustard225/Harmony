@@ -11,17 +11,20 @@ struct SyncedLyrics: UIViewRepresentable {
     let edition: Int
     let isVisible: Bool
     let player: PlayerStore
+    @Binding var isScrolled: Bool
 
     func makeUIView(context: Context) -> SyncedLyricsView { SyncedLyricsView(player: player) }
 
     func updateUIView(_ view: SyncedLyricsView, context: Context) {
+        view.onScrolled = { isScrolled = $0 }
         view.show(lyrics, edition: edition)
         view.isShowing = isVisible
     }
 }
 
 final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
-    /// Where the current line rests, as a fraction of the height.
+    /// Where the current line rests, as a fraction of the height. The first lines start at the top and light
+    /// up on their way down to it, so a song never opens on an empty space.
     private static let focus: CGFloat = 0.36
     private static let lineGap: CGFloat = 22
     /// Lines light up a touch early, which reads as exactly on time.
@@ -40,6 +43,9 @@ final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
     private var lastTouched = Date.distantPast
     private var measured = CGSize.zero
     private var nextLine: DispatchWorkItem?
+    private var isScrolled = false
+    /// Told whether there are lyrics above the top edge.
+    var onScrolled: (Bool) -> Void = { _ in }
 
     /// Hidden lyrics keep up with the song without animating.
     var isShowing = false {
@@ -102,8 +108,8 @@ final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
         guard bounds.size != measured, bounds.width > 0, bounds.height > 0 else { return }
         if bounds.width != measured.width { layoutRows() }
         measured = bounds.size
-        // Any line can rest where the current one does, the first and last included.
-        contentInset.top = rows.isEmpty ? 0 : -resting(0)
+        contentInset.top = NowPlayingView.panelFade
+        // The last line can rest where the current one does.
         contentInset.bottom = rows.isEmpty ? 0 : max(0, resting(rows.count - 1) + bounds.height - contentSize.height)
         follow(animated: false)
     }
@@ -129,10 +135,17 @@ final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
         contentSize = CGSize(width: bounds.width, height: max(0, top - Self.lineGap))
     }
 
+    /// The scroll position with the first line at the top. The dots of an intro give up their space once it's over.
+    private var top: CGFloat {
+        let introIsOver = cues.count > 1 && cues[0].text == nil && (current ?? 0) > 0
+        return (introIsOver ? rows[1].frame.minY : 0) - NowPlayingView.panelFade
+    }
+
     /// The scroll position that puts a line where the current one rests.
     private func resting(_ index: Int) -> CGFloat {
         let row = rows[index], line = (rows.first { $0 is LyricRow } as? LyricRow)?.lineHeight ?? 0
-        return (row.frame.minY + min(row.bounds.height, line * 2) / 2 - bounds.height * Self.focus).rounded()
+        let offset = row.frame.minY + min(row.bounds.height, line * 2) / 2 - bounds.height * Self.focus
+        return max(top, offset.rounded())
     }
 
     // MARK: Following the song
@@ -252,6 +265,17 @@ final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
     }
 
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let scrolled = contentOffset.y > top + 4
+        guard scrolled != isScrolled else { return }
+        isScrolled = scrolled
+        // This can happen while SwiftUI is updating, when its state can't change.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            onScrolled(isScrolled)
+        }
+    }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         lastTouched = Date()

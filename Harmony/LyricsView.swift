@@ -49,6 +49,7 @@ struct LyricsView: View {
     /// lay out or scroll. They only animate while they show.
     var isVisible = true
     @Environment(AppStore.self) private var store
+    @State private var isScrolled = false
 
     var body: some View {
         content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -69,14 +70,11 @@ struct LyricsView: View {
             .padding(.horizontal, NowPlayingView.panelMargin).padding(.top, NowPlayingView.panelFade)
         } else if let lyrics = model.lyrics {
             if lyrics.synced {
-                SyncedLyrics(lyrics: lyrics, edition: model.edition, isVisible: isVisible, player: store.player)
-                    .mask {
-                        VStack(spacing: 0) {
-                            LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 56)
-                            Color.black
-                        }
-                    }
+                SyncedLyrics(
+                    lyrics: lyrics, edition: model.edition, isVisible: isVisible, player: store.player,
+                    isScrolled: $isScrolled
+                )
+                .topFade(isScrolled)
             } else {
                 plain(lyrics)
             }
@@ -104,7 +102,14 @@ struct LyricsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, NowPlayingView.panelMargin).padding(.top, 24).padding(.bottom, 80)
-        }.scrollIndicators(.never).id(model.edition)
+        }
+        .scrollIndicators(.never).id(model.edition)
+        .onScrollGeometryChange(for: Bool.self) {
+            $0.contentOffset.y > 4
+        } action: {
+            isScrolled = $1
+        }
+        .topFade(isScrolled)
     }
 
     @ViewBuilder private var versionMenu: some View {

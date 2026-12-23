@@ -33,3 +33,17 @@ extension View {
         }.animation(.easeOut(duration: 0.15), value: on)
     }
 }
+
+extension View {
+    /// Fades a list out at its top while there's more of it above.
+    func topFade(_ isScrolled: Bool, height: CGFloat = 48) -> some View {
+        mask {
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [.black.opacity(isScrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom
+                ).frame(height: height)
+                Color.black
+            }.animation(.easeOut(duration: 0.2), value: isScrolled)
+        }
+    }
+}

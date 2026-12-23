@@ -12,6 +12,8 @@ struct PlayerQueueView: View {
     @EnvironmentObject private var interface: PlaybackInterfaceState
     private var player: PlayerStore { store.player }
 
+    @State private var isScrolled = false
+
     var body: some View {
         let queue = interface.queue
         VStack(alignment: .leading, spacing: 0) {
@@ -31,7 +33,10 @@ struct PlayerQueueView: View {
                         .accessibilityLabel("Clear Up Next")
                 }
             }.frame(minHeight: 44).padding(.horizontal, NowPlayingView.panelMargin)
-            QueueList(songs: Array(queue.upcoming), firstIndex: queue.index + 1, store: store, theme: theme)
+            QueueList(
+                songs: Array(queue.upcoming), firstIndex: queue.index + 1, store: store, theme: theme,
+                isScrolled: $isScrolled
+            ).topFade(isScrolled)
         }.padding(.top, NowPlayingView.panelFade)
     }
 
@@ -53,6 +58,7 @@ private struct QueueList: UIViewRepresentable {
     let firstIndex: Int
     let store: AppStore
     let theme: AppTheme
+    @Binding var isScrolled: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -95,10 +101,22 @@ private struct QueueList: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UICollectionViewDelegate {
         private var parent: QueueList
+        private var isScrolled = false
         private var songs: [Row: Song] = [:]
         private var source: UICollectionViewDiffableDataSource<Int, Row>?
 
         init(_ parent: QueueList) { self.parent = parent }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            let scrolled = scrollView.contentOffset.y > 4
+            guard scrolled != isScrolled else { return }
+            isScrolled = scrolled
+            // This can happen while SwiftUI is updating, when its state can't change.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                parent.isScrolled = isScrolled
+            }
+        }
 
         func connect(_ view: UICollectionView) {
             let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Row> { [weak self] cell, _, row in

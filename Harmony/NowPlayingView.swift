@@ -112,8 +112,8 @@ struct NowPlayingView: View {
 
     // MARK: Layouts
 
-    /// iPhone held upright: the artwork above the controls. An open panel takes the artwork's place and the
-    /// names', so the seek bar moves down to the playback buttons to make room.
+    /// iPhone held upright: the artwork above the controls. The queue opens above the playback buttons, and
+    /// the seek bar moves down to make room. Lyrics take the whole screen, and the controls return once they close.
     private func column(_ song: Song, size: CGSize) -> some View {
         let insets = safeAreaInsets, top = insets.top + 4
         let width = min(640, size.width - 24 - insets.leading - insets.trailing)
@@ -124,19 +124,25 @@ struct NowPlayingView: View {
         let seekTop = top + side + 12, namesTop = seekTop + 44 + 12, transportTop = namesTop + metadataHeight + 12
         let openTop = top + 12, thumbnail: CGFloat = 72, panelLeft = left + 12, panelWidth = width - 24
         let openSeekTop = transportTop - 44 - 4, panelTop = openTop + thumbnail + 14
+        let lyricsHeight = max(0, size.height - panelTop + Self.panelFade)
+        let queueHeight = max(0, openSeekTop - panelTop + Self.panelFade), showsLyrics = panel == .lyrics
         return ZStack(alignment: .topLeading) {
             Color.clear
-            panels(showsModes: true)
+            panels(showsModes: true, queueHeight: queueHeight)
                 .modifier(
                     PanelMotion(isOpen: isOpen, primed: panelsPrimed, travel: side * 0.8, reduceMotion: reduceMotion)
                 )
-                .frame(
-                    width: panelWidth + 2 * Self.panelMargin, height: max(0, openSeekTop - panelTop + Self.panelFade)
-                )
-                .mask { PanelFade() }
+                .frame(width: panelWidth + 2 * Self.panelMargin, height: lyricsHeight)
+                .mask(alignment: .top) {
+                    PanelFade().frame(height: shownPanel == .queue ? queueHeight : lyricsHeight)
+                        .animation(switching ? move : nil, value: shownPanel)
+                }
                 .offset(x: panelLeft - Self.panelMargin, y: panelTop - Self.panelFade)
             artwork(song, side: isOpen ? thumbnail : side)
                 .onTapGesture { if let panel { toggle(panel) } }
+                // The lyrics cover the button that opened them, so the artwork is the way back.
+                .accessibilityElement().accessibilityHidden(!isOpen).accessibilityAddTraits(.isButton)
+                .accessibilityLabel(shownPanel == .lyrics ? "Close lyrics" : "Close play queue")
                 .offset(x: isOpen ? panelLeft : left + (width - side) / 2, y: isOpen ? openTop : top)
                 .animation(move, value: isOpen)
             heading(song, compact: true, roomy: false).frame(width: max(0, panelWidth - thumbnail - 13), height: 56)
@@ -146,20 +152,31 @@ struct NowPlayingView: View {
                 .geometryGroup()
                 .offset(x: panelLeft + thumbnail + 13, y: isOpen ? openTop + (thumbnail - 56) / 2 : top + side - 28)
                 .animation(move, value: isOpen)
-            PlayerSeekView().frame(width: width)
-                .offset(x: left, y: isOpen ? openSeekTop : seekTop).animation(move, value: isOpen)
-            names(song, large: false).frame(width: width)
-                .opacity(isOpen ? 0 : 1)
-                // Gone before the seek bar slides over them.
-                .animation(isOpen ? .easeOut(duration: 0.07) : fade(in: true, delay: 0.15), value: isOpen)
-                .allowsHitTesting(!isOpen).accessibilityHidden(isOpen)
-                .offset(x: left, y: namesTop)
-            VStack(spacing: 12) {
-                transportControls
-                playbackError
-            }.frame(width: width).offset(x: left, y: transportTop)
-            bottomControls.frame(width: width).offset(x: left, y: size.height - insets.bottom - 12 - 44)
+            ZStack(alignment: .top) {
+                Color.clear.allowsHitTesting(false)
+                PlayerSeekView()
+                    .offset(y: panel == .queue ? openSeekTop : seekTop).animation(move, value: panel)
+                names(song, large: false)
+                    .opacity(isOpen ? 0 : 1)
+                    // Gone before the seek bar slides over them.
+                    .animation(isOpen ? .easeOut(duration: 0.07) : fade(in: true, delay: 0.15), value: isOpen)
+                    .allowsHitTesting(!isOpen).accessibilityHidden(isOpen)
+                    .offset(y: namesTop)
+                VStack(spacing: 12) {
+                    transportControls
+                    playbackError
+                }.offset(y: transportTop)
+                bottomControls.offset(y: size.height - insets.bottom - 12 - 44)
+            }
+            .frame(width: width)
+            .opacity(showsLyrics ? 0 : 1).animation(fade(in: !showsLyrics, delay: 0.13), value: showsLyrics)
+            .allowsHitTesting(!showsLyrics).accessibilityHidden(showsLyrics)
+            .geometryGroup()
+            .offset(x: left, y: showsLyrics && !reduceMotion ? 40 : 0)
+            .animation(move, value: showsLyrics)
         }
+        // The controls explain what went wrong and offer another try.
+        .onChange(of: interface.error) { _, error in if error != nil, panel == .lyrics { toggle(.lyrics) } }
     }
 
     /// iPad and iPhone Duo's inner screen held upright: the artwork above the controls, which stay still.
@@ -292,11 +309,11 @@ struct NowPlayingView: View {
 
     // MARK: Pieces
 
-    private func panels(showsModes: Bool) -> some View {
+    private func panels(showsModes: Bool, queueHeight: CGFloat? = nil) -> some View {
         ZStack(alignment: .top) {
             if panelsReady || isOpen {
                 LyricsView(model: lyrics, isVisible: panel == .lyrics).modifier(shows(.lyrics))
-                PlayerQueueView(showsModes: showsModes).modifier(shows(.queue))
+                PlayerQueueView(showsModes: showsModes).frame(height: queueHeight).modifier(shows(.queue))
             }
         }.foregroundStyle(.white)
     }
