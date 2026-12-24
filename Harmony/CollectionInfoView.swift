@@ -1,25 +1,6 @@
 import SwiftUI
 import HarmonyCore
 
-/// The round star beside the Play button, which adds an album, artist or playlist to Favorites.
-struct FavoriteButton: View {
-    @Environment(AppStore.self) private var store
-    let id: String
-    let kind: Favorites.Kind
-    var body: some View {
-        let favorite = store.isFavorite(id, as: kind)
-        Button {
-            store.toggleFavorite(id, as: kind)
-        } label: {
-            GlassCircle(symbol: favorite ? "star.fill" : "star")
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .sensoryFeedback(.selection, trigger: favorite)
-        .accessibilityLabel("Favorite")
-        .accessibilityValue(favorite ? "On" : "Off")
-    }
-}
-
 /// Details about a group of songs: the given rows, then totals worked out from the songs' files.
 struct CollectionInfoView: View {
     @Environment(AppStore.self) private var store

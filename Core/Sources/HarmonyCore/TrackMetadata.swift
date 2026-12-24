@@ -73,6 +73,18 @@ public struct TrackMetadata: Codable, Sendable {
         guard let date = text("DATE", "YEAR", "RELEASEDATE") else { return nil }
         return Int(date.prefix(4))
     }
+    /// When the music first came out, or else when this edition did.
+    public var released: ReleaseDate? {
+        ReleaseDate(tag: values("ORIGINALDATE", "ORIGINALYEAR").first)
+            ?? ReleaseDate(tag: values("DATE", "YEAR", "RELEASEDATE").first)
+    }
+    /// Such as "album", "single" or "compilation", in lower case.
+    public var releaseTypes: Set<String> {
+        Set(
+            values("RELEASETYPE", "MUSICBRAINZALBUMTYPE").flatMap { $0.split(whereSeparator: { ";/,".contains($0) }) }
+                .map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+    }
+    public var isCompilation: Bool { ["1", "true", "yes"].contains(values("COMPILATION").first?.lowercased()) }
     public var genre: String? { text("GENRE") }
     public var lyrics: String? { text("SYNCEDLYRICS", "LYRICS", "UNSYNCEDLYRICS", "UNSYNCHRONIZEDLYRICS") }
     private static func normalized(_ value: String) -> String {

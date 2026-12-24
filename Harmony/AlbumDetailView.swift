@@ -4,7 +4,6 @@ import HarmonyCore
 struct AlbumDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
-    @Environment(\.wideLayout) private var wide
     let album: Album
     @State private var showingInfo = false
 
@@ -13,33 +12,18 @@ struct AlbumDetailView: View {
         let current = store.album(album.id)
         let shown = current ?? album
         let songs = current?.songs ?? []
-        ScrollView {
-            VStack(spacing: 0) {
-                CollectionHeader {
-                    CoverHeaderView(id: shown.coverArt, card: true)
-                } details: { alignment in
-                    heading(shown, alignment: alignment)
-                    if current != nil {
-                        PlaybackButtons(songs: songs, alignment: alignment) {
-                            FavoriteButton(id: album.id, kind: .album)
-                        }
-                    }
-                } compact: {
-                    CoverHeaderView(id: shown.coverArt)
-                }
-                Group {
-                    if current == nil {
-                        ContentUnavailableView("Album removed", systemImage: "square.stack")
-                    } else {
-                        trackList(songs, albumArtist: shown.artistName)
-                    }
-                }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 28)
-            }.frame(maxWidth: wide ? 1000 : 640).frame(maxWidth: .infinity)
-                .background { NativeScrollToTop().frame(width: 0, height: 0) }
+        ArtworkPage(cover: .album(shown.coverArt)) { alignment in
+            heading(shown, alignment: alignment)
+            if current != nil {
+                PlaybackButtons(songs: songs, alignment: alignment) { FavoriteCircle(id: album.id, kind: .album) }
+            }
+        } content: {
+            if current == nil {
+                ContentUnavailableView("Album removed", systemImage: "square.stack")
+            } else {
+                trackList(songs, albumArtist: shown.artistName)
+            }
         }
-        .scrollIndicators(.never)
-        .modifier(CoverPageBackground(id: shown.coverArt))
-        .artworkPage()
         .sheet(isPresented: $showingInfo) {
             CollectionInfoView(
                 title: shown.name, songs: songs,
@@ -65,9 +49,7 @@ struct AlbumDetailView: View {
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         // Spaced and sized like Apple Music's album header.
         return VStack(alignment: alignment, spacing: 0) {
-            Text(album.name).font(alignment == .leading ? .largeTitle.weight(.bold) : .title2.weight(.bold))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            Text(album.name).collectionTitle(alignment)
             if let artist = artist(of: album) {
                 NavigationLink(value: LibraryPage.artist(artist)) {
                     Text(album.artistName).font(.title3).foregroundStyle(.primary.opacity(0.9))
@@ -92,7 +74,7 @@ struct AlbumDetailView: View {
     private func trackList(_ songs: [Song], albumArtist: String) -> some View {
         let multipleDiscs = songs.contains { ($0.discNumber ?? 1) > 1 }
         return LazyVStack(alignment: .leading, spacing: 0) {
-            Divider().overlay(theme.border)
+            RowDivider()
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                 VStack(alignment: .leading, spacing: 0) {
                     if multipleDiscs, index == 0 || (songs[index - 1].discNumber ?? 1) != (song.discNumber ?? 1) {
@@ -105,7 +87,7 @@ struct AlbumDetailView: View {
                     ) {
                         store.player.play(songs, at: index)
                     }
-                    Divider().overlay(theme.border).padding(.leading, 38)
+                    RowDivider(inset: AlbumTrackRow.dividerInset)
                 }
             }
             Text(SongSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).padding(.top, 20)
@@ -115,9 +97,10 @@ struct AlbumDetailView: View {
 
 /// A numbered track row, shared by album and playlist pages.
 struct AlbumTrackRow: View {
+    /// Lines dividers up with the title, past the track number.
+    static let dividerInset: CGFloat = 38
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
-    @EnvironmentObject private var interface: PlaybackInterfaceState
     let song: Song
     let number: Int
     let showArtist: Bool
@@ -132,16 +115,11 @@ struct AlbumTrackRow: View {
         HStack(spacing: 8) {
             Button(action: action) {
                 HStack(spacing: 10) {
-                    Group {
-                        if interface.current?.id == song.id {
-                            PlayingIndicator()
-                        } else {
-                            Text(String(number)).foregroundStyle(theme.secondary).monospacedDigit()
-                        }
+                    PlayingMark(songID: song.id) {
+                        Text(String(number)).foregroundStyle(theme.secondary).monospacedDigit()
                     }.font(.body).frame(width: 28)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(song.title).font(.body)
-                            .foregroundStyle(interface.current?.id == song.id ? theme.accent : .primary).lineLimit(2)
+                        Text(song.title).font(.body).foregroundStyle(.primary).lineLimit(2)
                         if showArtist {
                             Text(song.artistName).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
                         }
@@ -150,9 +128,7 @@ struct AlbumTrackRow: View {
                         .foregroundStyle(theme.secondary)
                     // 54-point rows, as in Apple Music.
                 }.frame(minHeight: 46).contentShape(Rectangle()).padding(.vertical, 4)
-                    .opacity(downloading ? 0.4 : 1)
-            }.buttonStyle(.plain).disabled(downloading)
-                .accessibilityValue(downloading ? "Not downloaded" : "")
+            }.buttonStyle(.plain).fadedWhileDownloading(downloading)
             SongMenu(song: song, removal: removal, showsAlbum: showsAlbum)
         }
     }

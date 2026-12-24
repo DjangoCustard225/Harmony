@@ -2,9 +2,10 @@ import SwiftUI
 import HarmonyCore
 
 struct MusicSearchView: View {
-    @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
-    private var player: PlayerStore { store.player }
+    @Environment(AppNavigation.self) private var navigation
+    @FocusState private var focused: Bool
+    @State private var art = GenreArt()
     @Binding var query: String
     @State private var results = SearchResults()
     @State private var filter = SearchFilter.all
@@ -16,12 +17,16 @@ struct MusicSearchView: View {
     }
 
     var body: some View {
+        @Bindable var navigation = navigation
         Group {
             if store.songs.isEmpty {
-                LibraryEmptyState(
-                    title: "Nothing to search", symbol: "magnifyingglass")
+                LibraryEmptyState(title: "Nothing to search", symbol: "magnifyingglass")
+            } else if term.isEmpty, !store.genres.isEmpty {
+                ScrollView { GenreTiles(genres: store.genres, art: art).scrollPageContent() }
             } else if term.isEmpty {
-                ContentUnavailableView("Search your library", systemImage: "magnifyingglass")
+                ContentUnavailableView(
+                    "Search your library", systemImage: "magnifyingglass",
+                    description: Text("Find albums, artists, and songs."))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -36,13 +41,24 @@ struct MusicSearchView: View {
                         } else {
                             ContentUnavailableView.search(text: term).padding(.top, 24)
                         }
-                    }.padding(16)
-                        .background { NativeScrollToTop().frame(width: 0, height: 0) }
+                    }.scrollPageContent(vertical: 16)
                 }
-                .scrollIndicators(.never)
             }
         }
-        .navigationTitle("Search").pageBackground()
+        .navigationTitle("Search").navigationBarTitleDisplayMode(.large).pageBackground()
+        .searchable(
+            text: $query, isPresented: $navigation.searching, placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "Artists, Albums, Songs"
+        )
+        .searchFocused($focused)
+        .task(id: navigation.searchRequested) {
+            guard navigation.searchRequested else { return }
+            // The field can only take the cursor once its tab is on screen.
+            guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+            navigation.searching = true
+            focused = true
+            navigation.searchRequested = false
+        }
         // Searching again after a library change drops removed songs from the results.
         .task(id: "\(store.sessionID):\(term)") {
             guard !term.isEmpty else {
@@ -75,18 +91,11 @@ struct MusicSearchView: View {
         }
         if (filter == .all || filter == .artists) && !results.artists.isEmpty {
             if filter == .all { SectionTitle(title: "Artists") }
-            ArtistList(artists: results.artists)
+            ArtistList(artists: results.artists, divided: false)
         }
         if (filter == .all || filter == .songs) && !results.songs.isEmpty {
             if filter == .all { SectionTitle(title: "Songs") }
-            LazyVStack(spacing: 0) {
-                ForEach(Array(results.songs.enumerated()), id: \.element.id) { index, song in
-                    VStack(spacing: 0) {
-                        SongRow(song: song) { player.play(results.songs, at: index) }
-                        Divider().overlay(theme.border).padding(.leading, 66)
-                    }
-                }
-            }
+            SongList(songs: results.songs, dividerInset: 0)
         }
     }
 }

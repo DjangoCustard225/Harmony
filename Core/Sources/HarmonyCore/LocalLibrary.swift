@@ -76,6 +76,11 @@ public struct LocalTrack: Codable, Identifiable, Sendable {
     }
 
     public var year: Int? { edits?.year.map(TrackEdits.number) ?? metadata?.year }
+    /// An edited year counts for more than the file's full date.
+    public var released: ReleaseDate? {
+        guard edits?.year != nil else { return metadata?.released }
+        return year.flatMap { $0 > 0 ? ReleaseDate(year: $0) : nil }
+    }
     public var genre: String? { edits?.genre.map { Self.clean($0) } ?? metadata?.genre }
 
     /// The values the file's own tags give, before any edits.
@@ -279,6 +284,8 @@ public struct LocalLibraryIndex: Codable, Sendable {
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
             let first = ordered[0]
+            // Every song on an album says the same about it, so one is enough.
+            let tags = entries.first { $0.id == first.id }
             return Album(
                 id: id, name: first.album ?? "Unknown album", artist: first.albumArtist ?? first.artistName,
                 artistId: first.artistId,
@@ -286,7 +293,8 @@ public struct LocalLibraryIndex: Codable, Sendable {
                 duration: ordered.reduce(0) { $0 + ($1.duration ?? 0) },
                 year: entries.lazy.compactMap(\.year).first,
                 genre: entries.lazy.compactMap(\.genre).first,
-                song: ordered)
+                song: ordered, released: tags?.released ?? entries.lazy.compactMap(\.released).first,
+                releaseTypes: tags?.metadata?.releaseTypes ?? [], isCompilation: tags?.metadata?.isCompilation ?? false)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     /// Artists for already-grouped `albums`, so the library isn't grouped twice.

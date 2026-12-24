@@ -38,6 +38,8 @@ enum LocalMetadataReader {
             .id3MetadataContentType: "GENRE", .id3MetadataComposer: "COMPOSER", .iTunesMetadataComposer: "COMPOSER",
             .commonIdentifierCopyrights: "COPYRIGHT", .iTunesMetadataCopyright: "COPYRIGHT",
             .id3MetadataCopyright: "COPYRIGHT",
+            .iTunesMetadataDiscCompilation: "COMPILATION", AVMetadataIdentifier("id3/TCMP"): "COMPILATION",
+            AVMetadataIdentifier("id3/TDOR"): "ORIGINALDATE", AVMetadataIdentifier("id3/TORY"): "ORIGINALDATE",
             .iTunesMetadataPublisher: "PUBLISHER", .id3MetadataPublisher: "PUBLISHER", .id3MetadataComments: "COMMENT",
         ]
         var native = TrackMetadata()

@@ -8,6 +8,8 @@ public struct LibraryCatalog: Sendable {
     /// Albums with the most recently added first.
     public private(set) var newestAlbums: [Album] = []
     public private(set) var artists: [Artist] = []
+    /// Genres with the most albums first.
+    public private(set) var genres: [Genre] = []
     /// Songs in the order the Songs page is set to.
     public private(set) var songs: [Song] = []
     public private(set) var songsByID: [String: Song] = [:]
@@ -21,6 +23,7 @@ public struct LibraryCatalog: Sendable {
         albums = index.albums
         albumsByID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         artists = LocalLibraryIndex.artists(from: albums)
+        genres = Self.genres(of: albums)
         var added: [String: Date] = [:]
         for track in index.tracks {
             let album = track.song.albumId ?? ""
@@ -29,5 +32,25 @@ public struct LibraryCatalog: Sendable {
         newestAlbums = albums.sorted { (added[$0.id] ?? .distantPast) > (added[$1.id] ?? .distantPast) }
         songsByID = Dictionary(index.tracks.map { ($0.id, $0.song) }, uniquingKeysWith: { first, _ in first })
         songs = sorted.value
+    }
+
+    /// An album can have several genres, and the same one can be written in different cases.
+    private static func genres(of albums: [Album]) -> [Genre] {
+        var names: [String: String] = [:]
+        var ids: [String: [String]] = [:]
+        for album in albums {
+            var seen = Set<String>()
+            for part in (album.genre ?? "").split(separator: ";") {
+                let name = part.trimmingCharacters(in: .whitespacesAndNewlines), key = name.lowercased()
+                guard !name.isEmpty, seen.insert(key).inserted else { continue }
+                if names[key] == nil { names[key] = name }
+                ids[key, default: []].append(album.id)
+            }
+        }
+        return names.map { Genre(name: $1, albumIDs: ids[$0] ?? []) }.sorted {
+            $0.albumIDs.count == $1.albumIDs.count
+                ? $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                : $0.albumIDs.count > $1.albumIDs.count
+        }
     }
 }

@@ -46,13 +46,7 @@ public actor ArtistProfileClient {
         var profile: ArtistProfile?
         var lookupError: Error?
         do {
-            let scheduled = max(Date(), nextDeezerRequest)
-            nextDeezerRequest = scheduled.addingTimeInterval(0.25)
-            if scheduled > Date() { try await Task.sleep(for: .seconds(scheduled.timeIntervalSinceNow)) }
-            try Task.checkCancellation()
-            var parts = URLComponents(string: "https://api.deezer.com/search/artist")!
-            parts.queryItems = [URLQueryItem(name: "q", value: name), URLQueryItem(name: "limit", value: "25")]
-            if let artist = try Self.deezerArtist(try await request(parts.url!), name: name) {
+            if let artist = try await search(name) {
                 profile = artist.profile
                 do {
                     let token = try await deezerToken()
@@ -79,6 +73,25 @@ public actor ArtistProfileClient {
         if profile?.hasContent == true { return profile }
         if let lookupError { throw lookupError }
         return nil
+    }
+
+    /// The artist's most played songs and the artists most like them, or nil when Deezer doesn't know the name.
+    public func charts(name: String) async throws -> ArtistCharts? {
+        guard !Self.normalized(name).isEmpty, Self.normalized(name) != "unknown artist" else { return nil }
+        guard let artist = try await search(name) else { return nil }
+        async let top = request(URL(string: "https://api.deezer.com/artist/\(artist.id)/top?limit=50")!)
+        async let related = request(URL(string: "https://api.deezer.com/artist/\(artist.id)/related?limit=50")!)
+        return try await ArtistCharts(songs: Self.deezerNames(top), similar: Self.deezerNames(related))
+    }
+
+    private func search(_ name: String) async throws -> DeezerArtist? {
+        let scheduled = max(Date(), nextDeezerRequest)
+        nextDeezerRequest = scheduled.addingTimeInterval(0.25)
+        if scheduled > Date() { try await Task.sleep(for: .seconds(scheduled.timeIntervalSinceNow)) }
+        try Task.checkCancellation()
+        var parts = URLComponents(string: "https://api.deezer.com/search/artist")!
+        parts.queryItems = [URLQueryItem(name: "q", value: name), URLQueryItem(name: "limit", value: "25")]
+        return try Self.deezerArtist(try await request(parts.url!), name: name)
     }
 
     private func request(_ url: URL, body: Data? = nil, token: String? = nil) async throws -> Data {
@@ -144,6 +157,16 @@ public actor ArtistProfileClient {
         if response.error != nil { throw URLError(.badServerResponse) }
         return response.data?.filter { normalized($0.name) == normalized(name) && $0.id > 0 }
             .sorted { a, b in a.nb_fan == b.nb_fan ? a.id < b.id : (a.nb_fan ?? 0) > (b.nb_fan ?? 0) }.first
+    }
+
+    /// The titles or names in a list of songs or artists.
+    static func deezerNames(_ data: Data) throws -> [String] {
+        struct Item: Decodable { let title: String?; let name: String? }
+        struct Response: Decodable { let data: [Item]?; let error: APIError? }
+        struct APIError: Decodable { let code: Int? }
+        let response = try JSONDecoder().decode(Response.self, from: data)
+        if response.error != nil { throw URLError(.badServerResponse) }
+        return (response.data ?? []).compactMap { $0.title ?? $0.name }
     }
 
     public static func deezerBiography(_ data: Data) throws -> String? {

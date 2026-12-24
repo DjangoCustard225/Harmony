@@ -1,114 +1,193 @@
-import SwiftUI
 import HarmonyCore
+import SwiftUI
 
 struct ArtistDetailView: View {
-    @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
-    @AppStorage("artistDetailsEnabled") private var enabled = true
-    @Environment(\.wideLayout) private var wide
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("artistDetailsEnabled") private var fetchesInfo = true
     let artist: Artist
-    @State private var loading = true
     @State private var showsAbout = false
     @State private var showingInfo = false
-    private var profile: ArtistProfile? { enabled ? store.artistProfiles.cached(artist) : nil }
+    @State private var infoLoading = true
+    @State private var chartsLoading = true
+    /// Sorted off the main thread, since albums the artist only appears on are found song by song.
+    @State private var sorted: Discography?
+
+    /// The artist's own albums show with the page's first frame.
+    private var shelves: Discography {
+        sorted ?? Discography(of: artist, in: store.albums.filter { $0.artistId == artist.id })
+    }
+    private var charts: ArtistCharts? { fetchesInfo ? store.artistProfiles.cachedCharts(artist) : nil }
 
     var body: some View {
-        let albums = store.albums.filter { $0.artistId == artist.id }
-        ScrollView {
-            VStack(spacing: 0) {
-                CollectionHeader {
-                    ArtistPortraitView(artist: artist, cornerRadius: 0).clipShape(Circle())
-                        .shadow(color: .black.opacity(0.2), radius: 14, y: 8).accessibilityHidden(true)
-                } details: { alignment in
-                    Text(artist.name).font(alignment == .leading ? .largeTitle.weight(.bold) : .title2.weight(.bold))
-                        .collectionHeading(alignment)
-                        .accessibilityAddTraits(.isHeader)
-                    if !albums.isEmpty {
-                        PlaybackButtons(songs: store.songs(by: artist), alignment: alignment) {
-                            FavoriteButton(id: artist.id, kind: .artist)
-                        }
-                    }
-                } compact: {
-                    ArtworkHeaderView(id: nil, artist: artist)
-                }
+        let shelves = shelves, charts = charts
+        let topSongs = charts?.songs(in: shelves.songs) ?? []
+        let related = (charts?.similar(in: store.artists) ?? []).filter { $0.id != artist.id }
+        let loading = fetchesInfo && chartsLoading && charts == nil
+        ArtworkPage(cover: .artist(artist)) { alignment in
+            header(alignment, topSongs: topSongs, shelves: shelves)
+        } content: {
+            VStack(alignment: .leading, spacing: 34) {
                 VStack(alignment: .leading, spacing: 24) {
-                    if let biography = profile?.biography {
-                        Button {
-                            showsAbout = true
-                        } label: {
-                            Text(biography).font(.callout).foregroundStyle(theme.secondary)
-                                .lineSpacing(4).lineLimit(2).multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                            .accessibilityLabel("About \(artist.name)")
-                            .accessibilityHint("Open the full artist biography")
-                    } else if enabled, !loading, let error = store.artistProfiles.error(artist) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(error).font(.caption).foregroundStyle(theme.secondary)
-                            Button("Retry") { Task { await load(force: true) } }
-                        }
+                    if let latest = shelves.latest, shelves.own.count > 1 { LatestRelease(album: latest) }
+                    if loading && !shelves.songs.isEmpty || !topSongs.isEmpty {
+                        TopSongs(songs: topSongs, loading: loading)
                     }
-                    if !albums.isEmpty {
-                        VStack(alignment: .leading, spacing: 16) {
-                            SectionTitle(title: "Albums")
-                            AlbumGrid(albums: albums)
-                        }
-                    }
-                }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 28)
-            }.frame(maxWidth: wide ? 1000 : 640).frame(maxWidth: .infinity)
-                .background { NativeScrollToTop().frame(width: 0, height: 0) }
-        }
-        .scrollIndicators(.never)
-        .artworkPage(alwaysDark: false)
-        .toolbar {
-            if !albums.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        SongCollectionActions(songs: store.songs(by: artist))
-                        Button("Artist Info", systemImage: "info.circle") { showingInfo = true }
-                    } label: {
-                        Image(systemName: "ellipsis").foregroundStyle(.primary)
-                    }
-                    .accessibilityLabel("Artist actions")
                 }
+                if shelves.own.isEmpty && shelves.appearsOn.isEmpty {
+                    ContentUnavailableView("No albums available", systemImage: "square.stack")
+                }
+                AlbumShelf(title: "Albums", albums: shelves.albums)
+                AlbumShelf(title: "Singles & EPs", albums: shelves.singles)
+                AlbumShelf(title: "Compilations", albums: shelves.compilations)
+                AlbumShelf(title: "Appears On", albums: shelves.appearsOn, showsArtist: true)
+                if !related.isEmpty { SimilarArtists(artists: related) }
             }
         }
-        .task(id: "\(artist.id):\(enabled)") { await load() }
-        .sheet(isPresented: $showingInfo) {
-            let songs = store.songs(by: artist)
-            let genres = Set(albums.compactMap(\.genre)).sorted().joined(separator: ", ")
-            CollectionInfoView(
-                title: artist.name, songs: songs,
-                details: [("Albums", String(albums.count)), ("Genres", genres)])
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    let songs = shelves.own.flatMap(\.songs)
+                    SongCollectionActions(songs: songs)
+                    FavoriteButton(id: artist.id, kind: .artist)
+                    Button("Artist Info", systemImage: "info.circle") { showingInfo = true }.disabled(songs.isEmpty)
+                } label: {
+                    Image(systemName: "ellipsis").foregroundStyle(.primary)
+                }.accessibilityLabel("Artist actions")
+            }
         }
         .sheet(isPresented: $showsAbout) {
-            if let profile {
-                ArtistAboutSheet(profile: profile)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+            aboutSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingInfo) {
+            CollectionInfoView(
+                title: artist.name, songs: shelves.own.flatMap(\.songs),
+                details: [
+                    ("Albums", String(shelves.own.count)),
+                    ("Genres", Set(shelves.own.compactMap(\.genre)).sorted().joined(separator: ", ")),
+                ])
+        }
+        .task(id: "\(store.sessionID):\(artist.id)") {
+            let value = await Self.discography(of: artist, in: store.albums)
+            if !Task.isCancelled { sorted = value }
+        }
+        .task(id: "\(artist.id):\(fetchesInfo)") {
+            guard fetchesInfo else { return }
+            async let info: Void = loadInfo()
+            async let charts: Void = loadCharts()
+            _ = await (info, charts)
+        }
+    }
+
+    @concurrent private static func discography(of artist: Artist, in albums: [Album]) async -> Discography {
+        Discography(of: artist, in: albums)
+    }
+
+    // MARK: Heading
+
+    private func header(_ alignment: HorizontalAlignment, topSongs: [Song], shelves: Discography) -> some View {
+        VStack(alignment: alignment, spacing: 13) {
+            Text(artist.name).font(.largeTitle.weight(.bold)).lineLimit(3).minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                .shadow(color: theme.background.opacity(0.5), radius: 10)
+                .collectionHeading(alignment)
+            GlassEffectContainer {
+                HStack(spacing: 24) {
+                    Button {
+                        showsAbout = true
+                    } label: {
+                        GlassCircle(symbol: "info", side: 48)
+                    }
+                    .accessibilityLabel("About \(artist.name)")
+                    playButton(topSongs, shelves: shelves)
+                    FavoriteToggle(id: artist.id, kind: .artist) {
+                        // Fainter until it's a favorite.
+                        GlassCircle(symbol: $0, side: 48, faint: $0 == "star")
+                    }
+                }.buttonStyle(.plain)
             }
         }
     }
-    private func load(force: Bool = false) async {
-        loading = true
-        defer { loading = false }
-        guard enabled else { return }
-        _ = await store.artistProfiles.load(artist, force: force)
+
+    /// White on dark pages, black on light ones.
+    private func playButton(_ topSongs: [Song], shelves: Discography) -> some View {
+        // The top songs, or everything by the artist when there's no ranking.
+        let songs = topSongs.isEmpty ? shelves.own.flatMap(\.songs) : topSongs
+        let playable = songs.contains { store.isDownloaded($0.id) }
+        let light = colorScheme == .light
+        let empty = !playable
+        return Button {
+            store.player.play(songs)
+        } label: {
+            Image(systemName: "play.fill").font(.system(size: 35)).foregroundStyle(
+                (light ? Color.white : .black).opacity(empty ? 0.6 : 1)
+            )
+            // A triangle looks centred slightly to the right.
+            .offset(x: 2)
+            .frame(width: 72, height: 72).contentShape(.circle)
+            .glassEffect(
+                .regular.tint((light ? Color.black : .white).opacity(empty ? 0.35 : 1)).interactive(!empty), in: .circle
+            )
+        }
+        .disabled(empty)
+        .accessibilityLabel("Play \(artist.name)")
+        .accessibilityHint(topSongs.isEmpty ? "Plays all albums, the newest first" : "Plays the top songs")
     }
-}
 
-private struct ArtistAboutSheet: View {
-    let profile: ArtistProfile
+    // MARK: About
 
-    var body: some View {
+    private var aboutSheet: some View {
         ScrollView {
-            if let biography = profile.biography {
-                Text(biography).font(.body).lineSpacing(5).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 24)
+            VStack(alignment: .leading, spacing: 16) {
+                Text(artist.name).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                aboutText
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 24)
+            .frame(maxWidth: 640).frame(maxWidth: .infinity)
         }
         .scrollIndicators(.never)
+        .scrollEdgeEffectStyle(.soft, for: .all)
+    }
+
+    @ViewBuilder private var aboutText: some View {
+        if !fetchesInfo {
+            Text("Turn on Fetch Artist Info in Settings for artist details.").foregroundStyle(theme.secondary)
+        } else if let profile = store.artistProfiles.cached(artist), let biography = profile.biography {
+            Text(verbatim: biography).font(.body).lineSpacing(5).textSelection(.enabled)
+            if let credit = profile.biographyCredit {
+                Text("From \(credit.name)").font(.footnote).foregroundStyle(theme.secondary)
+            }
+        } else if infoLoading {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Loading artist details…").foregroundStyle(theme.secondary)
+            }
+        } else if store.artistProfiles.error(artist) != nil {
+            HStack {
+                Text("Artist details couldn’t load.").foregroundStyle(theme.secondary)
+                Spacer()
+                Button("Retry") { Task { await loadInfo(force: true) } }.fontWeight(.semibold)
+            }
+        } else {
+            Text("No artist description available.").foregroundStyle(theme.secondary)
+        }
+    }
+
+    // MARK: Loading
+
+    private func loadInfo(force: Bool = false) async {
+        infoLoading = true
+        _ = await store.artistProfiles.load(artist, force: force)
+        infoLoading = false
+    }
+
+    private func loadCharts() async {
+        chartsLoading = true
+        await store.artistProfiles.loadCharts(artist)
+        chartsLoading = false
     }
 }

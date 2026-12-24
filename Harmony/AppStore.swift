@@ -14,6 +14,8 @@ final class AppStore {
     /// The newest albums, for the Library tab.
     private(set) var recentAlbums: [Album] = []
     private(set) var artists: [Artist] = []
+    /// Genres with the most albums first.
+    private(set) var genres: [Genre] = []
     private(set) var songs: [Song] = []
     var albumOrder =
         AlbumOrder(rawValue: UserDefaults.standard.string(forKey: "albumOrder") ?? "") ?? .alphabeticalByName
@@ -87,10 +89,12 @@ final class AppStore {
     private(set) var playlists: [Playlist] = []
     /// Songs waiting for a name from the "New Playlist" prompt; an empty list makes an empty playlist.
     var newPlaylistRequest: [Song]?
-    /// Starred albums, artists and playlists, saved in Favorites.json beside the library.
+    /// Starred songs, albums, artists and playlists, saved in Favorites.json beside the library.
     private(set) var favorites = Favorites()
     /// A page the player asked to open. The current tab pushes it once the player has closed.
     var pageRequest: LibraryPage?
+    /// Where the mini player is, for the player to grow out of.
+    @ObservationIgnored let miniPlayer = MiniPlayerAnchor()
     /// Lyrics or the queue, to show when the player opens.
     var playerPanelRequest: PlayerPanel?
     /// A song waiting for the user to confirm "Remove from Harmony".
@@ -243,6 +247,7 @@ final class AppStore {
         self.catalog = catalog
         songs = catalog.songs
         artists = catalog.artists
+        genres = catalog.genres
         recentAlbums = Array(catalog.newestAlbums.prefix(40))
         albums = albumOrder == .newest ? catalog.newestAlbums : catalog.albums
     }
@@ -327,6 +332,7 @@ final class AppStore {
         } catch { notice = "Your favorites couldn't be saved: \(error.localizedDescription)" }
     }
     /// Favorites still in the library, most recently starred first.
+    var favoriteSongs: [Song] { favorites.songs.reversed().compactMap { catalog.songsByID[$0] } }
     var favoriteAlbums: [Album] { favorites.albums.reversed().compactMap { album($0) } }
     var favoriteArtists: [Artist] { favorites.artists.reversed().compactMap { artist($0) } }
     var favoritePlaylists: [Playlist] { favorites.playlists.reversed().compactMap { playlist($0) } }

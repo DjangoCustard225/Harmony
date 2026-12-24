@@ -7,7 +7,6 @@ struct SettingsView: View {
 
     var body: some View {
         List {
-            AppearanceSettings()
             Section("Playback") {
                 NavigationLink {
                     PlaybackSettings()
@@ -17,6 +16,7 @@ struct SettingsView: View {
                 ReplayGainPicker()
             }
             .listRowBackground(theme.surface)
+            AppearanceSettings()
             LibrarySettings()
         }
         .scrollIndicators(.never)
@@ -30,10 +30,10 @@ private struct AppearanceSettings: View {
 
     var body: some View {
         Section("Appearance") {
-            Picker("Theme", selection: $appearance) {
+            Picker("Appearance", selection: $appearance) {
                 ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
             }
-            .pickerStyle(.menu)
+            .pickerStyle(.segmented).labelsHidden()
         }
         .listRowBackground(theme.surface)
     }

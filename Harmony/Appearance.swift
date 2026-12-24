@@ -1,7 +1,7 @@
 import SwiftUI
 import HarmonyCore
 
-struct AppTheme {
+struct AppTheme: Equatable {
     let background: Color
     let surface: Color
     let elevated: Color
@@ -17,16 +17,16 @@ struct AppTheme {
 
     /// The library's pages: black in dark mode and white in light mode. Each colour follows the
     /// colour scheme it's drawn in, so artwork pages and the player can stay dark.
-    var oled: AppTheme {
-        AppTheme(
-            background: Self.adaptive(dark: .black, light: .white),
-            surface: Self.adaptive(dark: UIColor(white: 0.055, alpha: 1), light: UIColor(white: 0.955, alpha: 1)),
-            elevated: Self.adaptive(dark: UIColor(white: 0.095, alpha: 1), light: UIColor(white: 0.915, alpha: 1)),
-            accent: Self.adaptive(dark: .white, light: .black),
-            secondary: Self.adaptive(dark: UIColor(white: 0.67, alpha: 1), light: UIColor(white: 0.44, alpha: 1)),
-            border: Self.adaptive(dark: UIColor(white: 1, alpha: 0.08), light: UIColor(white: 0, alpha: 0.1)),
-            playerPrimary: playerPrimary, playerSecondary: playerSecondary, usesOLEDBackground: true)
-    }
+    ///
+    /// Made only once: adaptive colours never equal each other, so new ones would redraw every page.
+    static let library = AppTheme(
+        background: adaptive(dark: .black, light: .white),
+        surface: adaptive(dark: UIColor(white: 0.055, alpha: 1), light: UIColor(white: 0.955, alpha: 1)),
+        elevated: adaptive(dark: UIColor(white: 0.095, alpha: 1), light: UIColor(white: 0.915, alpha: 1)),
+        accent: adaptive(dark: .white, light: .black),
+        secondary: adaptive(dark: UIColor(white: 0.67, alpha: 1), light: UIColor(white: 0.44, alpha: 1)),
+        border: adaptive(dark: UIColor(white: 1, alpha: 0.08), light: UIColor(white: 0, alpha: 0.1)),
+        playerPrimary: Theme.elevated, playerSecondary: Theme.background, usesOLEDBackground: true)
 
     private static func adaptive(dark: UIColor, light: UIColor) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .light ? light : dark })
@@ -81,23 +81,7 @@ struct AppTheme {
     }
 
     init(image: UIImage) {
-        let side = 32
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        guard let source = image.cgImage else {
-            self = .fallback
-            return
-        }
-        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
-            guard
-                let context = CGContext(
-                    data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8,
-                    bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
-            else { return false }
-            context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        guard drawn else {
+        guard let pixels = image.pixels(side: 32) else {
             self = .fallback
             return
         }
@@ -136,24 +120,66 @@ struct AppTheme {
     }
 }
 
-private struct AppThemeKey: EnvironmentKey {
-    static let defaultValue = AppTheme.fallback
+extension UIImage {
+    /// The image drawn into a small square, as red, green, blue and alpha bytes, for reading its colours.
+    func pixels(side: Int) -> [UInt8]? {
+        guard let source = cgImage else { return nil }
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard
+                let context = CGContext(
+                    data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+            else { return false }
+            context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        return drawn ? pixels : nil
+    }
 }
 
 extension EnvironmentValues {
-    var appTheme: AppTheme {
-        get { self[AppThemeKey.self] }
-        set { self[AppThemeKey.self] = newValue }
+    @Entry var appTheme = AppTheme.fallback
+}
+
+/// Everything the player takes from a cover.
+private struct CoverLook: Sendable {
+    let theme: AppTheme
+    let shade: Color?
+    let glow: UIImage?
+    let tint: UIColor
+    let lowerTint: UIColor
+
+    /// Reads every pixel a few times over, so it runs off the main thread and the player keeps moving.
+    @concurrent static func reading(_ image: UIImage) async -> CoverLook {
+        // The colours come from a small copy, which is much quicker to draw than the cover.
+        CoverLook(await image.byPreparingThumbnail(ofSize: CGSize(width: 128, height: 128)) ?? image)
+    }
+
+    private init(_ small: UIImage) {
+        theme = AppTheme(image: small)
+        shade = CoverColor.page(from: small)
+        glow = small.playerGlow()
+        tint = glow?.playerTint(over: 1) ?? .white
+        lowerTint = glow?.playerTint(over: 0.6) ?? .white
     }
 }
 
 @MainActor
-final class ArtworkAppearance: ObservableObject {
-    @Published private(set) var theme = AppTheme.fallback
-    @Published private(set) var image: UIImage?
-    private var revision = UUID()
-    private weak var appliedLibrary: LocalMusicLibrary?
-    private var appliedCoverArt: String?
+@Observable
+final class ArtworkAppearance {
+    private(set) var theme = AppTheme.fallback
+    /// One deep shade of the cover, for the player's background on larger screens.
+    private(set) var shade: Color?
+    /// The cover blurred for the player's background, and the tint its quieter text and controls take on.
+    private(set) var glow: UIImage?
+    private(set) var playerTint = UIColor.white
+    /// The same for the bottom of the player, where the background is darker.
+    private(set) var playerLowerTint = UIColor.white
+    @ObservationIgnored private var revision = UUID()
+    @ObservationIgnored private weak var appliedLibrary: LocalMusicLibrary?
+    @ObservationIgnored private var appliedCoverArt: String?
 
     func update(coverArt: String?, library: LocalMusicLibrary?, cache: ArtworkCache, reduceMotion: Bool) async {
         let request = UUID()
@@ -165,21 +191,23 @@ final class ArtworkAppearance: ObservableObject {
             return
         }
         // Opening/closing the player must not reapply an identical palette to the native accessory.
-        if library === appliedLibrary, coverArt == appliedCoverArt, image != nil { return }
+        if library === appliedLibrary, coverArt == appliedCoverArt { return }
         let image = await cache.image(id: coverArt, library: library, size: 1200)
-        // Sampling the cover's colours draws it into a small bitmap, which is kept off the main thread.
-        let theme = await Task.detached(priority: .userInitiated) { image.map(AppTheme.init) }.value
+        let look = if let image { await CoverLook.reading(image) } else { CoverLook?.none }
         guard revision == request, !Task.isCancelled else { return }
-        appliedLibrary = library
-        appliedCoverArt = coverArt
-        apply(image, theme: theme, reduceMotion: reduceMotion)
+        // A cover that didn't load is tried again next time.
+        appliedLibrary = look == nil ? nil : library
+        appliedCoverArt = look == nil ? nil : coverArt
+        apply(look, reduceMotion: reduceMotion)
     }
 
-    private func apply(_ image: UIImage?, theme: AppTheme? = nil, reduceMotion: Bool) {
-        let theme = theme ?? .fallback
+    private func apply(_ look: CoverLook?, reduceMotion: Bool) {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) {
-            self.image = image
-            self.theme = theme
+            theme = look?.theme ?? .fallback
+            shade = look?.shade
+            glow = look?.glow
+            playerTint = look?.tint ?? .white
+            playerLowerTint = look?.lowerTint ?? .white
         }
     }
 }

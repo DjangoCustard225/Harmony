@@ -8,8 +8,10 @@ final class ArtworkCache {
     private var tasks: [String: Task<UIImage?, Never>] = [:]
     private var generation = UUID()
     init() {
-        cache.totalCostLimit = 60 * 1024 * 1024
-        cache.countLimit = 180
+        // About a hundred album covers and several screens of song rows, so going back to a page shows
+        // them at once. The system empties the cache itself when memory runs short.
+        cache.totalCostLimit = 160 * 1024 * 1024
+        cache.countLimit = 600
     }
     func cachedImage(id: String, size: Int) -> UIImage? {
         cache.object(forKey: key(id: id, size: size) as NSString)

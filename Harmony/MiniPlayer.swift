@@ -1,44 +1,47 @@
 import SwiftUI
 import HarmonyCore
 
+/// The playing song above the tab bar, with play/pause and next.
 struct MiniPlayer: View {
+    static let artworkPixels = 128
+    static let artworkSide: CGFloat = 40
+    static let artworkRadius: CGFloat = 8
+    /// Where the title starts and how much room the buttons take at the other end.
+    static let titleInset: CGFloat = 64
+    static let buttonsWidth: CGFloat = 100
+    static let spacing: CGFloat = 4
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
-    @EnvironmentObject private var interface: PlaybackInterfaceState
+    @Environment(PlaybackInterfaceState.self) private var interface
     private var player: PlayerStore { store.player }
+
     var body: some View {
         if let song = interface.current {
-            HStack(spacing: 4) {
+            HStack(spacing: Self.spacing) {
                 Button {
                     player.expanded = true
                 } label: {
                     HStack(spacing: 10) {
-                        ArtworkView(id: song.coverArt, size: 128, cornerRadius: Theme.playerArtworkCornerRadius)
-                            .frame(width: 40, height: 40)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(song.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                            Text(interface.error == nil ? song.artistName : "Playback needs attention")
-                                .font(.caption2).foregroundStyle(theme.secondary).lineLimit(1)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        ArtworkView(
+                            id: song.coverArt, size: Self.artworkPixels, cornerRadius: Self.artworkRadius
+                        )
+                        .frame(width: Self.artworkSide, height: Self.artworkSide)
+                        .background { MiniPlayerProbe(anchor: store.miniPlayer) }
+                        MiniPlayerTitle(song: song)
                     }.frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(
-                    "Now playing: \(song.title) by \(song.artistName). Open player")
+                }.buttonStyle(MiniPlayerButtonStyle(anchor: store.miniPlayer)).accessibilityLabel(
+                    "Now playing: \(song.title) by \(song.artistName). Open player"
+                )
                 Button {
                     player.toggle()
                 } label: {
-                    Group {
-                        if interface.buffering {
-                            ProgressView().tint(theme.accent)
-                        } else {
-                            Image(systemName: interface.isPlaying ? "pause.fill" : "play.fill").font(.title3)
-                        }
-                    }.frame(width: 44, height: 44)
+                    MiniPlayerSymbol.playPause
                 }.buttonStyle(.plain).foregroundStyle(.primary).accessibilityLabel(
                     interface.isPlaying || interface.buffering ? "Pause" : "Play")
                 Button {
                     player.next()
                 } label: {
-                    Image(systemName: "forward.fill").font(.title3).frame(width: 44, height: 44)
+                    MiniPlayerSymbol.next
                 }
                 .buttonStyle(.plain).foregroundStyle(.primary).accessibilityLabel("Next song")
             }.padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 4)
@@ -46,6 +49,56 @@ struct MiniPlayer: View {
                     transaction.animation = nil
                     transaction.disablesAnimations = true
                 }
+                // The accessory lives in the tab bar, outside the hidden main content, so it's hidden
+                // here too while the full-screen player covers it.
+                .accessibilityHidden(interface.expanded)
+        }
+    }
+}
+
+/// The glass lights up under the finger, so the title itself doesn't change.
+private struct MiniPlayerButtonStyle: ButtonStyle {
+    let anchor: MiniPlayerAnchor
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.onChange(of: configuration.isPressed) { _, pressed in anchor.onPress?(pressed) }
+    }
+}
+
+struct MiniPlayerTitle: View {
+    @Environment(\.appTheme) private var theme
+    @Environment(PlaybackInterfaceState.self) private var interface
+    let song: Song
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(song.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+            Text(interface.error == nil ? song.artistName : "Playback needs attention")
+                .font(.caption2).foregroundStyle(theme.secondary).lineLimit(1)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+enum MiniPlayerSymbol: View {
+    case playPause, next
+
+    var body: some View {
+        switch self {
+        case .playPause: PlayPause()
+        case .next: Image(systemName: "forward.fill").font(.title3).frame(width: 44, height: 44)
+        }
+    }
+
+    private struct PlayPause: View {
+        @Environment(\.appTheme) private var theme
+        @Environment(PlaybackInterfaceState.self) private var interface
+        var body: some View {
+            Group {
+                if interface.buffering {
+                    ProgressView().tint(theme.accent)
+                } else {
+                    Image(systemName: interface.isPlaying ? "pause.fill" : "play.fill").font(.title3)
+                }
+            }.frame(width: 44, height: 44)
         }
     }
 }
@@ -54,7 +107,7 @@ struct MiniPlayer: View {
 struct FloatingPlayer: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
-    @EnvironmentObject private var interface: PlaybackInterfaceState
+    @Environment(PlaybackInterfaceState.self) private var interface
     private var player: PlayerStore { store.player }
 
     var body: some View {
@@ -124,5 +177,8 @@ private struct FloatingPlayerInset: ViewModifier {
         content.safeAreaInset(edge: .bottom, spacing: 0) {
             if navigation.hasSidebar { FloatingPlayer() }
         }
+        // Only searching types into a page. Elsewhere a keyboard, such as a playlist's name prompt's, would
+        // leave the player floating mid-screen.
+        .ignoresSafeArea(navigation.hasSidebar && navigation.tab != .search ? .keyboard : [], edges: .bottom)
     }
 }

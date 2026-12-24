@@ -4,16 +4,35 @@ import SwiftUI
 import HarmonyCore
 
 /// Library, queue and accessory views observe controls without observing the playback clock.
+/// Views only redraw for the properties they read: song rows read `currentID`, so play, pause and
+/// buffering changes redraw the playing row alone.
 @MainActor
-final class PlaybackInterfaceState: ObservableObject {
-    @Published fileprivate(set) var queue = PlaybackQueue()
+@Observable
+final class PlaybackInterfaceState {
+    fileprivate(set) var queue = PlaybackQueue()
+    /// The playing song's ID, changed only when a different song starts.
+    private(set) var currentID: String?
+    /// Changed only when the first song starts or the last one goes.
+    private(set) var hasSong = false
     var current: Song? { queue.current }
-    @Published fileprivate(set) var expanded = false
-    @Published fileprivate(set) var isPlaying = false
-    @Published fileprivate(set) var buffering = false
-    @Published fileprivate(set) var error: String?
+    fileprivate(set) var expanded = false
+    fileprivate(set) var isPlaying = false
+    fileprivate(set) var buffering = false
+    fileprivate(set) var error: String?
+    /// Changes each time a song starts, even the same one again.
+    fileprivate(set) var playbackID = UUID()
+    fileprivate(set) var duration: Double = 0
+    fileprivate(set) var canSeek = false
+    /// The time played in whole seconds. What moves more smoothly follows `PlayerStore.elapsed` by itself.
+    fileprivate(set) var seconds = 0
     /// The playing audio's levels, which drive the visualizer beside the playing song.
     let levels = AudioLevelMeter()
+
+    fileprivate func update(queue: PlaybackQueue) {
+        self.queue = queue
+        if currentID != queue.current?.id { currentID = queue.current?.id }
+        if hasSong != (currentID != nil) { hasSong.toggle() }
+    }
 }
 
 /// Changes to the app's audio session. They ask the system's audio service and can take longer than a
@@ -44,11 +63,11 @@ private enum AudioSession {
 }
 
 @MainActor
-final class PlayerStore: ObservableObject {
+final class PlayerStore {
     let interface = PlaybackInterfaceState()
     @Published private(set) var queue = PlaybackQueue() {
         didSet {
-            interface.queue = queue
+            interface.update(queue: queue)
             // Shuffle, repeat and edits to Up Next can change which song comes next.
             refreshPreload()
             scheduleQueueSave()
@@ -61,13 +80,22 @@ final class PlayerStore: ObservableObject {
             runClock()
         }
     }
-    @Published private(set) var buffering = false {
+    private(set) var buffering = false {
         didSet { if interface.buffering != buffering { interface.buffering = buffering } }
     }
-    @Published private(set) var elapsed: Double = 0
-    @Published private(set) var duration: Double = 0
-    @Published private(set) var canSeek = false
-    @Published private(set) var playbackID = UUID()
+    @Published private(set) var elapsed: Double = 0 {
+        didSet {
+            let seconds = elapsed.isFinite ? Int(elapsed) : 0
+            if interface.seconds != seconds { interface.seconds = seconds }
+        }
+    }
+    private(set) var duration: Double = 0 {
+        didSet { if interface.duration != duration { interface.duration = duration } }
+    }
+    private(set) var canSeek = false {
+        didSet { if interface.canSeek != canSeek { interface.canSeek = canSeek } }
+    }
+    private(set) var playbackID = UUID() { didSet { interface.playbackID = playbackID } }
     @Published var error: String? {
         didSet { if interface.error != error { interface.error = error } }
     }
@@ -135,6 +163,7 @@ final class PlayerStore: ObservableObject {
     private var artworkTask: Task<Void, Never>?
     private let artwork: ArtworkCache
     private var mediaArtwork: MPMediaItemArtwork?
+    private var silence: AVAudioPlayer?
     private var artworkRevision: UUID?
     private var publication = NowPlayingPublication()
     private var timeline = PlaybackTimeline()
@@ -153,6 +182,7 @@ final class PlayerStore: ObservableObject {
 
     init(artwork: ArtworkCache) {
         self.artwork = artwork
+        interface.playbackID = playbackID
         player = CrossfadePlayer(meter: interface.levels) { [weak self] event in self?.handle(event) }
         configurePlayerObservation()
         configureAudioObservation()
@@ -305,7 +335,8 @@ final class PlayerStore: ObservableObject {
 
     /// Remembers where in the current song playback is, so it comes back after iOS closes the app.
     func saveSession(position: Double? = nil) {
-        let position = position ?? elapsed
+        // A song that has finished starts over next time.
+        let position = position ?? (atEnd ? 0 : elapsed)
         savedPosition = position
         UserDefaults.standard.set(position, forKey: Self.positionKey)
         UserDefaults.standard.set(current?.id, forKey: Self.positionSongKey)
@@ -434,6 +465,31 @@ final class PlayerStore: ObservableObject {
         } catch { fail("Audio playback could not start. Try again.") }
     }
 
+    /// Makes the song that's paused show in the system's list of speakers. iOS names only the last app that
+    /// played something, and a song from an earlier launch hasn't, so this plays a moment of silence. It
+    /// leaves other apps' music alone.
+    func claimNowPlaying() {
+        guard current != nil, !wantsPlayback, !AVAudioSession.sharedInstance().isOtherAudioPlaying else { return }
+        do {
+            try AudioSession.activate()
+            let silence = try silence ?? AVAudioPlayer(data: Self.silentClip)
+            self.silence = silence
+            silence.currentTime = 0
+            silence.play()
+            updateNowPlaying(force: true)
+        } catch { /* The list of speakers still works without the song's name. */  }
+    }
+
+    /// Half a second of silence, as a WAV file.
+    private static let silentClip: Data = {
+        let rate: UInt32 = 8000, size = rate
+        func bytes(_ value: some FixedWidthInteger) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        var clip = Data("RIFF".utf8) + bytes(36 + size) + Data("WAVEfmt ".utf8) + bytes(UInt32(16))
+        clip += bytes(UInt16(1)) + bytes(UInt16(1)) + bytes(rate) + bytes(rate * 2) + bytes(UInt16(2))
+        clip += bytes(UInt16(16)) + Data("data".utf8) + bytes(size)
+        return clip + Data(count: Int(size))
+    }()
+
     func retry() { loadCurrent() }
     func seek(_ seconds: Double) {
         guard canSeek, loadedSongID != nil else { return }
@@ -464,6 +520,7 @@ final class PlayerStore: ObservableObject {
             pause()
             atEnd = true
             tick()
+            saveSession()
         }
     }
 

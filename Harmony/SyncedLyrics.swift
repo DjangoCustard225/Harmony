@@ -112,6 +112,7 @@ final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
         // The last line can rest where the current one does.
         contentInset.bottom = rows.isEmpty ? 0 : max(0, resting(rows.count - 1) + bounds.height - contentSize.height)
         follow(animated: false)
+        hideDistantRows()
     }
 
     private func layoutRows() {
@@ -146,6 +147,16 @@ final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
         let row = rows[index], line = (rows.first { $0 is LyricRow } as? LyricRow)?.lineHeight ?? 0
         let offset = row.frame.minY + min(row.bounds.height, line * 2) / 2 - bounds.height * Self.focus
         return max(top, offset.rounded())
+    }
+
+    /// Leaves out lines more than a screen away, so the system needn't draw or animate a whole song at once.
+    /// VoiceOver can only reach lines that are there.
+    private func hideDistantRows() {
+        let near = bounds.insetBy(dx: 0, dy: -bounds.height), all = UIAccessibility.isVoiceOverRunning
+        for row in rows {
+            let hidden = !all && (row.center.y + row.bounds.height / 2 < near.minY || row.center.y > near.maxY)
+            if row.isHidden != hidden { row.isHidden = hidden }
+        }
     }
 
     // MARK: Following the song
@@ -206,6 +217,7 @@ final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
         guard abs(distance) > 0.5 else { return }
         let animated = animated && !UIAccessibility.isReduceMotionEnabled
         setContentOffset(CGPoint(x: 0, y: new), animated: false)
+        hideDistantRows()
         guard animated else {
             rows.forEach { $0.layer.removeAllAnimations() }
             return
@@ -232,8 +244,8 @@ final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
 
     /// Lines get quieter with their distance from the current one. While scrolling by hand all can be read.
     private func light(animated: Bool) {
-        let changes = { [self] in
-            for (index, row) in rows.enumerated() {
+        func light(_ hidden: Bool) {
+            for (index, row) in rows.enumerated() where row.isHidden == hidden {
                 let far = CGFloat(max(0, abs(index - (current ?? 0)) - 1))
                 (row as? LyricRow)?.light = index == current ? 1 : following ? max(0.14, 0.44 - far * 0.045) : 0.62
                 if index == current {
@@ -242,16 +254,17 @@ final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
                     row.accessibilityTraits.remove(.selected)
                 }
                 if let pause = row as? LyricPause, index != current {
-                    pause.show(index < current ?? 0 ? 1 : 0, animated: animated)
+                    pause.show(index < current ?? 0 ? 1 : 0, animated: animated && !hidden)
                 }
             }
         }
+        UIView.performWithoutAnimation { light(true) }
         if animated {
             UIView.animate(
-                springDuration: 0.57, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState],
-                animations: changes)
+                springDuration: 0.57, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]
+            ) { light(false) }
         } else {
-            UIView.performWithoutAnimation(changes)
+            UIView.performWithoutAnimation { light(false) }
         }
     }
 
@@ -267,6 +280,7 @@ final class SyncedLyricsView: UIScrollView, UIScrollViewDelegate {
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if isTracking || isDecelerating { hideDistantRows() }
         let scrolled = contentOffset.y > top + 4
         guard scrolled != isScrolled else { return }
         isScrolled = scrolled

@@ -2,34 +2,44 @@ import SwiftUI
 import HarmonyCore
 
 extension EnvironmentValues {
-    /// Pushes an album onto the surrounding `AlbumNavigationStack`, for menu items such as "Go to Album".
-    @Entry var openAlbum: ((Album) -> Void)? = nil
+    @Entry var openAlbum: OpenAlbum? = nil
+}
+
+/// Pushes an album onto the surrounding `AlbumNavigationStack`, for menu items such as "Go to Album".
+/// Comparable, unlike a closure, so album cards aren't redrawn whenever a page opens or closes.
+struct OpenAlbum: Equatable {
+    let navigation: AppNavigation
+    let tab: AppTab
+
+    @MainActor func callAsFunction(_ album: Album) {
+        navigation.paths[tab, default: []].append(.album(album))
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.navigation === rhs.navigation && lhs.tab == rhs.tab }
 }
 
 /// A tab's navigation stack, with stable routes for opening albums from menus and pages the
 /// player asks for (see `AppStore.pageRequest`).
 struct AlbumNavigationStack<Root: View>: View {
-    @Environment(AppStore.self) private var store
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.appTheme) private var theme
-    @EnvironmentObject private var interface: PlaybackInterfaceState
     let tab: AppTab
     @ViewBuilder var root: Root
-
-    /// Whether this stack's tab is showing with the player closed, so a requested page slides in
-    /// where it can be seen.
-    private var isActive: Bool { navigation.tab == tab && !interface.expanded }
 
     var body: some View {
         NavigationStack(path: navigation.path(tab)) {
             root.navigationDestination(for: LibraryPage.self) { page in
                 switch page {
-                case .section(let section): LibrarySectionView(section: section)
+                case .section(let section): section.destination
                 case .album(let album): AlbumDetailView(album: album)
                 case .artist(let artist): ArtistDetailView(artist: artist)
                 case .playlist(let playlist): PlaylistDetailView(playlistID: playlist.id)
                 case .folder(let folder, let path): FolderBrowserView(folder: folder, path: path)
                 case .songInfo(let song): TrackInfoView(song: song)
+                case .genre(let genre): GenreAlbumsView(genre: genre)
+                case .songs(let songs, let title): ShelfPage(title: title) { SongList(songs: songs) }
+                case .albums(let albums, let title): ShelfPage(title: title) { AlbumGrid(albums: albums) }
+                case .artists(let artists, let title): ShelfPage(title: title) { ArtistList(artists: artists) }
                 }
             }
         }
@@ -37,28 +47,32 @@ struct AlbumNavigationStack<Root: View>: View {
         .tint(theme.accent)
         .floatingPlayer()
         .reportsTabBarPlacement(for: tab)
-        .environment(\.openAlbum) { navigation.paths[tab, default: []].append(.album($0)) }
-        .onChange(of: store.pageRequest, initial: true) { openRequestedPage() }
-        .onChange(of: isActive) { openRequestedPage() }
+        .environment(\.openAlbum, OpenAlbum(navigation: navigation, tab: tab))
+        .modifier(PageRequests(tab: tab))
+    }
+}
+
+/// Opens the pages the player asks for. Apart from the stack, so its pages aren't updated as the player moves.
+private struct PageRequests: ViewModifier {
+    @Environment(AppStore.self) private var store
+    @Environment(AppNavigation.self) private var navigation
+    @Environment(PlaybackInterfaceState.self) private var interface
+    let tab: AppTab
+
+    /// Whether this stack's tab is showing with the player closed, so a requested page slides in
+    /// where it can be seen.
+    private var isActive: Bool { navigation.tab == tab && !interface.expanded }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: store.pageRequest, initial: true) { openRequestedPage() }
+            .onChange(of: isActive) { openRequestedPage() }
     }
 
     private func openRequestedPage() {
         guard isActive, let page = store.pageRequest else { return }
         store.pageRequest = nil
         navigation.paths[tab, default: []].append(page)
-    }
-}
-
-struct LibrarySectionView: View {
-    let section: LibrarySection
-    var body: some View {
-        switch section {
-        case .albums: LibraryView(category: .albums)
-        case .artists: LibraryView(category: .artists)
-        case .songs: LibraryView(category: .songs)
-        case .playlists: PlaylistsView()
-        case .favorites: FavoritesView()
-        }
     }
 }
 

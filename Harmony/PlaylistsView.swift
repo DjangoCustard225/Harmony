@@ -70,7 +70,7 @@ struct PlaylistsView: View {
         }
         .confirmationDialog(
             "Delete “\(deleting?.name ?? "")”?",
-            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            isPresented: $deleting.isPresent(),
             titleVisibility: .visible, presenting: deleting
         ) { playlist in
             Button("Delete Playlist", role: .destructive) { store.deletePlaylist(playlist) }
@@ -88,6 +88,7 @@ struct PlaylistsView: View {
                 .listRowBackground(Color.clear)
                 .contextMenu {
                     SongCollectionActions(songs: store.songs(in: playlist))
+                    FavoriteButton(id: playlist.id, kind: .playlist)
                     Section {
                         Button("Rename", systemImage: "pencil") { renaming = playlist }
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = playlist }
@@ -98,7 +99,6 @@ struct PlaylistsView: View {
                 }
             }
         }
-        .scrollIndicators(.never)
         .listStyle(.plain)
     }
 }
@@ -112,6 +112,10 @@ struct PlaylistRow: View {
         HStack(spacing: 12) {
             ArtworkMosaic(ids: store.playlistCovers(songs), tileSize: 192).frame(width: 56, height: 56)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.artworkCornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Theme.artworkCornerRadius, style: .continuous)
+                        .strokeBorder(theme.border)
+                }
             VStack(alignment: .leading, spacing: 3) {
                 Text(playlist.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
                 Text(SongSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
@@ -146,7 +150,7 @@ private struct PlaylistNameAlert<Item>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert(title, isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } })) {
+            .alert(title, isPresented: $item.isPresent()) {
                 TextField("Playlist name", text: $name)
                 Button("Cancel", role: .cancel) { item = nil }
                 Button(confirmTitle) {
@@ -157,5 +161,12 @@ private struct PlaylistNameAlert<Item>: ViewModifier {
             .onChange(of: item != nil, initial: true) { _, isSet in
                 if isSet, let item { name = initialName(item) }
             }
+    }
+}
+
+extension Binding {
+    /// True while the optional holds a value; setting false clears it. For alerts and dialogs.
+    func isPresent<Wrapped>() -> Binding<Bool> where Value == Wrapped? {
+        Binding<Bool>(get: { wrappedValue != nil }, set: { if !$0 { wrappedValue = nil } })
     }
 }

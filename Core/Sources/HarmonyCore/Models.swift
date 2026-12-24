@@ -10,6 +10,11 @@ public struct Album: Codable, Identifiable, Hashable, Sendable {
     public let year: Int?
     public let genre: String?
     public let song: [Song]?
+    /// When it came out, as far as the files say.
+    public var released: ReleaseDate? = nil
+    /// Such as "album", "single" or "compilation", in lower case and often empty.
+    public var releaseTypes: Set<String> = []
+    public var isCompilation = false
     public var artistName: String { nonempty(artist) ?? "Unknown artist" }
     public var songs: [Song] {
         guard let albumArtist = nonempty(artist) else { return song ?? [] }
@@ -68,6 +73,13 @@ public struct Artist: Codable, Identifiable, Hashable, Sendable {
         self.coverArt = coverArt
         self.album = album
     }
+}
+
+/// A genre and the albums tagged with it.
+public struct Genre: Identifiable, Hashable, Sendable {
+    public let name: String
+    public let albumIDs: [String]
+    public var id: String { name }
 }
 
 public struct SearchResults: Codable, Sendable {

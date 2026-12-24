@@ -1,12 +1,11 @@
 import SwiftUI
 import HarmonyCore
 
-/// Laid out like `AlbumDetailView`: full-bleed cover, centered heading, play buttons, numbered tracks.
+/// Laid out like `AlbumDetailView`: cover card, heading, play buttons, numbered tracks.
 struct PlaylistDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.wideLayout) private var wide
     let playlistID: String
     @State private var renaming: Playlist?
     @State private var confirmingDelete = false
@@ -26,27 +25,14 @@ struct PlaylistDetailView: View {
 
     private func content(_ playlist: Playlist, entries: [PlaylistEntry]) -> some View {
         let songs = entries.map(\.song)
-        return ScrollView {
-            VStack(spacing: 0) {
-                CollectionHeader {
-                    CoverHeaderView(id: nil, mosaic: store.playlistCovers(songs), card: true)
-                } details: { alignment in
-                    heading(playlist, alignment: alignment)
-                    PlaybackButtons(songs: songs, alignment: alignment) {
-                        FavoriteButton(id: playlist.id, kind: .playlist)
-                    }
-                } compact: {
-                    CoverHeaderView(id: nil, mosaic: store.playlistCovers(songs))
-                }
-                Group {
-                    if entries.isEmpty { emptyPlaylist } else { trackList(playlist, entries: entries) }
-                }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 28)
-            }.frame(maxWidth: wide ? 1000 : 640).frame(maxWidth: .infinity)
-                .background { NativeScrollToTop().frame(width: 0, height: 0) }
+        return ArtworkPage(cover: .playlist(store.playlistCovers(songs))) { alignment in
+            heading(playlist, alignment: alignment)
+            PlaybackButtons(songs: songs, alignment: alignment) {
+                FavoriteCircle(id: playlist.id, kind: .playlist)
+            }
+        } content: {
+            if entries.isEmpty { emptyPlaylist } else { trackList(playlist, entries: entries) }
         }
-        .scrollIndicators(.never)
-        .modifier(CoverPageBackground(id: store.playlistCovers(songs).first))
-        .artworkPage()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { actions(playlist, songs: songs) }
         }
@@ -79,9 +65,7 @@ struct PlaylistDetailView: View {
 
     private func heading(_ playlist: Playlist, alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 10) {
-            Text(playlist.name).font(alignment == .leading ? .largeTitle.weight(.bold) : .title2.weight(.bold))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            Text(playlist.name).collectionTitle(alignment)
             Text("Updated \(playlist.modified.formatted(date: .abbreviated, time: .omitted))")
                 .font(.footnote.weight(.semibold)).foregroundStyle(.primary.opacity(0.6))
         }.collectionHeading(alignment)
@@ -90,7 +74,7 @@ struct PlaylistDetailView: View {
     private func trackList(_ playlist: Playlist, entries: [PlaylistEntry]) -> some View {
         let songs = entries.map(\.song)
         return LazyVStack(alignment: .leading, spacing: 0) {
-            Divider().overlay(theme.border)
+            RowDivider()
             ForEach(Array(entries.enumerated()), id: \.element.position) { index, entry in
                 VStack(alignment: .leading, spacing: 0) {
                     AlbumTrackRow(
@@ -101,7 +85,7 @@ struct PlaylistDetailView: View {
                     ) {
                         store.player.play(songs, at: index)
                     }
-                    Divider().overlay(theme.border).padding(.leading, 38)
+                    RowDivider(inset: AlbumTrackRow.dividerInset)
                 }
             }
             Text(SongSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).padding(.top, 20)
@@ -139,7 +123,6 @@ struct PlaylistDetailView: View {
 
 /// Reorders and removes playlist songs with list drag handles.
 private struct PlaylistEditor: View {
-    @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let playlistID: String
@@ -151,20 +134,12 @@ private struct PlaylistEditor: View {
                     let entries = store.entries(in: playlist)
                     List {
                         ForEach(entries, id: \.position) { entry in
-                            HStack(spacing: 10) {
-                                ArtworkView(id: entry.song.coverArt, size: 192).frame(width: 40, height: 40)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(entry.song.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                                    Text(entry.song.artistName).font(.caption).foregroundStyle(theme.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .listRowBackground(Color.clear)
+                            CompactSongLabel(song: entry.song, artwork: 40)
+                                .listRowBackground(Color.clear)
                         }
                         .onDelete { store.removeFromPlaylist(playlist, at: $0, entries: entries) }
                         .onMove { store.movePlaylistSongs(playlist, from: $0, to: $1, entries: entries) }
                     }
-                    .scrollIndicators(.never)
                     .listStyle(.plain)
                     .environment(\.editMode, .constant(.active))
                     .navigationTitle(playlist.name)
@@ -183,7 +158,6 @@ private struct PlaylistEditor: View {
 
 /// Picks library songs to append to a playlist, in the order they were tapped.
 private struct PlaylistSongPicker: View {
-    @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let playlist: Playlist
@@ -207,10 +181,12 @@ private struct PlaylistSongPicker: View {
                 } else if results.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else {
-                    List(results) { song in row(song) }.scrollIndicators(.never).listStyle(.plain)
+                    List(results) { song in row(song) }.listStyle(.plain)
                 }
             }
-            .searchable(text: $query, prompt: "Songs, artists, albums")
+            .searchable(
+                text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums"
+            )
             .navigationTitle("Add to “\(playlist.name)”").navigationBarTitleDisplayMode(.inline)
             .pageBackground()
             .toolbar {
@@ -233,14 +209,9 @@ private struct PlaylistSongPicker: View {
             if isSelected { selected.removeAll { $0 == song.id } } else { selected.append(song.id) }
         } label: {
             HStack(spacing: 10) {
-                ArtworkView(id: song.coverArt, size: 192).frame(width: 44, height: 44)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(song.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
-                    Text(song.artistName).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
-                }
+                CompactSongLabel(song: song)
                 Spacer(minLength: 4)
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3).foregroundStyle(isSelected ? theme.accent : theme.secondary)
+                SelectionMark(isSelected: isSelected)
             }
             .contentShape(Rectangle())
         }

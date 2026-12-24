@@ -1,40 +1,61 @@
-import SwiftUI
+import CoreImage
 import HarmonyCore
+import SwiftUI
 
 struct ArtworkHeaderView: View {
-    @Environment(\.appTheme) private var theme
     @Environment(\.displayScale) private var displayScale
-    let id: String?
-    var artist: Artist? = nil
-    /// Cover IDs for a split cover, used instead of `id` when there are at least two.
-    var mosaic: [String] = []
+    @Environment(\.colorScheme) private var colorScheme
+    let artist: Artist
+    /// The colour the artwork fades into.
+    let fade: Color
+    /// The photo's blurred lower part, and the photo it was made from.
+    @State private var glow: (photo: UIImage, picture: UIImage)?
+    private static let extensionHeight: CGFloat = 140
 
     var body: some View {
+        ArtistPhoto(artist: artist, size: 1200) { photo in header(photo) }
+            .aspectRatio(1, contentMode: .fit)
+            .transaction { $0.animation = nil }
+            .accessibilityHidden(true)
+    }
+
+    private func header(_ photo: UIImage?) -> some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let pull = max(0, proxy.frame(in: .scrollView(axis: .vertical)).minY)
+            let position = proxy.frame(in: .scrollView(axis: .vertical)).minY
+            let pull = max(0, position)
+            // Scrolling up, the photo falls behind the page and slips under its blurred lower part.
+            let lag = max(0, -position) * 0.6
             // Cover fractional-pixel gaps while the native scroll view restores its top inset.
             let overlap = 1 / max(1, displayScale)
             let side = width + pull + 2 * overlap
-            let extensionHeight: CGFloat = 140
+            let extensionHeight = Self.extensionHeight
             ZStack(alignment: .top) {
-                // Continue the artwork's colors beneath the title before fading into OLED black.
-                artwork.frame(width: side, height: side)
-                    .scaleEffect(x: 1.12, y: 1 + (extensionHeight + 64) / max(1, side), anchor: .top)
-                    .blur(radius: 32)
-                    .frame(width: side, height: side + extensionHeight, alignment: .top)
-                    .mask {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0),
-                                .init(color: .clear, location: 0.32),
-                                .init(color: .white, location: 0.55),
-                                .init(color: .white, location: 0.78),
-                                .init(color: .clear, location: 1),
-                            ],
-                            startPoint: .top, endPoint: .bottom)
+                // Continue the artwork's colors beneath the title before fading into the page colour.
+                Group {
+                    if let glow, glow.photo === photo {
+                        Image(uiImage: glow.picture).resizable()
+                    } else {
+                        artwork(photo).frame(width: side, height: side)
+                            .scaleEffect(x: 1.12, y: 1 + (extensionHeight + 64) / max(1, side), anchor: .top)
+                            .blur(radius: 32)
                     }
-                artwork.frame(width: side, height: side)
+                }
+                .frame(width: side, height: side + extensionHeight, alignment: .top)
+                .offset(y: lag)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .clear, location: 0.32),
+                            .init(color: .white, location: 0.55),
+                            .init(color: .white, location: 0.78),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .top, endPoint: .bottom)
+                }
+                artwork(photo).frame(width: side, height: side)
+                    .offset(y: lag)
                     .mask {
                         LinearGradient(
                             stops: [
@@ -46,13 +67,20 @@ struct ArtworkHeaderView: View {
                             startPoint: .top, endPoint: .bottom)
                     }
                 LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .clear, location: 0.48),
-                        .init(color: theme.background.opacity(0.15), location: 0.65),
-                        .init(color: theme.background.opacity(0.7), location: 0.85),
-                        .init(color: theme.background, location: 1),
-                    ],
+                    // Strong enough behind the name to read it on any photo. Black text needs more help.
+                    stops: colorScheme == .light
+                        ? [
+                            .init(color: fade.opacity(0), location: 0.4),
+                            .init(color: fade.opacity(0.4), location: 0.55),
+                            .init(color: fade.opacity(0.8), location: 0.66),
+                            .init(color: fade, location: 0.95),
+                        ]
+                        : [
+                            .init(color: fade.opacity(0), location: 0.46),
+                            .init(color: fade.opacity(0.4), location: 0.66),
+                            .init(color: fade.opacity(0.75), location: 0.83),
+                            .init(color: fade, location: 1),
+                        ],
                     startPoint: .top, endPoint: .bottom
                 )
                 .frame(height: side + extensionHeight)
@@ -62,29 +90,173 @@ struct ArtworkHeaderView: View {
             .frame(width: side, height: side + extensionHeight).clipped()
             .frame(width: width, height: width, alignment: .top)
             .offset(y: -pull - overlap)
-        }.aspectRatio(1, contentMode: .fit)
-            .transaction { $0.animation = nil }
-            .accessibilityHidden(true)
+            // Blurring while scrolling would keep the GPU busy with every frame, so it's done once.
+            .task(id: GlowRequest(photo: photo.map(ObjectIdentifier.init), width: width)) {
+                guard let photo, width > 0 else { return }
+                let picture = await photo.headerGlow(width: width, extended: extensionHeight)
+                guard !Task.isCancelled, let picture else { return }
+                glow = (photo, picture)
+            }
+        }
     }
 
-    @ViewBuilder private var artwork: some View {
-        if let artist {
-            ArtistPortraitView(artist: artist)
-        } else if mosaic.count > 1 {
-            ArtworkMosaic(ids: mosaic)
-        } else {
-            ArtworkView(id: mosaic.first ?? id, size: 1200, cornerRadius: 0)
-        }
+    private struct GlowRequest: Equatable {
+        let photo: ObjectIdentifier?
+        let width: CGFloat
+    }
+
+    private func artwork(_ photo: UIImage?) -> some View {
+        Color.clear.overlay {
+            if let photo { Image(uiImage: photo).resizable().scaledToFill() } else { ArtistPlaceholder() }
+        }.clipped()
+    }
+}
+
+extension UIImage {
+    /// Without colour management, colours mix as they do in a live blur.
+    private static let blurring = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
+
+    /// The photo, stretched below its lower edge and blurred. A point per pixel is plenty for a blur this soft.
+    @concurrent fileprivate func headerGlow(width: CGFloat, extended: CGFloat) async -> UIImage? {
+        let canvas = CGRect(x: 0, y: 0, width: width.rounded(), height: (width + extended).rounded())
+        // Past the edges, so the blur has something to draw on there.
+        let margin: CGFloat = 96
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let stretched = UIGraphicsImageRenderer(size: canvas.insetBy(dx: -margin, dy: -margin).size, format: format)
+            .image { context in
+                let area = CGRect(
+                    x: margin - canvas.width * 0.06, y: margin, width: canvas.width * 1.12,
+                    height: width + extended + 64)
+                context.clip(to: area)
+                // Fills a square, as the photo above does, before it's stretched.
+                let shorter = max(1, min(size.width, size.height))
+                let drawn = CGSize(
+                    width: area.width * size.width / shorter, height: area.height * size.height / shorter)
+                draw(
+                    in: CGRect(
+                        x: area.midX - drawn.width / 2, y: area.midY - drawn.height / 2, width: drawn.width,
+                        height: drawn.height))
+            }
+        guard let source = stretched.cgImage else { return nil }
+        let blurred = CIImage(cgImage: source).applyingGaussianBlur(sigma: 32)
+        // Core Image counts from the bottom.
+        let bottom = CGFloat(source.height) - margin - canvas.height
+        let area = CGRect(x: margin, y: bottom, width: canvas.width, height: canvas.height)
+        return Self.blurring.createCGImage(blurred, from: area).map { UIImage(cgImage: $0) }
     }
 }
 
 struct ArtworkScrollEdges: ViewModifier {
+    /// Whether text that scrolls up to the clock is blurred there.
+    var blursText = false
+    @Environment(\.wideLayout) private var wide
+    @State private var textAtTop = false
+
     func body(content: Content) -> some View {
         content
+            .onScrollGeometryChange(for: Bool.self) { [blursText, wide] in
+                // The name sits near the bottom of the photo, which is as tall as the page is wide.
+                blursText && $0.contentOffset.y > (wide ? 40 : min(640, $0.containerSize.width) - 120)
+            } action: {
+                textAtTop = $1
+            }
             // Full-bleed artwork handles the top edge itself. Keep its viewport fixed as
             // navigation controls minimize, and avoid switching a second edge backdrop.
             .toolbarMinimizationSafeAreaAdjustment(.disabled, for: .navigationBar)
-            .scrollEdgeEffectHidden(true, for: .top)
+            .scrollEdgeEffectHidden(!textAtTop, for: .top)
+    }
+}
+
+/// What the top of an `ArtworkPage` shows: an album's cover, up to four covers of a playlist, or an
+/// artist's photo.
+enum PageCover {
+    case album(String?), playlist([String]), artist(Artist)
+}
+
+/// The scaffold shared by album, artist and playlist pages, with the page's heading and content below
+/// the cover and a transparent navigation bar above. Album and playlist pages show the cover as a card
+/// on a page coloured from it, and stay dark. Artist pages show a full-bleed photo that stretches on
+/// pull and fades into the page background, so they follow the appearance setting.
+struct ArtworkPage<Header: View, Content: View>: View {
+    let cover: PageCover
+    /// The heading, given the alignment to lay it out with.
+    @ViewBuilder var header: (HorizontalAlignment) -> Header
+    @ViewBuilder var content: Content
+    @Environment(\.appTheme) private var theme
+    @Environment(\.wideLayout) private var wide
+
+    private var card: Bool { if case .artist = cover { false } else { true } }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                CollectionHeader(overlap: card ? 0 : 57) {
+                    switch cover {
+                    case .album(let id): CoverHeaderView(ids: [id].compactMap(\.self), card: true)
+                    case .playlist(let ids): CoverHeaderView(ids: ids, card: true)
+                    case .artist(let artist):
+                        ArtistPortraitView(artist: artist, size: 600).clipShape(Circle())
+                            .shadow(color: .black.opacity(0.2), radius: 14, y: 8)
+                    }
+                } details: { alignment in
+                    header(alignment)
+                } compact: {
+                    switch cover {
+                    case .album(let id): CoverHeaderView(ids: [id].compactMap(\.self))
+                    case .playlist(let ids): CoverHeaderView(ids: ids)
+                    case .artist(let artist): ArtworkHeaderView(artist: artist, fade: theme.background)
+                    }
+                }
+                VStack(spacing: 24) { content }
+                    .padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 28)
+            }.frame(maxWidth: wide ? 1000 : 640).frame(maxWidth: .infinity)
+                .background { NativeScrollToTop().frame(width: 0, height: 0) }
+        }
+        .modifier(CoverBackground(cover: cover))
+        .artworkPage(alwaysDark: card)
+    }
+}
+
+extension View {
+    fileprivate func artworkPage(alwaysDark: Bool) -> some View {
+        ignoresSafeArea(.container, edges: .top)
+            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .pageBackground()
+            .modifier(ArtworkScrollEdges(blursText: !alwaysDark))
+            .tint(.primary)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .modifier(DarkScheme(enabled: alwaysDark))
+    }
+}
+
+/// Keeps pages filled with a cover's colour dark in light mode, with the tab bar left light.
+private struct DarkScheme: ViewModifier {
+    @Environment(AppNavigation.self) private var navigation
+    let enabled: Bool
+    /// The app's appearance, read from above this page's own dark override.
+    @Environment(\.colorScheme) private var appearance
+
+    func body(content: Content) -> some View {
+        if enabled && !navigation.hasSidebar {
+            content.toolbarColorScheme(.dark, for: .navigationBar).environment(\.colorScheme, .dark)
+                .toolbarColorScheme(appearance == .light ? .light : nil, for: .tabBar)
+        } else {
+            content
+        }
+    }
+}
+
+/// Applies `CoverPageBackground` only to pages that show the cover as a card.
+private struct CoverBackground: ViewModifier {
+    let cover: PageCover
+    func body(content: Content) -> some View {
+        switch cover {
+        case .album(let id): content.modifier(CoverPageBackground(id: id))
+        case .playlist(let ids): content.modifier(CoverPageBackground(id: ids.first))
+        case .artist: content
+        }
     }
 }
 
@@ -99,7 +271,7 @@ struct ArtworkMosaic: View {
         let ids = Array(ids.prefix(4))
         Color.clear.aspectRatio(1, contentMode: .fit).overlay {
             switch ids.count {
-            case 0: ArtworkView(id: nil, cornerRadius: 0)
+            case 0: ArtworkView(id: nil, size: tileSize * 2, cornerRadius: 0, bordered: false)
             case 1: tile(ids[0], size: tileSize * 2)
             case 2:
                 HStack(spacing: 0) {
@@ -129,7 +301,8 @@ struct ArtworkMosaic: View {
     /// Fills its slot with the cover, cropping the overflow so halves stay edge to edge.
     private func tile(_ id: String, size: Int? = nil) -> some View {
         Color.clear.overlay {
-            ArtworkView(id: id, size: size ?? tileSize, cornerRadius: 0).aspectRatio(1, contentMode: .fill)
+            ArtworkView(id: id, size: size ?? tileSize, cornerRadius: 0, bordered: false).aspectRatio(
+                1, contentMode: .fill)
         }
         .clipped()
     }
@@ -138,9 +311,8 @@ struct ArtworkMosaic: View {
 /// The top of an album or playlist page, laid out like Apple Music: the cover as a card below the
 /// navigation bar. The page behind it takes the cover's colour (see `CoverPageBackground`).
 struct CoverHeaderView: View {
-    let id: String?
-    /// Cover IDs for a split cover, used instead of `id` when there are at least two.
-    var mosaic: [String] = []
+    /// A cover, or several for a split one.
+    let ids: [String]
     /// Only the cover, for the wide layout, which places it itself.
     var card = false
 
@@ -160,7 +332,7 @@ struct CoverHeaderView: View {
     }
 
     private var framed: some View {
-        cover
+        ArtworkMosaic(ids: ids)
             .aspectRatio(1, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
@@ -169,14 +341,6 @@ struct CoverHeaderView: View {
             }
             .shadow(color: .black.opacity(0.2), radius: 14, y: 8)
             .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private var cover: some View {
-        if mosaic.count > 1 {
-            ArtworkMosaic(ids: mosaic)
-        } else {
-            ArtworkView(id: mosaic.first ?? id, size: 1200, cornerRadius: 0, bordered: false)
-        }
     }
 }
 
@@ -212,20 +376,8 @@ enum CoverColor {
     /// the artwork sits on, darkened the way Apple Music does. Vivid edges keep more of their
     /// colour (a navy stays navy); pale or white edges become a dark slate; a black edge stays black.
     static func page(from image: UIImage) -> Color? {
-        guard let source = image.cgImage else { return nil }
         let side = 24
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
-            guard
-                let context = CGContext(
-                    data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                    space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
-            else { return false }
-            context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        guard drawn else { return nil }
+        guard let pixels = image.pixels(side: side) else { return nil }
         var total: (r: Double, g: Double, b: Double) = (0, 0, 0)
         var count = 0.0
         for y in 0..<side {

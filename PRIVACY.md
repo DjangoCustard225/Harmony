@@ -11,7 +11,7 @@ Harmony is an offline music player. It does not collect, store or share personal
 
 ## Artist information
 
-When **Fetch artist info** is on in Settings, Harmony sends the name of an artist to [Deezer](https://www.deezer.com/legal/privacy) and, as a fallback, [TheAudioDB](https://www.theaudiodb.com) to load a photo and biography. Nothing else is sent. Turn this off in Settings to keep Harmony fully offline.
+When **Fetch artist info** is on in Settings, Harmony sends the name of an artist to [Deezer](https://www.deezer.com/legal/privacy) and, as a fallback, [TheAudioDB](https://www.theaudiodb.com) to load a photo, biography, popular songs and similar artists. Nothing else is sent. Turn this off in Settings to keep Harmony fully offline.
 
 ## Your files
 

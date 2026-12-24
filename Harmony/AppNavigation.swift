@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The library's pages. The Library tab links to them, and the sidebar lists them.
 enum LibrarySection: String, CaseIterable, Identifiable {
-    case albums, artists, songs, playlists, favorites
+    case albums, artists, songs, genres, playlists, favorites
     var id: Self { self }
     var title: String { rawValue.capitalized }
     var symbol: String {
@@ -12,8 +12,23 @@ enum LibrarySection: String, CaseIterable, Identifiable {
         case .albums: "square.stack"
         case .artists: "person.2"
         case .songs: "music.note"
+        case .genres: "guitars"
         case .playlists: "music.note.list"
         case .favorites: "star"
+        }
+    }
+}
+
+extension LibrarySection {
+    /// The page each section opens from the Library page.
+    @MainActor @ViewBuilder var destination: some View {
+        switch self {
+        case .albums: LibraryView(category: .albums)
+        case .artists: LibraryView(category: .artists)
+        case .songs: LibraryView(category: .songs)
+        case .genres: GenresView()
+        case .playlists: PlaylistsView()
+        case .favorites: FavoritesView()
         }
     }
 }
@@ -26,6 +41,11 @@ enum LibraryPage: Hashable {
     case playlist(Playlist)
     case folder(LinkedFolder, path: String)
     case songInfo(Song)
+    case genre(String)
+    /// All of a shelf on an artist's page.
+    case songs([Song], title: String)
+    case albums([Album], title: String)
+    case artists([Artist], title: String)
 }
 
 enum AppTab: Hashable {
@@ -47,8 +67,8 @@ final class AppNavigation {
     /// pages are swapped, so it's rebuilt instead.
     private(set) var revisions: [AppTab: Int] = [:]
     var searching = false
-    /// Goes up each time the search field should take the cursor.
-    private(set) var searchRequests = 0
+    /// Whether the search field should take the cursor once it's on screen. Opening the tab alone doesn't ask.
+    var searchRequested = false
     /// Whether there's room for the sidebar.
     private(set) var hasSidebar = false
     /// Whether the tabs that are only in the sidebar exist.
@@ -62,7 +82,7 @@ final class AppNavigation {
 
     func search() {
         tab = .search
-        searchRequests += 1
+        searchRequested = true
     }
 
     func setSidebar(_ visible: Bool, playlists: [Playlist]) {

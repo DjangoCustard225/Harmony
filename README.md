@@ -29,7 +29,8 @@ Harmony keeps your music on your device. Import audio files, browse your library
 ## What you can do
 
 - Browse and sort songs, albums and artists.
-- Make playlists, and star albums, artists and playlists as favorites.
+- Make playlists, and star songs, albums, artists and playlists as favorites.
+- Browse by genre, and see each artist's albums, singles and most popular songs.
 - Read embedded tags and synced or plain lyrics.
 - Crossfade between songs, with an adjustable length.
 - Even out the volume between songs with ReplayGain tags.

@@ -28,9 +28,8 @@ struct HarmonyApp: App {
             RootView()
                 .environment(store)
                 .environment(navigation)
-                .environmentObject(store.player)
-                .environmentObject(store.player.interface)
-                .environmentObject(store.appearance)
+                .environment(store.player.interface)
+                .environment(store.appearance)
                 .onAppear { appearance.apply() }
                 .onChange(of: appearance) { _, mode in mode.apply() }
                 // No scroll bars anywhere; this reaches every scroll view and list, sheets included.
@@ -68,21 +67,17 @@ private struct PlaybackCommands: Commands {
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
-    @EnvironmentObject private var interface: PlaybackInterfaceState
-    @EnvironmentObject private var appearance: ArtworkAppearance
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(PlaybackInterfaceState.self) private var interface
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.verticalSizeClass) private var height
     @State private var searchQuery = ""
-    @FocusState private var searchFocused: Bool
 
     /// iPad, and iPhone Duo's inner screen. Large iPhones on their side are wide but too short.
     private var hasSidebar: Bool { width == .regular && height == .regular }
 
     var body: some View {
-        @Bindable var store = store
         appContent
             .musicImporter()
             .task { await store.launch() }
@@ -117,57 +112,27 @@ struct RootView: View {
                     .padding().glassEffect().padding(.top, hasSidebar ? 72 : 8)
                 }
             }
-            .background {
-                PlayerPresentation(store: store, isPresented: interface.expanded, reduceMotion: reduceMotion)
-            }
-            .allowsHitTesting(!interface.expanded)
-            .accessibilityHidden(interface.expanded)
+            .playerPresentation()
             .background(AppBackground())
-            .alert(
-                "Harmony", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })
-            ) {
-                Button("OK", role: .cancel) { store.notice = nil }
-            } message: {
-                Text(store.notice ?? "")
-            }
-            // Song menus in the player's sheets present their own prompts.
-            .songPrompts(isActive: !interface.expanded)
-            .environment(\.appTheme, appearance.theme.oled)
+            .noticeAlert()
+            .environment(\.appTheme, .library)
             .environment(\.wideLayout, width == .regular || height == .compact)
             .onChange(of: hasSidebar, initial: true) { _, visible in
                 navigation.setSidebar(visible, playlists: store.playlists)
             }
-            .tint(appearance.theme.oled.accent)
-            .task(id: "\(interface.expanded):\(store.sessionID):\(interface.current?.coverArt ?? "")") {
-                guard !interface.expanded else { return }
-                await appearance.update(
-                    coverArt: interface.current?.coverArt, library: store.library, cache: store.artwork,
-                    reduceMotion: reduceMotion)
-            }
+            .tint(AppTheme.library.accent)
+    }
+
+    private var searchTab: some TabContent<AppTab> {
+        Tab("Search", systemImage: "magnifyingglass", value: AppTab.search) {
+            AlbumNavigationStack(tab: .search) { MusicSearchView(query: $searchQuery) }
+        }
     }
 
     private var appContent: some View {
         @Bindable var navigation = navigation
         return TabView(selection: $navigation.tab) {
-            Tab("Search", systemImage: "magnifyingglass", value: .search, role: .search) {
-                AlbumNavigationStack(tab: .search) {
-                    MusicSearchView(query: $searchQuery)
-                }
-                .searchable(
-                    text: $searchQuery, isPresented: $navigation.searching,
-                    // iPad would shrink the field to a button.
-                    placement: hasSidebar ? .navigationBarDrawer(displayMode: .always) : .automatic,
-                    prompt: "Albums, artists, songs"
-                )
-                .searchFocused($searchFocused)
-                .task(id: navigation.searchRequests) {
-                    guard navigation.searchRequests > 0 else { return }
-                    // The field can only take the cursor once its tab is on screen.
-                    guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
-                    navigation.searching = true
-                    searchFocused = true
-                }
-            }
+            if hasSidebar { searchTab }
             // Beside the sidebar's own links, this tab only has the newest albums.
             Tab(
                 navigation.hasSidebar ? "Recently Added" : "Library",
@@ -179,15 +144,17 @@ struct RootView: View {
                 AlbumNavigationStack(tab: .browse) { BrowseView() }
             }
             Tab("Settings", systemImage: "gearshape", value: .settings) {
-                NavigationStack { SettingsView() }.tint(appearance.theme.oled.accent).floatingPlayer()
+                NavigationStack { SettingsView() }.tint(AppTheme.library.accent).floatingPlayer()
                     .reportsTabBarPlacement(for: .settings)
             }
             // Pinned to the bottom of the sidebar instead.
             .defaultVisibility(.hidden, for: .sidebar)
+            // Last in the tab bar, as in Apple Music, but first in the sidebar.
+            if !hasSidebar { searchTab }
             TabSection("Library") {
                 ForEach(LibrarySection.allCases.filter { $0 != .playlists }) { section in
                     Tab(section.title, systemImage: section.symbol, value: AppTab.section(section)) {
-                        AlbumNavigationStack(tab: .section(section)) { LibrarySectionView(section: section) }
+                        AlbumNavigationStack(tab: .section(section)) { section.destination }
                     }
                 }
             }
@@ -224,8 +191,7 @@ struct RootView: View {
             .buttonStyle(.plain).accessibilityAddTraits(navigation.tab == .settings ? .isSelected : [])
         }
         // The sidebar writes the selected row in white over the tint, so it can't be the white accent.
-        .tint(hasSidebar && !navigation.topBarShown ? Color(white: 0.5) : appearance.theme.oled.accent)
-        .tabViewSearchActivation(.searchTabSelection)
+        .tint(hasSidebar && !navigation.topBarShown ? Color(white: 0.5) : AppTheme.library.accent)
         .onChange(of: navigation.tab) { _, tab in
             if tab != .search { navigation.searching = false }
         }
@@ -239,8 +205,25 @@ struct RootView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: interface.current != nil && !navigation.hasSidebar) {
+        .tabViewBottomAccessory(isEnabled: interface.hasSong && !navigation.hasSidebar) {
             MiniPlayer()
+        }
+    }
+}
+
+extension View {
+    /// Shows `AppStore.notice`.
+    fileprivate func noticeAlert() -> some View { modifier(NoticeAlert()) }
+}
+
+private struct NoticeAlert: ViewModifier {
+    @Environment(AppStore.self) private var store
+    func body(content: Content) -> some View {
+        @Bindable var store = store
+        content.alert("Harmony", isPresented: $store.notice.isPresent()) {
+            Button("OK", role: .cancel) { store.notice = nil }
+        } message: {
+            Text(store.notice ?? "")
         }
     }
 }

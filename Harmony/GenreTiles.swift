@@ -1,0 +1,112 @@
+import HarmonyCore
+import SwiftUI
+import UIKit
+
+/// The library's genres as coloured tiles, for browsing from the search page like in Apple Music.
+struct GenreTiles: View {
+    let genres: [Genre]
+    let art: GenreArt
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+            ForEach(Array(genres.enumerated()), id: \.element.id) { index, genre in
+                NavigationLink(value: LibraryPage.genre(genre.name)) {
+                    GenreTile(genre: genre, index: index, art: art)
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+private struct GenreTile: View {
+    @Environment(AppStore.self) private var store
+    let genre: Genre
+    /// Its place in the list, which decides its colour.
+    let index: Int
+    let art: GenreArt
+    @State private var picture: UIImage?
+    private var color: UIColor { GenreArt.color(at: index) }
+    private var key: NSString { "\(index):\(genre.name)" as NSString }
+
+    var body: some View {
+        Color(color)
+            .overlay {
+                // A picture made earlier shows in the tile's first frame when it scrolls back in.
+                if let picture = picture ?? art.pictures.object(forKey: key) {
+                    Image(uiImage: picture).resizable().scaledToFill().transition(.opacity)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                Text(genre.name).font(.headline).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(
+                    .leading
+                )
+                .shadow(color: .black.opacity(0.35), radius: 3).padding(12)
+            }
+            .frame(height: 96)
+            .clipShape(.rect(cornerRadius: 14, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12)) }
+            .contentShape(.rect(cornerRadius: 14, style: .continuous))
+            .task {
+                guard picture == nil, art.pictures.object(forKey: key) == nil,
+                    let library = store.library, let id = art.cover(for: genre, in: store),
+                    let cover = await store.artwork.image(id: id, library: library, size: 300)
+                else { return }
+                let tinted = await cover.tinted(color)
+                guard !Task.isCancelled else { return }
+                art.pictures.setObject(tinted, forKey: key)
+                withAnimation(.easeOut(duration: 0.25)) { picture = tinted }
+            }
+    }
+}
+
+/// A cover for each genre, where possible one that no other tile has, and the finished pictures.
+@MainActor
+final class GenreArt {
+    private var covers: [String: String] = [:]
+    /// About 0.6 MB each, kept so tiles don't tint their cover again.
+    let pictures = NSCache<NSString, UIImage>()
+
+    init() { pictures.countLimit = 60 }
+
+    func cover(for genre: Genre, in store: AppStore) -> String? {
+        if let cover = covers[genre.name] { return cover }
+        let choices = genre.albumIDs.prefix(12).compactMap { store.album($0)?.coverArt }
+        let cover = choices.first { !covers.values.contains($0) } ?? choices.first
+        covers[genre.name] = cover
+        return cover
+    }
+
+    static func color(at index: Int) -> UIColor { colors[index % colors.count] }
+
+    private static let colors: [UIColor] = [
+        (233, 51, 72), (227, 102, 138), (132, 133, 48), (206, 109, 41), (107, 139, 232), (172, 190, 46),
+        (120, 84, 214), (38, 158, 150), (222, 172, 52), (92, 176, 70), (196, 72, 190),
+    ].map { UIColor(red: $0 / 255, green: $1 / 255, blue: $2 / 255, alpha: 1) }
+}
+
+extension UIImage {
+    /// The middle of the picture in shades of one colour. Drawn once, off the main thread, so scrolling
+    /// doesn't have to blend anything.
+    @concurrent fileprivate func tinted(_ color: UIColor) async -> UIImage {
+        let canvas = CGSize(width: 540, height: 304),
+            scale = max(canvas.width / size.width, canvas.height / size.height)
+        let drawn = CGSize(width: size.width * scale, height: size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: canvas, format: format).image { context in
+            let all = CGRect(origin: .zero, size: canvas)
+            draw(
+                in: CGRect(
+                    x: (canvas.width - drawn.width) / 2, y: (canvas.height - drawn.height) / 2, width: drawn.width,
+                    height: drawn.height))
+            // Grey, then lifted a little so dark covers still show the colour.
+            UIColor.gray.setFill()
+            context.fill(all, blendMode: .saturation)
+            UIColor(white: 1, alpha: 0.3).setFill()
+            context.fill(all, blendMode: .normal)
+            color.setFill()
+            context.fill(all, blendMode: .multiply)
+        }
+    }
+}

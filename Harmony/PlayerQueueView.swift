@@ -6,13 +6,14 @@ import UIKit
 /// touch and hold it for more.
 struct PlayerQueueView: View {
     /// Shuffle, repeat and crossfade above the songs. Off beside controls that already have them.
-    var showsModes = true
+    let showsModes: Bool
+    /// A hidden queue changes without animating.
+    let isVisible: Bool
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
-    @EnvironmentObject private var interface: PlaybackInterfaceState
+    @Environment(ArtworkAppearance.self) private var appearance
+    @Environment(PlaybackInterfaceState.self) private var interface
     private var player: PlayerStore { store.player }
-
-    @State private var isScrolled = false
 
     var body: some View {
         let queue = interface.queue
@@ -21,22 +22,30 @@ struct PlayerQueueView: View {
                 PlaybackModes().padding(.horizontal, NowPlayingView.panelMargin).padding(.bottom, 16)
             }
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text("Continue Playing").font(.headline)
-                    Text(source(of: queue)).font(.subheadline).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    Text(source(of: queue)).font(.footnote)
+                        .foregroundStyle(Color(appearance.playerTint).opacity(0.6)).lineLimit(1)
                 }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 12)
                 if !queue.upcoming.isEmpty {
                     Button("Clear") { player.clearUpNext() }.font(.subheadline.weight(.semibold))
-                        .buttonStyle(.plain).foregroundStyle(.white.opacity(0.7))
+                        .buttonStyle(.plain).foregroundStyle(Color(appearance.playerTint).opacity(0.7))
                         .frame(minHeight: 44).contentShape(Rectangle())
                         .accessibilityLabel("Clear Up Next")
                 }
             }.frame(minHeight: 44).padding(.horizontal, NowPlayingView.panelMargin)
             QueueList(
-                songs: Array(queue.upcoming), firstIndex: queue.index + 1, store: store, theme: theme,
-                isScrolled: $isScrolled
-            ).topFade(isScrolled)
+                songs: queue.upcoming, firstIndex: queue.index + 1, isVisible: isVisible, store: store,
+                theme: theme
+            )
+            // Songs fade in just below the heading, and out under it while scrolling.
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                    Color.black
+                }
+            }
         }.padding(.top, NowPlayingView.panelFade)
     }
 
@@ -53,12 +62,12 @@ struct PlayerQueueView: View {
 
 /// A UIKit list, which can show drag handles and swipe actions at the same time.
 private struct QueueList: UIViewRepresentable {
-    let songs: [Song]
+    let songs: ArraySlice<Song>
     /// The first song's position in the whole queue.
     let firstIndex: Int
+    let isVisible: Bool
     let store: AppStore
     let theme: AppTheme
-    @Binding var isScrolled: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -81,15 +90,16 @@ private struct QueueList: UIViewRepresentable {
         view.showsVerticalScrollIndicator = false
         view.alwaysBounceVertical = true
         view.contentInsetAdjustmentBehavior = .never
-        // Clear of the fade above the controls.
-        view.contentInset.bottom = 40
+        // Mostly clear of the fades below the heading and above the controls.
+        view.contentInset = UIEdgeInsets(top: 14, left: 0, bottom: 40, right: 0)
+        view.contentOffset.y = -view.contentInset.top
         view.delegate = coordinator
         coordinator.connect(view)
         return view
     }
 
     func updateUIView(_ view: UICollectionView, context: Context) {
-        context.coordinator.update(self, animated: view.window != nil)
+        context.coordinator.update(self, animated: isVisible && view.window != nil)
     }
 
     /// A row. A song can be queued more than once, so its ID alone doesn't tell rows apart.
@@ -101,23 +111,11 @@ private struct QueueList: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UICollectionViewDelegate {
         private var parent: QueueList
-        private var isScrolled = false
         private var songs: [Row: Song] = [:]
-        private var shownSongs: [Song]?
+        private var filled = false
         private var source: UICollectionViewDiffableDataSource<Int, Row>?
 
         init(_ parent: QueueList) { self.parent = parent }
-
-        func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            let scrolled = scrollView.contentOffset.y > 4
-            guard scrolled != isScrolled else { return }
-            isScrolled = scrolled
-            // This can happen while SwiftUI is updating, when its state can't change.
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                parent.isScrolled = isScrolled
-            }
-        }
 
         func connect(_ view: UICollectionView) {
             let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Row> { [weak self] cell, _, row in
@@ -145,10 +143,11 @@ private struct QueueList: UIViewRepresentable {
         }
 
         func update(_ parent: QueueList, animated: Bool) {
+            let old = self.parent.songs
             self.parent = parent
-            // This runs for every change of the player's interface, most of which leave the queue as it is.
-            guard let source, parent.songs != shownSongs else { return }
-            shownSongs = parent.songs
+            // Usually it's the same list, such as when the colours change.
+            guard let source, !filled || old != parent.songs else { return }
+            filled = true
             var seen: [String: Int] = [:]
             var updated: [Row: Song] = [:]
             let rows = parent.songs.map { song in
@@ -183,10 +182,11 @@ private struct QueueList: UIViewRepresentable {
 
         private func configure(_ cell: UICollectionViewListCell, for row: Row) {
             guard let song = songs[row] else { return }
-            let removal = SongRemoval(title: "Remove from Queue") { [weak self] in self?.remove(row) }
             cell.contentConfiguration = UIHostingConfiguration {
-                QueueRow(song: song, removal: removal)
-                    .environment(parent.store).environment(\.appTheme, parent.theme)
+                QueueRow(song: song) { [weak self] in self?.remove(row) }
+                    .environment(parent.store).environment(parent.store.player.interface)
+                    .environment(parent.store.appearance)
+                    .environment(\.appTheme, parent.theme)
                     .environment(\.colorScheme, .dark)
             }
             .margins(.horizontal, NowPlayingView.panelMargin).margins(.vertical, 5)
@@ -217,8 +217,9 @@ private struct QueueList: UIViewRepresentable {
 
 private struct QueueRow: View {
     @Environment(AppStore.self) private var store
+    @Environment(ArtworkAppearance.self) private var appearance
     let song: Song
-    let removal: SongRemoval
+    let remove: () -> Void
 
     var body: some View {
         let downloaded = store.isDownloaded(song.id)
@@ -226,12 +227,15 @@ private struct QueueRow: View {
             ArtworkView(id: song.coverArt, size: 192, cornerRadius: 6).frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.title).font(.body).foregroundStyle(.white)
-                Text(song.artistName).font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                Text(song.artistName).font(.subheadline).foregroundStyle(Color(appearance.playerTint).opacity(0.6))
             }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
         }
         .opacity(downloaded ? 1 : 0.4)
         .contentShape(Rectangle())
-        .contextMenu { SongMenuItems(song: song, removal: removal, inPlayer: true) }
+        .contextMenu {
+            SongMenuItems(
+                song: song, removal: SongRemoval(title: "Remove from Queue", action: remove), inPlayer: true)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityValue(downloaded ? "" : "Not downloaded")
@@ -241,12 +245,13 @@ private struct QueueRow: View {
 /// Shuffle, repeat and crossfade, as a row of capsules that fill in while they're on.
 private struct PlaybackModes: View {
     @Environment(AppStore.self) private var store
-    @EnvironmentObject private var interface: PlaybackInterfaceState
+    @Environment(ArtworkAppearance.self) private var appearance
+    @Environment(PlaybackInterfaceState.self) private var interface
     @AppStorage(PlayerStore.crossfadeKey) private var crossfade = false
 
     var body: some View {
         let mode = interface.queue.repeatMode
-        HStack(spacing: 12) {
+        HStack(spacing: 13) {
             capsule("Shuffle", on: interface.queue.shuffled) {
                 store.player.toggleShuffle()
             } icon: {
@@ -255,7 +260,7 @@ private struct PlaybackModes: View {
             capsule("Repeat", on: mode != .off, value: mode.rawValue) {
                 store.player.cycleRepeat()
             } icon: {
-                Image(systemName: mode == .one ? "repeat.1" : "repeat").contentTransition(.symbolEffect(.replace))
+                RepeatIcon(mode: mode)
             }
             capsule("Crossfade", on: crossfade) {
                 crossfade.toggle()
@@ -271,13 +276,29 @@ private struct PlaybackModes: View {
         @ViewBuilder icon: () -> some View
     ) -> some View {
         Button(action: action) {
-            icon().font(.system(size: 17, weight: .semibold))
-                .cutOut(on, from: Capsule(), idle: 0.12)
+            icon().font(.system(size: 18, weight: .semibold))
+                .cutOut(on, from: Capsule(), idle: 0.12, tint: Color(appearance.playerTint))
                 .frame(maxWidth: .infinity).frame(height: 38)
         }
-        .buttonStyle(PlayerButtonStyle(ring: false))
+        .buttonStyle(PlayerButtonStyle())
         .accessibilityLabel(label).accessibilityValue(value ?? (on ? "On" : "Off"))
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The repeat symbol, drawn again stroke by stroke each time the mode changes.
+private struct RepeatIcon: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let mode: RepeatMode
+
+    var body: some View {
+        ZStack {
+            Image(systemName: mode == .one ? "repeat.1" : "repeat").id(mode)
+                // The old symbol leaves at once, so the two never fade through each other.
+                .transition(
+                    reduceMotion
+                        ? .identity : .asymmetric(insertion: .init(.symbolEffect(.drawOn)), removal: .identity))
+        }.animation(.default, value: mode)
     }
 }
 

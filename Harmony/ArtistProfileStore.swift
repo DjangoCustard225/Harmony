@@ -15,6 +15,12 @@ final class ArtistProfileStore {
     private static let providerVersion = 8
     private var entries: [String: Entry] = [:]
     private var errors: [String: String] = [:]
+    /// Rankings by artist, kept beside the profiles so they also show offline.
+    private struct Ranking: Codable, Sendable {
+        let charts: ArtistCharts?
+        let fetched: Date
+    }
+    private var rankings: [String: Ranking] = [:]
     private(set) var revision = UUID()
     @ObservationIgnored private let client = ArtistProfileClient()
     @ObservationIgnored private var tasks: [String: Task<ArtistProfile?, Never>] = [:]
@@ -36,14 +42,17 @@ final class ArtistProfileStore {
         restoring = Task { [weak self] in
             let saved = await Task.detached(priority: .utility) { Self.restore(from: directory) }.value
             guard let self, let saved else { return }
-            // Profiles fetched while the file was read are newer.
+            // What was fetched while the files were read is newer.
             entries = saved.entries.merging(entries) { _, fetched in fetched }
+            rankings = saved.rankings.merging(rankings) { _, fetched in fetched }
             if saved.changed { persist() }
         }
     }
     /// Reads saved profiles, keeping only text and photos from music services. Photos that are
     /// dropped are deleted; `changed` says the file needs writing again.
-    private nonisolated static func restore(from directory: URL) -> (entries: [String: Entry], changed: Bool)? {
+    private nonisolated static func restore(from directory: URL)
+        -> (entries: [String: Entry], rankings: [String: Ranking], changed: Bool)?
+    {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let data = try? Data(contentsOf: directory.appendingPathComponent("Profiles.json")) else { return nil }
         guard let saved = try? JSONDecoder().decode([String: Entry].self, from: data) else {
@@ -63,16 +72,22 @@ final class ArtistProfileStore {
             }
             return Entry(profile: allowed, fetched: entry.fetched, providerVersion: entry.providerVersion)
         }
-        return (entries, changed)
+        let rankings = (try? Data(contentsOf: directory.appendingPathComponent("Charts.json"))).flatMap {
+            try? JSONDecoder().decode([String: Ranking].self, from: $0)
+        }
+        return (entries, rankings ?? [:], changed)
     }
     private func persist() {
         guard let directory else { return }
-        let entries = entries, previous = persisting
+        let entries = entries, rankings = rankings, previous = persisting
         persisting = Task {
             await previous?.value
             await Task.detached(priority: .utility) {
                 if let data = try? JSONEncoder().encode(entries) {
                     try? data.write(to: directory.appendingPathComponent("Profiles.json"), options: .atomic)
+                }
+                if let data = try? JSONEncoder().encode(rankings) {
+                    try? data.write(to: directory.appendingPathComponent("Charts.json"), options: .atomic)
                 }
             }.value
         }
@@ -109,6 +124,23 @@ final class ArtistProfileStore {
         tasks[key] = nil
         if force { revision = UUID() }
         return result
+    }
+
+    func cachedCharts(_ artist: Artist) -> ArtistCharts? { rankings[key(for: artist)]?.charts }
+
+    /// Fetches the artist's most played songs and similar artists, unless they're less than a week old.
+    /// They're extras, so a failed lookup leaves what's there.
+    func loadCharts(_ artist: Artist) async {
+        await restoring?.value
+        let key = key(for: artist)
+        guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { return }
+        if let saved = rankings[key], Date().timeIntervalSince(saved.fetched) < (saved.charts == nil ? 86400 : 604800) {
+            return
+        }
+        do {
+            rankings[key] = Ranking(charts: try await client.charts(name: artist.name), fetched: Date())
+            persist()
+        } catch {}
     }
 
     private func photoKey(_ url: URL) -> String {
