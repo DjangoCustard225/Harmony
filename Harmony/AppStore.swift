@@ -85,7 +85,7 @@ final class AppStore {
     /// Set before showing the folder picker to reconnect a linked folder instead of adding one.
     var reconnectingFolderID: String?
     private var pendingImports: [ImportSelection] = []
-    private let playlistLibrary: PlaylistLibrary?
+    private var playlistLibrary: PlaylistLibrary?
     private(set) var playlists: [Playlist] = []
     /// Songs waiting for a name from the "New Playlist" prompt; an empty list makes an empty playlist.
     var newPlaylistRequest: [Song]?
@@ -116,26 +116,35 @@ final class AppStore {
         let artwork = ArtworkCache()
         self.artwork = artwork
         self.player = PlayerStore(artwork: artwork)
-        // Earlier versions kept these beside the music, where Files showed them.
-        do { try LibraryLocations.moveSavedData() } catch {
-            notice = "Harmony’s folders couldn’t be set up: \(error.localizedDescription)"
+        // Reading a large library takes a moment, so the first screen doesn't wait for it. iOS can also
+        // get this far ahead of time, before any file can be read.
+        loading = Task {
+            while !LibraryLocations.areReadable, !UIApplication.shared.isProtectedDataAvailable {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            loadPlaylistsAndFavorites()
+            await loadLibrary()
         }
-        let playlistLibrary = try? PlaylistLibrary()
-        self.playlistLibrary = playlistLibrary
-        playlists = playlistLibrary?.collection.playlists ?? []
-        if let error = playlistLibrary?.loadError {
-            notice = "Your playlists couldn't be read: \(error.localizedDescription)"
-        }
-        favorites =
-            (try? Data(contentsOf: LibraryLocations.favorites)).flatMap {
-                try? JSONDecoder().decode(Favorites.self, from: $0)
-            } ?? Favorites()
-        // Reading a large library takes a moment, so the first screen doesn't wait for it.
-        loading = Task { await loadLibrary() }
         player.isPlayable = { [weak self] in self?.isDownloaded($0) ?? true }
     }
 
     // MARK: Library
+
+    private func loadPlaylistsAndFavorites() {
+        // Earlier versions kept these beside the music, where Files showed them.
+        do { try LibraryLocations.moveSavedData() } catch {
+            notice = "Harmony’s folders couldn’t be set up: \(error.localizedDescription)"
+        }
+        playlistLibrary = try? PlaylistLibrary()
+        playlists = playlistLibrary?.collection.playlists ?? []
+        if let error = playlistLibrary?.loadError {
+            notice = "Your playlists couldn't be read: \(error.localizedDescription)"
+        }
+        guard FileManager.default.fileExists(atPath: LibraryLocations.favorites.path) else { return }
+        do {
+            favorites = try JSONDecoder().decode(Favorites.self, from: Data(contentsOf: LibraryLocations.favorites))
+        } catch { notice = "Your favorites couldn't be read: \(error.localizedDescription)" }
+    }
 
     /// Reads the library and sorts it for its pages off the main thread.
     private func loadLibrary() async {
@@ -162,12 +171,24 @@ final class AppStore {
     /// Waits until the library has been read; library work started before then waits here.
     func waitUntilLoaded() async { await loading?.value }
     @ObservationIgnored private var launching: Task<Void, Never>?
+    @ObservationIgnored private var launched = false
     /// Opens linked folders, then catches up with changes made while Harmony was closed. The phone's
     /// window and the car's screen both ask for this; it runs once.
     func launch() async {
         let task = launching ?? Task { await catchUp() }
         launching = task
         await task.value
+        launched = true
+    }
+    /// Picks up files added to linked folders while Harmony wasn't in use, for example in iCloud Drive.
+    /// `wasAway` is false when it only stopped being active, as under Control Center.
+    func resume(wasAway: Bool) async {
+        // The launch looks at all of this itself, and a scan started before it would keep it from
+        // checking songs' tags and covers.
+        guard launched else { return await launch() }
+        await rescanLinkedFolders()
+        // iOS may have removed downloaded songs to free up space while away.
+        if wasAway { watchDownloads() }
     }
     private func catchUp() async {
         await waitUntilLoaded()
@@ -254,17 +275,17 @@ final class AppStore {
     /// Writes library changes still waiting, for example from a long import, before the app is
     /// suspended. The write runs in the background, so the app asks for time to finish it.
     func saveLibrary() {
-        player.flushSession()
-        guard let library else { return }
-        library.flush()
         if savingInBackground == .invalid {
             // The handler runs on the main thread when the time runs out.
             savingInBackground = UIApplication.shared.beginBackgroundTask(withName: "Save library") {
                 MainActor.assumeIsolated { self.endBackgroundSave() }
             }
         }
+        player.flushSession()
+        library?.flush()
         Task {
-            await library.waitForWrites()
+            await player.waitForWrites()
+            await library?.waitForWrites()
             endBackgroundSave()
         }
     }
@@ -284,7 +305,7 @@ final class AppStore {
     }
     /// The album with this ID as the library has it now, with its songs in disc and track order.
     func album(_ id: String?) -> Album? { id.flatMap { catalog.albumsByID[$0] } }
-    func artist(_ id: String?) -> Artist? { id.flatMap { id in artists.first { $0.id == id } } }
+    func artist(_ id: String?) -> Artist? { id.flatMap { catalog.artistsByID[$0] } }
     /// The page for a song's artist: the library artist with that name, or else the album's artist.
     func artistPage(for song: Song) -> Artist? {
         artists.first { $0.name.localizedCaseInsensitiveCompare(song.artistName) == .orderedSame }
@@ -531,13 +552,15 @@ final class AppStore {
     func isDownloaded(_ id: String) -> Bool { !notDownloaded.values.contains { $0.contains(id) } }
     func songCount(inFolder id: String) -> Int {
         _ = libraryRevision
-        return library?.index.tracks(inFolder: id).count ?? 0
+        return library?.index.songCount(inFolder: id) ?? 0
     }
-    /// What the folder at `path` inside a linked folder holds, for browsing it.
-    func folderListing(_ id: String, at path: String) -> FolderListing {
-        _ = libraryRevision
-        let files = (library?.index.tracks(inFolder: id) ?? []).map { (id: $0.id, path: $0.filename) }
-        return FolderListing(files: files, at: path)
+    /// What the folder at `path` inside a linked folder holds, for browsing it. Sorting the names of a
+    /// large folder takes a while, so it's done off the main thread.
+    func folderListing(_ id: String, at path: String) async -> FolderListing {
+        guard let index = library?.index else { return FolderListing(files: [], at: path) }
+        return await Task.detached(priority: .userInitiated) {
+            FolderListing(files: index.tracks(inFolder: id).map { (id: $0.id, path: $0.filename) }, at: path)
+        }.value
     }
     func songs(withIDs ids: [String]) -> [Song] { ids.compactMap { catalog.songsByID[$0] } }
     func isFolderAvailable(_ id: String) -> Bool {

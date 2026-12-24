@@ -30,9 +30,6 @@ struct MusicSearchView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Picker("Search filter", selection: $filter) {
-                            ForEach(SearchFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.pickerStyle(.segmented)
                         if !visibleResultsEmpty {
                             resultContent
                         } else if searching {
@@ -50,6 +47,9 @@ struct MusicSearchView: View {
             text: $query, isPresented: $navigation.searching, placement: .navigationBarDrawer(displayMode: .always),
             prompt: "Artists, Albums, Songs"
         )
+        .searchScopes($filter, activation: .onTextEntry) {
+            ForEach(SearchFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
         .searchFocused($focused)
         .task(id: navigation.searchRequested) {
             guard navigation.searchRequested else { return }

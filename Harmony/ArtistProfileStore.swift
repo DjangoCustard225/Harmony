@@ -15,6 +15,9 @@ final class ArtistProfileStore {
     private static let providerVersion = 8
     private var entries: [String: Entry] = [:]
     private var errors: [String: String] = [:]
+    /// When a lookup last failed, so scrolling without a connection doesn't try every artist again and again.
+    @ObservationIgnored private var failures: [String: Date] = [:]
+    private static let retryDelay: TimeInterval = 60
     /// Rankings by artist, kept beside the profiles so they also show offline.
     private struct Ranking: Codable, Sendable {
         let charts: ArtistCharts?
@@ -31,13 +34,15 @@ final class ArtistProfileStore {
     @ObservationIgnored private var restoring: Task<Void, Never>?
     /// The latest write of Profiles.json; each one waits for the one before.
     @ObservationIgnored private var persisting: Task<Void, Never>?
+    @ObservationIgnored private var persistScheduled = false
 
     init() {
         directory = try? FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask,
             appropriateFor: nil, create: true
         ).appendingPathComponent("ArtistProfiles", isDirectory: true)
-        images.totalCostLimit = 30 * 1024 * 1024
+        // Several screens of an iPad's artist grid, so scrolling back shows photos at once.
+        images.totalCostLimit = 96 * 1024 * 1024
         guard let directory else { return }
         restoring = Task { [weak self] in
             let saved = await Task.detached(priority: .utility) { Self.restore(from: directory) }.value
@@ -77,11 +82,16 @@ final class ArtistProfileStore {
         }
         return (entries, rankings ?? [:], changed)
     }
+    /// Writes shortly, since each write holds every artist and scrolling a list looks up many.
     private func persist() {
-        guard let directory else { return }
-        let entries = entries, rankings = rankings, previous = persisting
+        guard let directory, !persistScheduled else { return }
+        persistScheduled = true
+        let previous = persisting
         persisting = Task {
             await previous?.value
+            try? await Task.sleep(for: .seconds(2))
+            persistScheduled = false
+            let entries = entries, rankings = rankings
             await Task.detached(priority: .utility) {
                 if let data = try? JSONEncoder().encode(entries) {
                     try? data.write(to: directory.appendingPathComponent("Profiles.json"), options: .atomic)
@@ -106,16 +116,21 @@ final class ArtistProfileStore {
             return entry.profile
         }
         if let task = tasks[key] { return await task.value }
+        if !force, let failed = failures[key], Date().timeIntervalSince(failed) < Self.retryDelay {
+            return entries[key]?.profile
+        }
         errors[key] = nil
         let task = Task<ArtistProfile?, Never> { [weak self] in
             guard let self else { return nil }
             do {
                 let profile = try await client.profile(name: artist.name)
                 entries[key] = Entry(profile: profile, fetched: Date(), providerVersion: Self.providerVersion)
+                failures[key] = nil
                 persist()
                 return profile
             } catch {
                 errors[key] = "Artist details couldn’t load. Check your connection and try again."
+                failures[key] = Date()
                 return entries[key]?.profile
             }
         }
@@ -179,7 +194,9 @@ final class ArtistProfileStore {
                     downloaded.count <= 16 * 1024 * 1024, UIImage(data: downloaded) != nil
                 else { return nil }
                 data = downloaded
-                if let file { try? data.write(to: file, options: .atomic) }
+                if let file {
+                    await Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }.value
+                }
             }
             guard let source = UIImage(data: data) else { return nil }
             let image = await source.byPreparingThumbnail(ofSize: CGSize(width: size, height: size)) ?? source

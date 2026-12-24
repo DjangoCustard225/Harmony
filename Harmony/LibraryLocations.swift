@@ -2,19 +2,26 @@ import Foundation
 
 /// Where Harmony keeps its files. The Files app shows the Documents folder, so it holds only music;
 /// the library's index, playlists, favorites and saved covers live in Application Support instead.
+///
+/// Each path is worked out once: asking iOS for a folder takes a while, and every cover needs one.
 enum LibraryLocations {
     /// Imported songs, shown in Files as Harmony › Music.
-    static var music: URL { URL.documentsDirectory.appendingPathComponent("Music", isDirectory: true) }
-    private static var data: URL {
-        URL.applicationSupportDirectory.appendingPathComponent("Library", isDirectory: true)
-    }
-    static var index: URL { data.appendingPathComponent("Library.json") }
-    static var playlists: URL { data.appendingPathComponent("Playlists.json") }
-    static var favorites: URL { data.appendingPathComponent("Favorites.json") }
+    static let music = URL.documentsDirectory.appendingPathComponent("Music", isDirectory: true)
+    private static let data = URL.applicationSupportDirectory.appendingPathComponent("Library", isDirectory: true)
+    static let index = data.appendingPathComponent("Library.json")
+    static let playlists = data.appendingPathComponent("Playlists.json")
+    static let favorites = data.appendingPathComponent("Favorites.json")
     /// The queue when Harmony was last used, which comes back at the next launch.
-    static var queue: URL { data.appendingPathComponent("Queue.json") }
+    static let queue = data.appendingPathComponent("Queue.json")
     /// Covers saved from songs' tags, one file per song.
-    static var artwork: URL { data.appendingPathComponent("Artwork", isDirectory: true) }
+    static let artwork = data.appendingPathComponent("Artwork", isDirectory: true)
+
+    /// False after the device restarts until it's first unlocked, when iOS may already start Harmony.
+    static var areReadable: Bool {
+        [index, playlists, favorites].allSatisfy {
+            !FileManager.default.fileExists(atPath: $0.path) || (try? FileHandle(forReadingFrom: $0)) != nil
+        }
+    }
 
     /// Moves the index, playlists and favorites that earlier versions kept beside the music. It's
     /// a few renames, so it runs at launch before any of them is read.

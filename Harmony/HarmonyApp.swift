@@ -73,6 +73,7 @@ struct RootView: View {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.verticalSizeClass) private var height
     @State private var searchQuery = ""
+    @State private var wasAway = true
 
     /// iPad, and iPhone Duo's inner screen. Large iPhones on their side are wide but too short.
     private var hasSidebar: Bool { width == .regular && height == .regular }
@@ -83,15 +84,14 @@ struct RootView: View {
             .task { await store.launch() }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
-                // Pick up files added to linked folders (for example in iCloud Drive) while away.
                 case .active:
-                    Task {
-                        await store.rescanLinkedFolders()
-                        // iOS may have removed downloaded songs to free up space while away.
-                        store.watchDownloads()
-                    }
+                    let wasAway = wasAway
+                    self.wasAway = false
+                    Task { await store.resume(wasAway: wasAway) }
                 // A long import may be suspended with the app; keep what it has added so far.
-                case .background: store.saveLibrary()
+                case .background:
+                    wasAway = true
+                    store.saveLibrary()
                 default: break
                 }
             }
@@ -104,14 +104,7 @@ struct RootView: View {
                     }
                 }
             }
-            .overlay(alignment: .top) {
-                if store.importShowsProgress {
-                    HStack {
-                        ProgressView(); Text(store.importProgress)
-                    }
-                    .padding().glassEffect().padding(.top, hasSidebar ? 72 : 8)
-                }
-            }
+            .overlay(alignment: .top) { ImportBanner().padding(.top, hasSidebar ? 72 : 8) }
             .playerPresentation()
             .background(AppBackground())
             .noticeAlert()
@@ -207,6 +200,19 @@ struct RootView: View {
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory(isEnabled: interface.hasSong && !navigation.hasSidebar) {
             MiniPlayer()
+        }
+    }
+}
+
+/// How an import is going. Apart from the root view, which would otherwise be redrawn for every song.
+private struct ImportBanner: View {
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        if store.importShowsProgress {
+            HStack {
+                ProgressView(); Text(store.importProgress)
+            }
+            .padding().glassEffect()
         }
     }
 }

@@ -20,6 +20,10 @@ struct ArtistPhoto<Content: View>: View {
         content(shown)
             .task(id: "\(artist.id):\(store.artistProfiles.revision):\(enabled)") {
                 guard enabled else { loaded = nil; return }
+                // Lookups wait in line, so artists that only scroll past don't hold up the ones on screen.
+                if store.artistProfiles.cached(artist) == nil {
+                    guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+                }
                 let profile = await store.artistProfiles.load(artist)
                 guard !Task.isCancelled else { return }
                 if let profile { loaded = await store.artistProfiles.photo(profile, size: size) } else { loaded = nil }

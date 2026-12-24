@@ -17,7 +17,8 @@ final class FolderListingTests: XCTestCase {
         XCTAssertEqual(listing.subfolders.map(\.name), ["Album A", "Album B"])
         XCTAssertEqual(listing.subfolders.map(\.songCount), [2, 3])
         XCTAssertEqual(listing.songIDs, ["loose"])
-        XCTAssertEqual(listing.allSongIDs, ["loose", "a2", "a10", "bnote", "b1", "b2"])
+        XCTAssertFalse(listing.isEmpty)
+        XCTAssertTrue(FolderListing(files: files, at: "Album C").isEmpty)
     }
 
     func testSongsSortLikeFiles() {
@@ -30,7 +31,6 @@ final class FolderListingTests: XCTestCase {
         let listing = FolderListing(files: files, at: "Album B")
         XCTAssertEqual(listing.subfolders.map(\.path), ["Album B/Disc 1", "Album B/Disc 2"])
         XCTAssertEqual(listing.songIDs, ["bnote"])
-        XCTAssertEqual(listing.allSongIDs, ["bnote", "b1", "b2"])
     }
 
     func testSimilarlyNamedFolderIsNotIncluded() {

@@ -176,6 +176,7 @@ public struct LocalLibraryIndex: Codable, Sendable {
 
     public func folder(_ id: String) -> LinkedFolder? { folders.first { $0.id == id } }
     public func tracks(inFolder id: String?) -> [LocalTrack] { tracks.filter { $0.folderID == id } }
+    public func songCount(inFolder id: String) -> Int { tracks.count { $0.folderID == id } }
     public mutating func addFolder(_ folder: LinkedFolder) {
         guard self.folder(folder.id) == nil else { return updateFolder(folder) }
         folders.append(folder)

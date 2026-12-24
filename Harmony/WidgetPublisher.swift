@@ -145,13 +145,14 @@ final class WidgetPublisher {
                 title: song.title, artist: song.artistName, album: song.album, cover: cover(song.coverArt),
                 duration: player.duration, elapsed: player.elapsed, date: Date(), isPlaying: player.isPlaying)
         }
-        let playlists = store.favoritePlaylists.map { playlist in
+        let shown = 12
+        let playlists = store.favoritePlaylists.prefix(shown).map { playlist in
             let songs = store.songs(in: playlist)
             return WidgetContent.Item(
                 title: playlist.name, subtitle: counted(songs.count, "song"),
                 cover: cover(songs.last { $0.coverArt != nil }?.coverArt), link: .playlist(playlist.id))
         }
-        let artists = store.favoriteArtists.map {
+        let artists = store.favoriteArtists.prefix(shown).map {
             WidgetContent.Item(title: $0.name, subtitle: "Artist", cover: photo($0), link: .artist($0.id))
         }
         return WidgetContent(
@@ -159,7 +160,7 @@ final class WidgetPublisher {
             upNext: player.queue.upcoming.prefix(4).map {
                 .init(title: $0.title, subtitle: $0.artistName, cover: cover($0.coverArt))
             },
-            recent: store.recentAlbums.prefix(12).map(item),
-            favorites: Array((store.favoriteAlbums.map(item) + playlists + artists).prefix(12)))
+            recent: store.recentAlbums.prefix(shown).map(item),
+            favorites: Array((store.favoriteAlbums.prefix(shown).map(item) + playlists + artists).prefix(shown)))
     }
 }

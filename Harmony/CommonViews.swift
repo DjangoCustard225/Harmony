@@ -64,6 +64,54 @@ struct GlassCircle: View {
     }
 }
 
+/// A row of choices like the one under the search field while searching, for pages without a search field.
+/// The system draws its own picker in glass only there. Choices can be tapped or slid between.
+struct GlassPicker<Value: Hashable>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title: String
+    let options: [Value]
+    @Binding var selection: Value
+    let label: (Value) -> String
+    /// The choice under a finger that hasn't been lifted yet.
+    @State private var touched: Value?
+
+    var body: some View {
+        let shown = touched ?? selection
+        GeometryReader { geometry in
+            let width = geometry.size.width / CGFloat(max(1, options.count))
+            ZStack(alignment: .leading) {
+                Capsule().fill(colorScheme == .dark ? Color.black.opacity(0.78) : Color.black.opacity(0.11))
+                    .frame(width: width)
+                    .offset(x: width * CGFloat(options.firstIndex(of: shown) ?? 0))
+                HStack(spacing: 0) {
+                    ForEach(options, id: \.self) { option in
+                        Text(label(option)).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                            .minimumScaleFactor(0.7).frame(width: width).frame(maxHeight: .infinity)
+                            .accessibilityAddTraits(option == selection ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction { selection = option }
+                    }
+                }
+            }
+            .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.12), value: shown)
+            .contentShape(.capsule)
+            .gesture(
+                DragGesture(minimumDistance: 0).onChanged { touched = option(at: $0.location.x, width: width) }
+                    .onEnded {
+                        selection = option(at: $0.location.x, width: width)
+                        touched = nil
+                    })
+        }
+        .padding(4).frame(height: 36).frame(maxWidth: 710).glassEffect(.regular, in: .capsule)
+        .sensoryFeedback(.selection, trigger: shown)
+        .accessibilityElement(children: .contain).accessibilityLabel(title)
+    }
+
+    private func option(at x: CGFloat, width: CGFloat) -> Value {
+        options[min(options.count - 1, max(0, Int(x / max(1, width))))]
+    }
+}
+
 /// "12 songs · 48 min" under an album or playlist.
 enum SongSummary {
     static func text(_ songs: [Song]) -> String {

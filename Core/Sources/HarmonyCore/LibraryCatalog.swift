@@ -14,6 +14,7 @@ public struct LibraryCatalog: Sendable {
     public private(set) var songs: [Song] = []
     public private(set) var songsByID: [String: Song] = [:]
     public private(set) var albumsByID: [String: Album] = [:]
+    public private(set) var artistsByID: [String: Artist] = [:]
 
     public init() {}
 
@@ -23,6 +24,7 @@ public struct LibraryCatalog: Sendable {
         albums = index.albums
         albumsByID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         artists = LocalLibraryIndex.artists(from: albums)
+        artistsByID = Dictionary(artists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         genres = Self.genres(of: albums)
         var added: [String: Date] = [:]
         for track in index.tracks {

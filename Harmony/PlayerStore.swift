@@ -47,9 +47,10 @@ private enum AudioSession {
     }
 
     /// Returns once other apps' audio has stopped.
-    static func activate() throws { try queue.sync { try start() } }
+    static func activateNow() throws { try queue.sync { try start() } }
 
-    static func activateInBackground() async throws {
+    /// The same without holding up the main thread.
+    static func activate() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async { continuation.resume(with: Result { try start() }) }
         }
@@ -228,13 +229,19 @@ final class PlayerStore {
                 // A new route or hardware format stops the engine; carry on from the same place.
                 Task { @MainActor in
                     guard let self, self.loadedSongID != nil else { return }
-                    do { try self.player.recover() } catch { self.fail("Audio playback stopped. Try again.") }
+                    let playbackID = self.playbackID
+                    do { try await self.player.recover() } catch {
+                        guard self.playbackID == playbackID else { return }
+                        self.fail("Audio playback stopped. Try again.")
+                    }
                     self.syncPlaying()
                 }
             })
     }
 
     private func handle(_ event: CrossfadePlayer.Event) {
+        // The song it's about has just given way to one the user picked, which is still opening.
+        guard loadedSongID != nil else { return }
         switch event {
         case .advanced(let id): advanced(to: id)
         case .ended: didReachEnd()
@@ -289,10 +296,14 @@ final class PlayerStore {
                 // The reset leaves the audio engine unusable; build a new one and carry on.
                 Task { @MainActor in
                     guard let self else { return }
+                    let playbackID = self.playbackID
                     do {
-                        if self.wantsPlayback { try AudioSession.activate() }
-                        try self.player.rebuild()
-                    } catch { self.fail("Audio playback stopped. Try again.") }
+                        if self.wantsPlayback { try await AudioSession.activate() }
+                        try await self.player.rebuild()
+                    } catch {
+                        guard self.playbackID == playbackID else { return }
+                        self.fail("Audio playback stopped. Try again.")
+                    }
                     self.syncPlaying()
                 }
             })
@@ -335,6 +346,8 @@ final class PlayerStore {
 
     /// Remembers where in the current song playback is, so it comes back after iOS closes the app.
     func saveSession(position: Double? = nil) {
+        // At launch, before the last queue is back, there's nothing newer to remember.
+        guard current != nil else { return }
         // A song that has finished starts over next time.
         let position = position ?? (atEnd ? 0 : elapsed)
         savedPosition = position
@@ -353,23 +366,34 @@ final class PlayerStore {
     }
 
     /// Writes the queue now, for example as the app leaves the foreground, when a pending write
-    /// might not get to run.
+    /// might not get to run. `waitForWrites` returns once it's done.
     func flushSession() {
-        guard let savingQueue else { return saveSession() }
-        savingQueue.cancel()
-        self.savingQueue = nil
-        writeQueue()
         saveSession()
+        guard let savingQueue else { return }
+        savingQueue.cancel()
+        writeQueue()
     }
+
+    func waitForWrites() async {
+        await withCheckedContinuation { continuation in Self.queueWrites.async { continuation.resume() } }
+    }
+
+    /// Queue writes, one after another. A long queue takes a while to encode, so it isn't done on the
+    /// main thread.
+    private static let queueWrites = DispatchQueue(label: "app.harmony.music.queue", qos: .utility)
 
     private func writeQueue() {
         savingQueue = nil
-        if queue.songs.isEmpty {
-            try? FileManager.default.removeItem(at: LibraryLocations.queue)
-        } else if let data = try? JSONEncoder().encode(queue.saved) {
-            try? data.write(to: LibraryLocations.queue, options: .atomic)
+        let queue = queue
+        Self.queueWrites.async {
+            if queue.songs.isEmpty {
+                try? FileManager.default.removeItem(at: LibraryLocations.queue)
+            } else if let data = try? JSONEncoder().encode(queue.saved) {
+                try? data.write(to: LibraryLocations.queue, options: .atomic)
+            }
         }
     }
+
     func refreshMetadata(_ songs: [Song]) {
         let oldArtwork = current?.coverArt
         queue.refreshMetadata(songs)
@@ -446,23 +470,38 @@ final class PlayerStore {
         }
         if error == nil, loadedSongID == nil, loading != nil {
             // Still opening the song: it starts once it's ready.
-            try? AudioSession.activate()
             wantsPlayback = true
             buffering = true
             return
         }
         if error != nil || loadedSongID != current?.id {
-            loadCurrent()
+            retry()
             return
         }
-        do {
-            try AudioSession.activate()
-            resumeAfterInterruption = false
-            if atEnd { seek(0) }
-            wantsPlayback = true
-            try player.play()
-            syncPlaying()
-        } catch { fail("Audio playback could not start. Try again.") }
+        resumeAfterInterruption = false
+        if atEnd { seek(0) }
+        wantsPlayback = true
+        let playbackID = playbackID
+        Task {
+            do { try await startPlaying(playbackID) } catch {
+                guard self.playbackID == playbackID, wantsPlayback else { return }
+                // The speaker or headphones may have changed while Harmony was suspended. Opening the
+                // song again sets the audio up from scratch, and reports the problem if that fails too.
+                retry()
+            }
+        }
+    }
+
+    /// Starts the loaded song if it's still wanted by then. Waking the audio hardware and stopping
+    /// other apps' audio can take longer than a frame, so neither happens on the main thread.
+    private func startPlaying(_ playbackID: UUID, activating: Bool = true) async throws {
+        if activating { try await AudioSession.activate() }
+        guard self.playbackID == playbackID, wantsPlayback else { return }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            player.play { continuation.resume(with: $0) }
+        }
+        guard self.playbackID == playbackID else { return }
+        syncPlaying()
     }
 
     /// Makes the song that's paused show in the system's list of speakers. iOS names only the last app that
@@ -471,7 +510,7 @@ final class PlayerStore {
     func claimNowPlaying() {
         guard current != nil, !wantsPlayback, !AVAudioSession.sharedInstance().isOtherAudioPlaying else { return }
         do {
-            try AudioSession.activate()
+            try AudioSession.activateNow()
             let silence = try silence ?? AVAudioPlayer(data: Self.silentClip)
             self.silence = silence
             silence.currentTime = 0
@@ -490,7 +529,8 @@ final class PlayerStore {
         return clip + Data(count: Int(size))
     }()
 
-    func retry() { loadCurrent() }
+    /// Opens the current song again where it was.
+    func retry() { loadCurrent(at: atEnd ? 0 : elapsed) }
     func seek(_ seconds: Double) {
         guard canSeek, loadedSongID != nil else { return }
         guard let request = timeline.beginSeek(to: seconds) else { return }
@@ -507,6 +547,8 @@ final class PlayerStore {
     func previous() {
         if elapsed <= 3, queue.previous() {
             loadCurrent()
+        } else if loadedSongID == nil {
+            loadCurrent(autoplay: wantsPlayback)
         } else {
             seek(0)
         }
@@ -587,6 +629,8 @@ final class PlayerStore {
         let playbackID = UUID()
         self.playbackID = playbackID
         timeline.reset(duration: Double(song.duration ?? 0))
+        // Shown, and saved if Harmony is left, before the song has opened.
+        timeline.tick(at: start)
         publishTimeline()
         error = nil
         canSeek = false
@@ -596,7 +640,7 @@ final class PlayerStore {
         mediaArtwork = nil
         artworkRevision = nil
         cancelItemWork()
-        player.stop()
+        player.unload()
         loadedSongID = nil
         loading?.cancel()
         saveSession(position: start)
@@ -618,7 +662,7 @@ final class PlayerStore {
                 }
                 defer { announcing.cancel() }
                 // Leave other apps' audio alone when the song starts paused.
-                if autoplay { try await AudioSession.activateInBackground() }
+                if autoplay { try await AudioSession.activate() }
                 guard self.playbackID == playbackID else { return }
                 let url = try await library.downloadedURL(song.id)
                 guard self.playbackID == playbackID else { return }
@@ -635,7 +679,8 @@ final class PlayerStore {
                 canSeek = true
                 refreshTiming()
                 // Play or pause may have been pressed while the song opened.
-                if wantsPlayback { try player.play() }
+                if wantsPlayback { try await startPlaying(playbackID, activating: !autoplay) }
+                guard self.playbackID == playbackID else { return }
                 syncPlaying()
                 interface.levels.reset()
                 refreshPreload()

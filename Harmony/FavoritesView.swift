@@ -23,20 +23,35 @@ struct FavoritesView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("favoritesOrder") private var order = Order.recent
     @AppStorage("favoritesKind") private var kind = Kind.songs
+    /// Sorted once when the favorites or the order change, rather than with every update of the page.
+    @State private var sorted: Lists?
+
+    private struct Lists: Sendable {
+        var songs: [Song] = [], albums: [Album] = [], artists: [Artist] = [], playlists: [Playlist] = []
+    }
+
+    /// What the sorted lists depend on.
+    private struct Source: Equatable {
+        let favorites: Favorites, playlists: [Playlist], session: UUID, loaded: Bool, order: Order
+    }
+
+    /// The favorites as the library has them now, the latest first.
+    private var latest: Lists {
+        Lists(
+            songs: store.favoriteSongs, albums: store.favoriteAlbums, artists: store.favoriteArtists,
+            playlists: store.favoritePlaylists)
+    }
 
     var body: some View {
-        // Only the list on screen is sorted.
-        let songs = kind == .songs ? sort(store.favoriteSongs) { ($0.title, $0.artistName) } : []
-        let albums = kind == .albums ? sort(store.favoriteAlbums) { ($0.name, $0.artistName) } : []
-        let artists = kind == .artists ? sort(store.favoriteArtists) { ($0.name, $0.name) } : []
-        let playlists = kind == .playlists ? sort(store.favoritePlaylists) { ($0.name, "") } : []
+        // The latest first needs no sorting, so it shows with the page's first frame.
+        let lists = sorted ?? (order == .recent ? latest : nil)
+        let songs = kind == .songs ? lists?.songs ?? [] : []
+        let albums = kind == .albums ? lists?.albums ?? [] : []
+        let artists = kind == .artists ? lists?.artists ?? [] : []
+        let playlists = kind == .playlists ? lists?.playlists ?? [] : []
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("Favorites", selection: $kind) {
-                    ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                if !store.isLibraryLoaded {
+                if !store.isLibraryLoaded || lists == nil {
                     LibraryLoadingIndicator().frame(maxWidth: .infinity).padding(16)
                 } else if songs.isEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty {
                     ContentUnavailableView(
@@ -52,6 +67,10 @@ struct FavoritesView: View {
                 }
             }
             .scrollPageContent()
+        }
+        .safeAreaBar(edge: .top) {
+            GlassPicker(title: "Favorites", options: Kind.allCases, selection: $kind, label: \.rawValue)
+                .padding(.horizontal, 16).padding(.vertical, 6)
         }
         .navigationTitle("Favorites")
         .toolbar {
@@ -74,6 +93,14 @@ struct FavoritesView: View {
             }
         }
         .pageBackground()
+        .task(
+            id: Source(
+                favorites: store.favorites, playlists: store.playlists, session: store.sessionID,
+                loaded: store.isLibraryLoaded, order: order)
+        ) {
+            let lists = await Self.sort(latest, by: order)
+            if !Task.isCancelled { sorted = lists }
+        }
     }
 
     private func list(_ playlists: [Playlist]) -> some View {
@@ -90,10 +117,21 @@ struct FavoritesView: View {
         }
     }
 
-    /// Orders a list, given with the latest favorite first. `fields` gives each item's title and artist.
-    private func sort<Item>(_ items: [Item], fields: (Item) -> (String, String)) -> [Item] {
-        guard order != .recent else { return items }
-        return items.map { ($0, fields($0)) }.sorted { lhs, rhs in
+    /// Comparing names takes a while in a long list, so it's done off the main thread.
+    @concurrent private static func sort(_ lists: Lists, by order: Order) async -> Lists {
+        guard order != .recent else { return lists }
+        return Lists(
+            songs: sort(lists.songs, by: order) { ($0.title, $0.artistName) },
+            albums: sort(lists.albums, by: order) { ($0.name, $0.artistName) },
+            artists: sort(lists.artists, by: order) { ($0.name, $0.name) },
+            playlists: sort(lists.playlists, by: order) { ($0.name, "") })
+    }
+
+    /// Orders a list by title or artist. `fields` gives each item's title and artist.
+    private nonisolated static func sort<Item>(
+        _ items: [Item], by order: Order, fields: (Item) -> (String, String)
+    ) -> [Item] {
+        items.map { ($0, fields($0)) }.sorted { lhs, rhs in
             let a = lhs.1, b = rhs.1
             if order == .artist, a.1 != b.1 { return a.1.localizedStandardCompare(b.1) == .orderedAscending }
             return a.0.localizedStandardCompare(b.0) == .orderedAscending

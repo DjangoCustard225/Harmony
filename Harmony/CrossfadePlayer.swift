@@ -10,9 +10,10 @@ import os
 /// and the tail of a fade-out are skipped, and the basslines trade places halfway so they
 /// never pile up.
 ///
-/// Engine work happens on a private queue. Playing, pausing and seeking wait for it, so they return
-/// once the change is made; opening files doesn't, and neither does reading `timing` or `isPlaying`,
-/// which the interface does all the time. Events arrive on the main actor.
+/// Engine work happens on a private queue. Pausing and seeking wait for it, so they return once the
+/// change is made. Starting the audio hardware and opening files can take longer than a frame, so
+/// they don't, and neither does reading `timing` or `isPlaying`, which the interface does all the
+/// time. Events arrive on the main actor.
 final class CrossfadePlayer: @unchecked Sendable {
     enum Event {
         /// The song queued with `setNext` began fading in.
@@ -169,6 +170,8 @@ final class CrossfadePlayer: @unchecked Sendable {
     private let output = Output()
     /// Collects played chunks from `output` while playing.
     private var poller: DispatchSourceTimer?
+    /// How often `poller` runs now; nil before it has been set.
+    private var pollsOften: Bool?
     private let meter: AudioLevelMeter
     private let onEvent: @MainActor (Event) -> Void
 
@@ -184,6 +187,8 @@ final class CrossfadePlayer: @unchecked Sendable {
         var nodeRate = 1.0
         /// The jump these belong to, matched against `Output.position`.
         var generation = 0
+        /// Songs being unloaded; until they're gone the player already reports no song.
+        var unloading = 0
     }
     private let status = OSAllocatedUnfairLock(initialState: Status())
 
@@ -235,15 +240,15 @@ final class CrossfadePlayer: @unchecked Sendable {
 
     /// Starts over with a new engine after iOS resets its audio services, which leaves the old
     /// one unusable, and carries on from the same place.
-    func rebuild() throws {
-        queue.sync {
+    func rebuild() async throws {
+        queue.async { [self] in
             engine?.mainMixerNode.removeTap(onBus: 0)
             engine?.stop()
             engine = nil
             node = nil
             format = nil
         }
-        try recover()
+        try await recover()
     }
 
     /// Queues the song to crossfade in at the end of the current one, or takes the queued one
@@ -272,15 +277,21 @@ final class CrossfadePlayer: @unchecked Sendable {
         queue.async { for track in self.tracks where track.id == id { track.gain = gain } }
     }
 
-    func play() throws {
-        try queue.sync {
-            guard !tracks.isEmpty, let engine else { return }
-            if !engine.isRunning { try engine.start() }
-            output.resume()
-            playing = true
-            publishStatus()
-            startPolling()
-        }
+    func play() throws { try queue.sync { try startPlaying() } }
+
+    /// Starts playing and then calls `completion`, without waiting for the audio hardware. A pause
+    /// asked for after this call comes after it.
+    func play(_ completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        queue.async { completion(Result { try self.startPlaying() }) }
+    }
+
+    private func startPlaying() throws {
+        guard !tracks.isEmpty, let engine else { return }
+        if !engine.isRunning { try engine.start() }
+        output.resume()
+        playing = true
+        publishStatus()
+        startPolling()
     }
 
     func pause() {
@@ -309,37 +320,51 @@ final class CrossfadePlayer: @unchecked Sendable {
     }
 
     /// Stops and forgets every song.
-    func stop() {
-        queue.sync {
-            discardScheduled()
-            output.clear()
-            tracks = []
-            engine?.stop()
-            playing = false
-            publishStatus()
-            stopPolling()
+    func stop() { queue.sync { forgetSongs() } }
+
+    /// The same without waiting, for making way for another song. `timing` and `isPlaying` say it's
+    /// gone from now on.
+    func unload() {
+        status.withLock { $0 = Status(unloading: $0.unloading + 1) }
+        queue.async { [self] in
+            forgetSongs()
+            status.withLock { $0.unloading -= 1 }
         }
+    }
+
+    private func forgetSongs() {
+        discardScheduled()
+        output.clear()
+        tracks = []
+        engine?.stop()
+        playing = false
+        publishStatus()
+        stopPolling()
     }
 
     /// Picks playback back up after the audio route or hardware format changed, which stops
     /// the engine.
-    func recover() throws {
-        try queue.sync {
-            guard let current = tracks.first else { return }
-            defer { publishStatus() }
-            let position = currentTime(of: current)
-            let wasPlaying = playing
-            discardScheduled()
-            format = nil
-            try connect()
-            guard let format, current.configure(output: format) else { throw CocoaError(.fileReadCorruptFile) }
-            if tracks.count > 1, !tracks[1].configure(output: format) { tracks.removeLast() }
-            if tracks.count > 1 { tracks[1].nodeStart = nil }
-            start(current, at: position)
-            if wasPlaying {
-                try engine?.start()
-                output.resume()
-            }
+    func recover() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { continuation.resume(with: Result { try self.restart() }) }
+        }
+    }
+
+    private func restart() throws {
+        guard let current = tracks.first else { return }
+        defer { publishStatus() }
+        let position = currentTime(of: current)
+        let wasPlaying = playing
+        discardScheduled()
+        format = nil
+        try connect()
+        guard let format, current.configure(output: format) else { throw CocoaError(.fileReadCorruptFile) }
+        if tracks.count > 1, !tracks[1].configure(output: format) { tracks.removeLast() }
+        if tracks.count > 1 { tracks[1].nodeStart = nil }
+        start(current, at: position)
+        if wasPlaying {
+            try engine?.start()
+            output.resume()
         }
     }
 
@@ -368,7 +393,7 @@ final class CrossfadePlayer: @unchecked Sendable {
             value.nodeStart = current.nodeStart
             value.nodeRate = current.nodeRate
         }
-        status.withLock { [value] in $0 = value }
+        status.withLock { [value] in if $0.unloading == 0 { $0 = value } }
     }
 
     private static func compatible(_ a: AVAudioFormat, _ b: AVAudioFormat) -> Bool {
@@ -420,10 +445,21 @@ final class CrossfadePlayer: @unchecked Sendable {
     private func startPolling() {
         guard poller == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(5))
         timer.setEventHandler { [weak self] in self?.poll() }
-        timer.resume()
         poller = timer
+        pollsOften = nil
+        pace()
+        timer.resume()
+    }
+
+    /// Checks often while a song's last chunks play, so the next one follows promptly. The rest of
+    /// the time there's a second of audio waiting, and fewer checks use less battery.
+    private func pace() {
+        let often = tracks.first?.fullyScheduled ?? true
+        guard let poller, often != pollsOften else { return }
+        pollsOften = often
+        let interval = DispatchTimeInterval.milliseconds(often ? 20 : 60)
+        poller.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(5))
     }
 
     private func stopPolling() {
@@ -433,6 +469,7 @@ final class CrossfadePlayer: @unchecked Sendable {
 
     private func poll() {
         for chunk in output.takePlayed() { finished(chunkOf: chunk.id, last: chunk.last, generation: chunk.generation) }
+        pace()
     }
 
     private func start(_ track: Track, at seconds: Double) {

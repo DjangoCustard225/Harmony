@@ -372,6 +372,8 @@ private final class LyricPause: UIView {
                     breath.duration = 1.5
                     breath.autoreverses = true
                     breath.repeatCount = .infinity
+                    // Otherwise iOS drops it when the app goes to the background.
+                    breath.isRemovedOnCompletion = false
                 } else {
                     breath.fromValue = scale
                     breath.toValue = 1

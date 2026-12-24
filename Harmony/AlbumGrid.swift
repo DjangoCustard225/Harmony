@@ -41,11 +41,20 @@ struct AlbumLink<Label: View>: View {
                 if let openAlbum {
                     Button("Go to Album", systemImage: "info.circle") { openAlbum(album) }
                 }
-                SongCollectionActions(songs: store.album(album.id)?.songs ?? album.songs)
-                FavoriteButton(id: album.id, kind: .album)
+                AlbumMenuItems(album: album)
             } preview: {
                 // Previews are drawn outside this view, so hand them what the artwork needs.
                 AlbumPreview(album: album).environment(store).environment(\.appTheme, theme)
             }
+    }
+}
+
+/// A view of its own, so the album's songs are only gathered once the menu opens, not for every cover.
+private struct AlbumMenuItems: View {
+    @Environment(AppStore.self) private var store
+    let album: Album
+    var body: some View {
+        SongCollectionActions(songs: store.album(album.id)?.songs ?? album.songs)
+        FavoriteButton(id: album.id, kind: .album)
     }
 }

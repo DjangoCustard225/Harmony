@@ -77,7 +77,9 @@ final class LocalMusicLibrary {
     private var manifest: URL { LibraryLocations.index }
     /// Where a cover saved from a song's tags is. Covers are kept apart from the music, so Files
     /// shows only songs in Harmony's folder.
-    private func artworkFile(_ name: String) -> URL { LibraryLocations.artwork.appendingPathComponent(name) }
+    private nonisolated func artworkFile(_ name: String) -> URL {
+        LibraryLocations.artwork.appendingPathComponent(name)
+    }
     /// When the index was last written, and whether changes made since are waiting for `flush()`.
     private var lastSaved = Date.distantPast
     private var unsaved = false
@@ -188,9 +190,11 @@ final class LocalMusicLibrary {
     func isAvailable(_ folderID: String) -> Bool { !foldersOpened || folderURLs[folderID] != nil }
 
     /// Where a song's file lives, or nil when its linked folder can't be opened.
-    func url(for track: LocalTrack) -> URL? {
+    func url(for track: LocalTrack) -> URL? { Self.url(for: track, root: root, folders: folderURLs) }
+
+    private nonisolated static func url(for track: LocalTrack, root: URL, folders: [String: URL]) -> URL? {
         guard let folderID = track.folderID else { return root.appendingPathComponent(track.filename) }
-        return folderURLs[folderID]?.appendingPathComponent(track.filename)
+        return folders[folderID]?.appendingPathComponent(track.filename)
     }
 
     /// "Harmony" for imported copies, or the linked folder and path.
@@ -585,13 +589,16 @@ final class LocalMusicLibrary {
     /// Hashes files that are new to the library's records or have changed since.
     func refreshFingerprints(progress: ((Int, Int) -> Void)? = nil) async throws -> [String] {
         let total = index.tracks.count
-        let candidates = index.tracks.compactMap { track in url(for: track).map { (track: track, url: $0) } }
+        let tracks = index.tracks, root = root, folders = folderURLs
         progress?(0, total)
         let due = await Task.detached(priority: .userInitiated) {
-            candidates.filter { track, url in
-                if track.fingerprint?.isCurrent(at: url) == true { return false }
+            tracks.compactMap { track -> (track: LocalTrack, url: URL)? in
+                guard let url = Self.url(for: track, root: root, folders: folders),
+                    track.fingerprint?.isCurrent(at: url) != true
+                else { return nil }
                 // Missing linked files are left to the folder's next scan.
-                return track.folderID == nil || FileManager.default.fileExists(atPath: url.path)
+                guard track.folderID == nil || FileManager.default.fileExists(atPath: url.path) else { return nil }
+                return (track, url)
             }
         }.value
         progress?(total - due.count, total)
@@ -667,15 +674,20 @@ final class LocalMusicLibrary {
     /// One unreadable file is reported and skipped; the index is written once at the end.
     func refreshImportedMetadata(force: Bool = false) async -> MetadataRefreshResult {
         var result = MetadataRefreshResult()
-        let candidates = index.tracks.compactMap { track -> MetadataCheck? in
-            let needsMetadata = force || track.metadataVersion != LocalMetadataReader.version
-            guard needsMetadata || track.artworkFilename != nil, let url = url(for: track) else { return nil }
-            return MetadataCheck(
-                track: track, url: url, needsMetadata: needsMetadata,
-                artwork: track.artworkFilename.map(artworkFile))
-        }
         // Checking thousands of files at launch would stall scrolling, so it's done off the main thread.
-        let due = await Task.detached(priority: .utility) { candidates.compactMap { $0.checked() } }.value
+        let tracks = index.tracks, root = root, folders = folderURLs
+        let due = await Task.detached(priority: .utility) {
+            tracks.compactMap { track -> MetadataCheck? in
+                let needsMetadata = force || track.metadataVersion != LocalMetadataReader.version
+                guard needsMetadata || track.artworkFilename != nil,
+                    let url = Self.url(for: track, root: root, folders: folders)
+                else { return nil }
+                return MetadataCheck(
+                    track: track, url: url, needsMetadata: needsMetadata,
+                    artwork: track.artworkFilename.map(self.artworkFile)
+                ).checked()
+            }
+        }.value
         var refreshed: [LocalTrack] = []
         await Self.inOrder(due) {
             try await Self.reread($0)
@@ -825,11 +837,11 @@ final class LocalMusicLibrary {
     /// `songs` limits the check to those, such as the ones an earlier check found missing.
     func downloadMissing(inFolder id: String, only songs: Set<String>? = nil) async -> Set<String> {
         guard let directory = folderURLs[id] else { return [] }
-        let files = index.tracks(inFolder: id).filter { songs?.contains($0.id) ?? true }
-            .map { (id: $0.id, path: $0.filename) }
+        let index = index
         #if DEBUG
             if Self.simulatedDownloadDelay != nil {
-                return Set(files.filter { !isOnDevice(directory.appendingPathComponent($0.path)) }.map(\.id))
+                let files = index.tracks(inFolder: id).filter { songs?.contains($0.id) ?? true }
+                return Set(files.filter { !isOnDevice(directory.appendingPathComponent($0.filename)) }.map(\.id))
             }
         #endif
         return await Task.detached(priority: .utility) {
@@ -837,8 +849,8 @@ final class LocalMusicLibrary {
             var free =
                 (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
                 .volumeAvailableCapacityForImportantUsage ?? 0
-            for file in files {
-                let url = directory.appendingPathComponent(file.path)
+            for file in index.tracks where file.folderID == id && songs?.contains(file.id) != false {
+                let url = directory.appendingPathComponent(file.filename)
                 let values = try? url.resourceValues(forKeys: [
                     .ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsDownloadingKey, .fileSizeKey,
                 ])

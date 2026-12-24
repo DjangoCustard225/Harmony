@@ -163,17 +163,19 @@ private struct PlaylistSongPicker: View {
     let playlist: Playlist
     @State private var query = ""
     @State private var selected: [String] = []
+    /// Songs matching the search; nil without one. Earlier results stay up while a new search runs.
+    @State private var found: [Song]?
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var results: [Song] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return store.songs }
-        return store.songs.filter {
+    @concurrent private static func matches(_ term: String, in songs: [Song]) async -> [Song] {
+        songs.filter {
             $0.title.localizedStandardContains(term) || $0.artistName.localizedStandardContains(term)
                 || ($0.album?.localizedStandardContains(term) ?? false)
         }
     }
 
     var body: some View {
+        let results = term.isEmpty ? store.songs : found ?? store.songs
         NavigationStack {
             Group {
                 if store.songs.isEmpty {
@@ -187,6 +189,16 @@ private struct PlaylistSongPicker: View {
             .searchable(
                 text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums"
             )
+            .task(id: term) {
+                guard !term.isEmpty else {
+                    found = nil
+                    return
+                }
+                // Wait for a pause in typing; a newer search cancels this one.
+                guard (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
+                let matches = await Self.matches(term, in: store.songs)
+                if !Task.isCancelled { found = matches }
+            }
             .navigationTitle("Add to “\(playlist.name)”").navigationBarTitleDisplayMode(.inline)
             .pageBackground()
             .toolbar {

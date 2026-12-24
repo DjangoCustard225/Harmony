@@ -125,14 +125,14 @@ struct FolderBrowserView: View {
     let folder: LinkedFolder
     /// The folder's path inside the linked folder; empty for the linked folder itself.
     let path: String
+    @State private var listing: FolderListing?
 
     var body: some View {
-        let listing = store.folderListing(folder.id, at: path)
-        let songs = store.songs(withIDs: listing.songIDs)
         Group {
-            if listing.allSongIDs.isEmpty {
+            if let listing, listing.isEmpty {
                 ContentUnavailableView("No songs", systemImage: "folder")
-            } else {
+            } else if let listing {
+                let songs = store.songs(withIDs: listing.songIDs)
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(listing.subfolders) { subfolder in
@@ -151,7 +151,13 @@ struct FolderBrowserView: View {
                     .background { NativeScrollToTop().frame(width: 0, height: 0) }
                 }
                 .scrollIndicators(.never)
+            } else {
+                LibraryLoadingIndicator().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+        .task(id: store.libraryRevision) {
+            let value = await store.folderListing(folder.id, at: path)
+            if !Task.isCancelled { listing = value }
         }
         .navigationTitle(path.isEmpty ? folder.name : String(path.split(separator: "/").last ?? ""))
         .navigationBarTitleDisplayMode(.inline)
