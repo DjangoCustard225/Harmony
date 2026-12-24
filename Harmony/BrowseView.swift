@@ -46,7 +46,7 @@ struct BrowseView: View {
         ) { folder in
             Button("Unlink Folder", role: .destructive) { store.unlinkFolder(folder.id) }
         } message: { _ in
-            Text("Its songs are removed from Harmony and from your playlists. The files stay in the folder.")
+            Text("Its songs leave Harmony, and the files stay in the folder. Link it again to bring them back.")
         }
     }
 

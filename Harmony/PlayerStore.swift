@@ -125,24 +125,33 @@ final class PlayerStore {
     static let replayGainKey = "replayGain"
     /// ReplayGain tags read from songs' files, for songs whose saved tags have none.
     private var replayGains: [String: ReplayGain] = [:]
+    /// Measures the songs that have no tags at all.
+    let loudness = LoudnessStore()
 
     private var replayGainMode: ReplayGainMode {
         UserDefaults.standard.string(forKey: Self.replayGainKey).flatMap(ReplayGainMode.init) ?? .off
     }
 
-    /// The song's volume, or nil when its file has to be read first.
+    /// The song's volume, or nil when its file has to be read or measured first.
     private func knownGain(of id: String) -> Float? {
         let mode = replayGainMode
         guard mode != .off else { return 1 }
-        if let saved = library?.track(id)?.metadata.map(ReplayGain.init), !saved.isEmpty {
-            return saved.scale(for: mode)
-        }
-        return replayGains[id]?.scale(for: mode)
+        guard let library, let track = library.track(id) else { return nil }
+        if let saved = track.metadata.map(ReplayGain.init), !saved.isEmpty { return saved.scale(for: mode) }
+        guard let tags = replayGains[id] else { return nil }
+        guard tags.isEmpty else { return tags.scale(for: mode) }
+        // Songs without an album only share its placeholder name.
+        let album =
+            mode == .album && !track.fields.album.isEmpty
+            ? library.index.tracks.filter { $0.song.albumId == track.song.albumId } : []
+        return loudness.gain(of: track, album: album)?.scale(for: mode)
     }
 
     private func gain(of id: String, url: URL) async -> Float {
         if let known = knownGain(of: id) { return known }
-        replayGains[id] = await LocalMetadataReader.replayGain(url)
+        if replayGains[id] == nil { replayGains[id] = await LocalMetadataReader.replayGain(url) }
+        if let known = knownGain(of: id) { return known }
+        if let track = library?.track(id) { await loudness.measure(track, url: url) }
         return knownGain(of: id) ?? 1
     }
 
@@ -152,9 +161,17 @@ final class PlayerStore {
         var lookahead = queue
         let next = lookahead.advance(automatic: true) ? lookahead.current?.id : nil
         for id in Set([loadedSongID, next].compactMap { $0 }) {
-            guard let url = try? library.fileURL(id), library.isOnDevice(url) else { continue }
-            Task { player.setGain(await gain(of: id, url: url), for: id) }
+            Task {
+                guard let url = await library.localURL(id) else { return }
+                player.setGain(await gain(of: id, url: url), for: id)
+            }
         }
+    }
+
+    /// Measures the library's songs in the background while ReplayGain is on.
+    func measureLoudness() {
+        guard let library, replayGainMode != .off else { return loudness.stop() }
+        loudness.measureAll(in: library, first: current?.albumId) { [weak self] in self?.refreshReplayGain() }
     }
     private var library: LocalMusicLibrary?
     private var clock: Timer?
@@ -726,11 +743,12 @@ final class PlayerStore {
         guard let loadedSongID, let song = current, loadedSongID == song.id, let library else { return }
         var lookahead = queue
         let following = error == nil && lookahead.advance(automatic: true) ? lookahead.current : nil
-        prefetch(after: lookahead, first: following)
         let fade = following.map { crossfade(from: song, to: $0) } ?? 0
         // Only a song already on the device is queued; reading one that isn't would wait for its
         // download. `prefetch` queues it once it arrives.
-        guard fade > 0, let following, let url = try? library.fileURL(following.id), library.isOnDevice(url) else {
+        let ready = fade > 0 ? following.flatMap { library.readyURL($0.id) } : nil
+        prefetch(after: lookahead, first: following, queuesFirst: fade > 0 && ready == nil)
+        guard let following, let url = ready else {
             player.setNext(id: nil, url: nil)
             return
         }
@@ -740,9 +758,9 @@ final class PlayerStore {
         if gain == nil { Task { player.setGain(await self.gain(of: following.id, url: url), for: following.id) } }
     }
 
-    /// Asks for the next three songs; `queue` is already at `first`. While `first` downloads,
-    /// checks back every couple of seconds and queues it for its crossfade once it's ready.
-    private func prefetch(after queue: PlaybackQueue, first: Song?) {
+    /// Asks for the next three songs; `queue` is already at `first`. With `queuesFirst`, it then waits
+    /// for `first` to download and queues it for its crossfade.
+    private func prefetch(after queue: PlaybackQueue, first: Song?, queuesFirst: Bool) {
         prefetching?.cancel()
         prefetching = nil
         guard let first, let library else { return }
@@ -751,15 +769,13 @@ final class PlayerStore {
         while ids.count < 3, lookahead.advance(automatic: true), let song = lookahead.current, !ids.contains(song.id) {
             ids.append(song.id)
         }
-        // Looking a song's file up asks iCloud for it.
-        let urls = ids.map { try? library.fileURL($0) }
-        guard let url = urls.first ?? nil, !library.isOnDevice(url) else { return }
-        prefetching = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                guard let self, !Task.isCancelled else { return }
-                if library.isOnDevice(url) { return self.refreshPreload() }
-            }
+        prefetching = Task { [weak self, ids] in
+            await library.requestDownloads(ids)
+            guard queuesFirst, !Task.isCancelled,
+                (try? await library.downloadedURL(first.id, timeout: .seconds(3600), checkingEvery: .seconds(2)))
+                    != nil, !Task.isCancelled
+            else { return }
+            self?.refreshPreload()
         }
     }
 
@@ -771,6 +787,8 @@ final class PlayerStore {
             // The queue changed under the player; start the song it expects instead.
             return next(automatic: true)
         }
+        // The last song's work. Before the queue moves on, which starts fetching the songs after this one.
+        cancelItemWork()
         playbackID = UUID()
         loadedSongID = id
         // Queues the song after this one.
@@ -779,7 +797,6 @@ final class PlayerStore {
         atEnd = false
         mediaArtwork = nil
         artworkRevision = nil
-        cancelItemWork()
         refreshTiming()
         syncPlaying()
         updateNowPlaying(force: true)

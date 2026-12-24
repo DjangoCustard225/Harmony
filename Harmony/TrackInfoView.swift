@@ -29,7 +29,7 @@ struct TrackInfoView: View {
                         field("Sample rate", metadata.sampleRate.map { "\($0) Hz" })
                         field("Channels", metadata.channels.map(String.init))
                         field("Bit depth", metadata.bitsPerSample.map { "\($0) bit" })
-                        field("ReplayGain", ReplayGain(metadata).song.map { String(format: "%+.1f dB", $0) })
+                        field("ReplayGain", replayGain(track, metadata))
                         field(
                             "File size",
                             metadata.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) })
@@ -51,6 +51,10 @@ struct TrackInfoView: View {
         .sheet(isPresented: $editing) {
             if let track { TrackEditView(track: track) }
         }
+    }
+    private func replayGain(_ track: LocalTrack, _ metadata: TrackMetadata) -> String? {
+        if let tag = ReplayGain(metadata).song { return String(format: "%+.1f dB", tag) }
+        return store.player.loudness.gain(of: track)?.song.map { String(format: "%+.1f dB (measured)", $0) }
     }
     @ViewBuilder private func field(_ label: String, _ value: String?) -> some View {
         if let value, !value.isEmpty {

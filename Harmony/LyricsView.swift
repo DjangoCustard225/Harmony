@@ -12,7 +12,10 @@ final class LyricsModel {
     var lyrics: StructuredLyrics? { versions.indices.contains(selection) ? versions[selection] : nil }
 
     func load(from store: AppStore) {
-        versions = store.player.current.flatMap { store.library?.lyrics(for: $0) } ?? []
+        let latest = store.player.current.flatMap { store.library?.lyrics(for: $0) } ?? []
+        // Changes elsewhere in the library leave open lyrics where they are.
+        guard latest != versions else { return }
+        versions = latest
         selection = 0
     }
 }

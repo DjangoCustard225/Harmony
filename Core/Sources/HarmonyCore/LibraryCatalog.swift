@@ -15,6 +15,7 @@ public struct LibraryCatalog: Sendable {
     public private(set) var songsByID: [String: Song] = [:]
     public private(set) var albumsByID: [String: Album] = [:]
     public private(set) var artistsByID: [String: Artist] = [:]
+    private var artistsByName: [String: Artist] = [:]
 
     public init() {}
 
@@ -25,6 +26,8 @@ public struct LibraryCatalog: Sendable {
         albumsByID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         artists = LocalLibraryIndex.artists(from: albums)
         artistsByID = Dictionary(artists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        artistsByName = Dictionary(
+            artists.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
         genres = Self.genres(of: albums)
         var added: [String: Date] = [:]
         for track in index.tracks {
@@ -35,6 +38,9 @@ public struct LibraryCatalog: Sendable {
         songsByID = Dictionary(index.tracks.map { ($0.id, $0.song) }, uniquingKeysWith: { first, _ in first })
         songs = sorted.value
     }
+
+    /// The artist with this name, in any case.
+    public func artist(named name: String) -> Artist? { artistsByName[name.lowercased()] }
 
     /// An album can have several genres, and the same one can be written in different cases.
     private static func genres(of albums: [Album]) -> [Genre] {

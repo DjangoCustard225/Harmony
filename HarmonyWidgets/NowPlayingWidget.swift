@@ -24,6 +24,7 @@ struct NowPlayingWidget: Widget {
 
 struct NowPlayingView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var mode
     let entry: ContentEntry
 
     var body: some View {
@@ -35,7 +36,14 @@ struct NowPlayingView: View {
             case .accessoryInline: Label("\(song.title) · \(song.artist)", systemImage: "music.note")
             case .systemMedium: medium(song, cover)
             case .systemLarge: large(song, cover)
-            default: small(song, cover)
+            default:
+                if mode == .accented {
+                    GlassSmall(cover: cover, title: song.title, subtitle: song.artist) {
+                        PlayButton(isPlaying: song.isPlaying, size: 40)
+                    }
+                } else {
+                    small(song, cover)
+                }
             }
         } else {
             switch family {
@@ -209,15 +217,18 @@ private struct PlaybackBar: View {
 }
 
 private struct PlayButton: View {
+    @Environment(\.widgetRenderingMode) private var mode
     let isPlaying: Bool
     let size: CGFloat
 
     var body: some View {
+        // Black turns white on clear and tinted Home Screens, so there the symbol sits on a faint circle.
+        let glass = mode == .accented
         Button(intent: TogglePlaybackIntent()) {
             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(.black)
+                .font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(glass ? .white : .black)
                 .offset(x: isPlaying ? 0 : size * 0.03)
-                .frame(width: size, height: size).background(.white, in: Circle())
+                .frame(width: size, height: size).background(.white.opacity(glass ? 0.22 : 1), in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

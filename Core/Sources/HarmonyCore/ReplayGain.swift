@@ -12,7 +12,7 @@ public enum ReplayGainMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// How much louder or quieter a song should play to match others, from its ReplayGain tags.
+/// How much louder or quieter a song should play to match others, from its ReplayGain tags or `Loudness`.
 public struct ReplayGain: Equatable, Sendable {
     /// Decibels to add.
     public var song: Double?

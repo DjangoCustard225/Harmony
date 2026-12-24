@@ -114,10 +114,12 @@ private struct QueueList: UIViewRepresentable {
         private var songs: [Row: Song] = [:]
         private var filled = false
         private var source: UICollectionViewDiffableDataSource<Int, Row>?
+        private weak var view: UICollectionView?
 
         init(_ parent: QueueList) { self.parent = parent }
 
         func connect(_ view: UICollectionView) {
+            self.view = view
             let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Row> { [weak self] cell, _, row in
                 self?.configure(cell, for: row)
             }
@@ -167,10 +169,25 @@ private struct QueueList: UIViewRepresentable {
             snapshot.appendSections([0])
             snapshot.appendItems(rows)
             snapshot.reconfigureItems(changed)
-            source.apply(
-                snapshot,
-                animatingDifferences: animated && !current.itemIdentifiers.isEmpty
-                    && !UIAccessibility.isReduceMotionEnabled)
+            let animates =
+                animated && !current.itemIdentifiers.isEmpty && !UIAccessibility.isReduceMotionEnabled
+            guard Self.reorders(current.itemIdentifiers, into: rows) else {
+                return source.apply(snapshot, animatingDifferences: animates)
+            }
+            guard animates, let view else { return source.applySnapshotUsingReloadData(snapshot) }
+            UIView.transition(with: view, duration: 0.25, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                source.applySnapshotUsingReloadData(snapshot)
+            }
+        }
+
+        /// Whether much of a long queue changes places, as when it's shuffled. Working out and animating
+        /// thousands of moves would hold up the player for a second, so such a queue fades over instead.
+        private static func reorders(_ old: [Row], into new: [Row]) -> Bool {
+            let shorter = min(old.count, new.count)
+            guard shorter > 300 else { return false }
+            let start = zip(old, new).prefix { $0 == $1 }.count
+            let end = zip(old.reversed(), new.reversed()).prefix { $0 == $1 }.count
+            return start + end < shorter - 100
         }
 
         func remove(at item: Int) { parent.store.player.removeFromUpNext(at: parent.firstIndex + item) }

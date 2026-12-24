@@ -28,7 +28,8 @@ public enum EmbeddedLyrics {
                 remainder = remainder[remainder.index(after: end)...]
             }
             if !starts.isEmpty {
-                for start in starts { lines.append(LyricLine(start: start, value: String(remainder))) }
+                let text = withoutWordTimes(remainder)
+                for start in starts { lines.append(LyricLine(start: start, value: text)) }
             } else if !header {
                 plain.append(LyricLine(value: row))
             }
@@ -42,6 +43,22 @@ public enum EmbeddedLyrics {
             return StructuredLyrics(synced: true, offset: offset, line: sorted)
         }
         return StructuredLyrics(line: plain)
+    }
+    /// Leaves out the times some files give each word, as in "<00:12.00> Hello <00:12.50> world".
+    private static func withoutWordTimes(_ line: Substring) -> String {
+        var result = ""
+        var rest = line
+        while let open = rest.firstIndex(of: "<"), let close = rest[open...].firstIndex(of: ">") {
+            result += rest[..<open]
+            let tag = rest[open...close]
+            rest = rest[rest.index(after: close)...]
+            if timestamp(String(tag.dropFirst().dropLast())) == nil {
+                result += tag
+            } else if result.last?.isWhitespace != false {
+                rest = rest.drop(while: \.isWhitespace)
+            }
+        }
+        return result + rest
     }
     private static func timestamp(_ text: String) -> Double? {
         let parts = text.split(separator: ":", omittingEmptySubsequences: false)

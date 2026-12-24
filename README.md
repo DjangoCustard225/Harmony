@@ -33,7 +33,7 @@ Harmony keeps your music on your device. Import audio files, browse your library
 - Browse by genre, and see each artist's albums, singles and most popular songs.
 - Read embedded tags and synced or plain lyrics.
 - Crossfade between songs, with an adjustable length.
-- Even out the volume between songs with ReplayGain tags.
+- Even out the volume between songs or albums with ReplayGain, with or without tags.
 - Add Home Screen and Lock Screen widgets.
 - Play from CarPlay.
 - Use it on iPhone and iPad, with a sidebar, a two-pane player and keyboard shortcuts on larger screens.

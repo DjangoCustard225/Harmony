@@ -29,14 +29,34 @@ final class LocalLibraryTests: XCTestCase {
         let b = LocalTrack(id: "b", filename: "b.mp3", title: "Song", artist: "Band", album: "One")
         let c = LocalTrack(id: "c", filename: "c.mp3", title: "Song", artist: "Band", album: "One")
         var library = LocalLibraryIndex(tracks: [a, b, c])
-        library.setFingerprint(matching, for: "a")
-        library.setFingerprint(matching, for: "b")
-        library.setFingerprint(otherSize, for: "c")
+        library.setFingerprints(["a": matching, "b": matching, "c": otherSize])
         let restored = try JSONDecoder().decode(LocalLibraryIndex.self, from: JSONEncoder().encode(library))
         XCTAssertEqual(restored.duplicateGroups.map { $0.map(\.id) }, [["a", "b"]])
         XCTAssertEqual(restored.tracks.first?.fingerprint, matching)
-        library.setFingerprint(nil, for: "b")
+        library.setFingerprints(["b": nil])
         XCTAssertTrue(library.duplicateGroups.isEmpty)
+        XCTAssertEqual(library.tracks.first?.fingerprint, matching)
+    }
+
+    func testLookupFindsTracksAndFollowsAppendedOnes() {
+        func track(_ id: String, _ hash: String?) -> LocalTrack {
+            LocalTrack(
+                id: id, filename: "\(id).mp3", title: id, artist: nil, album: nil,
+                fingerprint: hash.map { FileFingerprint(sha256: $0, size: 1, modified: .distantPast) })
+        }
+        let contents = { FileFingerprint(sha256: $0, size: 1, modified: Date()) }
+        var library = LocalLibraryIndex(tracks: [track("a", "one"), track("b", nil), track("c", "one")])
+        var lookup = TrackLookup(library)
+        XCTAssertEqual(lookup.track("b", in: library)?.id, "b")
+        XCTAssertEqual(lookup.track(matching: contents("one"), in: library)?.id, "a")
+        XCTAssertNil(lookup.track("d", in: library))
+
+        library.append(track("d", "two"))
+        XCTAssertNotEqual(lookup.version, library.tracksVersion)
+        lookup.appended(in: library)
+        XCTAssertEqual(lookup.version, library.tracksVersion)
+        XCTAssertEqual(lookup.track("d", in: library)?.id, "d")
+        XCTAssertEqual(lookup.track(matching: contents("two"), in: library)?.id, "d")
     }
     func testDuplicateGroupsKeepOldestCopyFirstAndBreakTiesByID() {
         let fingerprint = FileFingerprint(sha256: "identical", size: 123, modified: Date(timeIntervalSince1970: 10))

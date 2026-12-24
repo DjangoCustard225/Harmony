@@ -91,4 +91,15 @@ final class LibraryCatalogTests: XCTestCase {
         let reversed = LibraryCatalog(index: index, songOrder: .title, reversed: true)
         XCTAssertEqual(reversed.songs.map(\.title), ["Zeta", "Middle", "Alpha"])
     }
+
+    func testArtistsAreFoundByNameInAnyCase() {
+        let index = LocalLibraryIndex(tracks: [
+            LocalTrack(filename: "a.mp3", title: "A", artist: "Björk", album: "One"),
+            LocalTrack(filename: "b.mp3", title: "B", artist: "The Band", album: "Two"),
+        ])
+        let catalog = LibraryCatalog(index: index, songOrder: .title, reversed: false)
+        XCTAssertEqual(catalog.artist(named: "BJÖRK")?.name, "Björk")
+        XCTAssertEqual(catalog.artist(named: "the band")?.name, "The Band")
+        XCTAssertNil(catalog.artist(named: "Band"))
+    }
 }

@@ -178,6 +178,7 @@ final class AppStore {
         let task = launching ?? Task { await catchUp() }
         launching = task
         await task.value
+        if !launched { player.measureLoudness() }
         launched = true
     }
     /// Picks up files added to linked folders while Harmony wasn't in use, for example in iCloud Drive.
@@ -188,7 +189,10 @@ final class AppStore {
         guard launched else { return await launch() }
         await rescanLinkedFolders()
         // iOS may have removed downloaded songs to free up space while away.
-        if wasAway { watchDownloads() }
+        if wasAway {
+            watchDownloads()
+            player.measureLoudness()
+        }
     }
     private func catchUp() async {
         await waitUntilLoaded()
@@ -220,12 +224,12 @@ final class AppStore {
     func refreshLibraryFromDisk() async {
         await waitUntilLoaded()
         guard !libraryBusy, let library else { return }
-        await library.openLinkedFolders()
         refreshingLibrary = true
+        importProgress = "Finding music…"
         defer { refreshingLibrary = false; importProgress = ""; Task { await processImports() } }
+        await library.openLinkedFolders()
         var missing: [LocalTrack] = []
         do {
-            importProgress = "Finding music…"
             // Songs deleted from the folder in Files would otherwise only fail when played.
             missing = try await library.removeMissingFiles()
             player.removeFromQueue(Set(missing.map(\.id)))
@@ -302,13 +306,14 @@ final class AppStore {
         await refreshLibrary()
         if refreshPlayerMetadata { player.refreshMetadata(Array(catalog.songsByID.values)) }
         sessionID = UUID()
+        if launched { player.measureLoudness() }
     }
     /// The album with this ID as the library has it now, with its songs in disc and track order.
     func album(_ id: String?) -> Album? { id.flatMap { catalog.albumsByID[$0] } }
     func artist(_ id: String?) -> Artist? { id.flatMap { catalog.artistsByID[$0] } }
     /// The page for a song's artist: the library artist with that name, or else the album's artist.
     func artistPage(for song: Song) -> Artist? {
-        artists.first { $0.name.localizedCaseInsensitiveCompare(song.artistName) == .orderedSame }
+        catalog.artist(named: song.artistName)
             ?? artist(song.artistId)
             ?? song.artistId.map { Artist(id: $0, name: song.albumArtist ?? song.artistName) }
     }
@@ -455,7 +460,13 @@ final class AppStore {
         await waitUntilLoaded()
         guard !libraryBusy, !pendingImports.isEmpty, let library else { return }
         importing = true
-        defer { importing = false; importShowsProgress = false; importProgress = "" }
+        defer {
+            importing = false
+            importShowsProgress = false
+            importProgress = ""
+            // More may have been asked for while the pages were updated.
+            if !pendingImports.isEmpty { Task { await processImports() } }
+        }
         var summary = ImportSummary()
         var requested = false
         var emptyMessage = "No songs were selected."

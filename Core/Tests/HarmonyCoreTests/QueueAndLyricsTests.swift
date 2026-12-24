@@ -209,4 +209,11 @@ final class QueueAndLyricsTests: XCTestCase {
             [Song].self,
             from: Data(#"[{"id":"1","title":"One"},{"id":"2","title":"Two"},{"id":"3","title":"Three"}]"#.utf8))
     }
+
+    func testWordTimesAreLeftOutOfSyncedLines() {
+        let lyrics = EmbeddedLyrics.parse(
+            "[00:12.00]<00:12.00> Hello <00:12.50> world <00:13.00>\n[00:14.00]<00:14.00>Good<00:14.20>bye <3 you>")
+        XCTAssertTrue(lyrics.synced)
+        XCTAssertEqual(lyrics.cues.compactMap(\.text), ["Hello world", "Goodbye <3 you>"])
+    }
 }

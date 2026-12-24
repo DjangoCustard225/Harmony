@@ -231,11 +231,15 @@ public struct LocalLibraryIndex: Codable, Sendable {
     public mutating func replace(_ updated: [LocalTrack]) {
         let byID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         guard !byID.isEmpty else { return }
-        tracks = tracks.map { byID[$0.id] ?? $0 }
+        for position in tracks.indices {
+            if let track = byID[tracks[position].id] { tracks[position] = track }
+        }
     }
-    public mutating func setFingerprint(_ fingerprint: FileFingerprint?, for id: String) {
-        guard let position = tracks.firstIndex(where: { $0.id == id }) else { return }
-        tracks[position].setFingerprint(fingerprint)
+    /// Records what songs' files hold now, by ID; nil for a file that couldn't be read.
+    public mutating func setFingerprints(_ fingerprints: [String: FileFingerprint?]) {
+        for position in tracks.indices {
+            if let fingerprint = fingerprints[tracks[position].id] { tracks[position].setFingerprint(fingerprint) }
+        }
     }
     public var duplicateGroups: [[LocalTrack]] {
         let checked = tracks.filter { $0.fingerprint != nil }
@@ -305,6 +309,41 @@ public struct LocalLibraryIndex: Codable, Sendable {
                 id: id, name: albums[0].artistName, coverArt: albums.compactMap(\.coverArt).first,
                 album: albums)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
+
+/// Finds an index's tracks by ID or by contents, without searching through all of them.
+public struct TrackLookup: Sendable {
+    /// The `tracksVersion` it was made for; it's out of date for any other.
+    public private(set) var version: UUID
+    private var positions: [String: Int] = [:]
+    private var contents: [String: Int] = [:]
+
+    public init(_ index: LocalLibraryIndex) {
+        version = index.tracksVersion
+        positions.reserveCapacity(index.tracks.count)
+        contents.reserveCapacity(index.tracks.count)
+        for position in index.tracks.indices { add(index.tracks[position], at: position) }
+    }
+
+    /// Catches up with one track added at the end, which is far quicker than starting over.
+    public mutating func appended(in index: LocalLibraryIndex) {
+        guard let track = index.tracks.last else { return }
+        add(track, at: index.tracks.count - 1)
+        version = index.tracksVersion
+    }
+
+    /// The first of several tracks with the same ID or contents counts.
+    private mutating func add(_ track: LocalTrack, at position: Int) {
+        if positions[track.id] == nil { positions[track.id] = position }
+        if let hash = track.fingerprint?.sha256, contents[hash] == nil { contents[hash] = position }
+    }
+
+    public func track(_ id: String, in index: LocalLibraryIndex) -> LocalTrack? {
+        positions[id].map { index.tracks[$0] }
+    }
+    public func track(matching fingerprint: FileFingerprint, in index: LocalLibraryIndex) -> LocalTrack? {
+        contents[fingerprint.sha256].map { index.tracks[$0] }
     }
 }
 

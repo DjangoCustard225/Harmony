@@ -13,6 +13,8 @@ enum LibraryLocations {
     static let favorites = data.appendingPathComponent("Favorites.json")
     /// The queue when Harmony was last used, which comes back at the next launch.
     static let queue = data.appendingPathComponent("Queue.json")
+    /// How loud each song is, for ReplayGain.
+    static let loudness = data.appendingPathComponent("Loudness.json")
     /// Covers saved from songs' tags, one file per song.
     static let artwork = data.appendingPathComponent("Artwork", isDirectory: true)
 

@@ -57,9 +57,6 @@ struct NowPlayingView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .contentShape(Rectangle())
-        .onChange(of: store.sessionID) { _, _ in
-            panel = nil
-        }
         .onChange(of: store.playerPanelRequest, initial: true) { _, request in
             guard let request else { return }
             store.playerPanelRequest = nil

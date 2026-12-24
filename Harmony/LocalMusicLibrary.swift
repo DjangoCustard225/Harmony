@@ -93,17 +93,19 @@ final class LocalMusicLibrary {
     /// Linked folders by ID, with security-scoped access held for as long as the app runs.
     private var folderURLs: [String: URL] = [:]
     private(set) var index: LocalLibraryIndex {
-        // Folder changes, such as a rescan's time, leave the songs' lookup table as it is.
-        didSet { if index.tracksVersion != oldValue.tracksVersion { trackCache = nil } }
+        // Folder changes, such as a rescan's time, leave the songs' lookup table as it is. Asking for
+        // `oldValue` here would copy the whole library each time a song is added.
+        didSet { if index.tracksVersion != savedLookup?.version { savedLookup = nil } }
     }
-    private var trackCache: [String: LocalTrack]?
-    /// The track for `id`. Looked up per cover and per play, so it's indexed once per change.
-    func track(_ id: String) -> LocalTrack? {
-        if let trackCache { return trackCache[id] }
-        let value = Dictionary(index.tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        trackCache = value
-        return value[id]
+    private var savedLookup: TrackLookup?
+    /// Songs are looked up per cover, per play and per import, so the table is made once per change.
+    private var lookup: TrackLookup {
+        if let savedLookup { return savedLookup }
+        let value = TrackLookup(index)
+        savedLookup = value
+        return value
     }
+    func track(_ id: String) -> LocalTrack? { lookup.track(id, in: index) }
     /// Artwork content hashes by song ID, so identical covers saved per song compare equal.
     private var artworkKeys: [String: String] = [:]
 
@@ -143,6 +145,10 @@ final class LocalMusicLibrary {
     /// Updates the index and writes it off the main thread.
     private func save(_ value: LocalLibraryIndex, _ timing: SaveTiming = .now) {
         index = value
+        save(timing)
+    }
+    /// Writes the index after it was changed in place, which spares copying it for a single song.
+    private func save(_ timing: SaveTiming) {
         unsaved = true
         switch timing {
         case .now: write()
@@ -334,7 +340,10 @@ final class LocalMusicLibrary {
         var result = FolderSyncResult()
         result.failures = warnings
         result.downloading = downloading
-        let changes = LinkedFolderChanges(folderID: id, scanned: paths, index: index)
+        let current = index
+        let changes = await Task.detached(priority: .userInitiated) {
+            LinkedFolderChanges(folderID: id, scanned: paths, index: current)
+        }.value
         var missing = changes.missing
         var skipped: [String] = []
         let known = knownContents
@@ -347,9 +356,8 @@ final class LocalMusicLibrary {
                 let prepared = try prepared.get()
                 if let source = LinkedFolderChanges.moveSource(for: prepared.fingerprint, among: missing) {
                     missing.removeAll { $0.id == source.id }
-                    var updated = index
-                    updated.replace([source.moved(to: path)])
-                    save(updated, .batched)
+                    index.replace([source.moved(to: path)])
+                    save(.batched)
                     result.moved += 1
                     return
                 }
@@ -489,9 +497,13 @@ final class LocalMusicLibrary {
             metadata: metadata, originalFilename: originalFilename, metadataVersion: LocalMetadataReader.version,
             fingerprint: prepared.fingerprint, folderID: folderID
         )
-        var updated = index
-        updated.append(entry)
-        save(updated, .batched)
+        var table = lookup
+        // Held only here, so it's changed in place too.
+        savedLookup = nil
+        index.append(entry)
+        table.appended(in: index)
+        savedLookup = table
+        save(.batched)
         return .added
     }
 
@@ -548,7 +560,7 @@ final class LocalMusicLibrary {
     }
 
     private func track(matching fingerprint: FileFingerprint) -> LocalTrack? {
-        index.tracks.first { $0.fingerprint?.size == fingerprint.size && $0.fingerprint?.sha256 == fingerprint.sha256 }
+        lookup.track(matching: fingerprint, in: index)
     }
 
     func filesForRefresh() async throws -> MusicFolderScan {
@@ -628,7 +640,7 @@ final class LocalMusicLibrary {
         }.value
         progress?(total - due.count, total)
         var failures: [String] = []
-        var changes: [(id: String, fingerprint: FileFingerprint?)] = []
+        var changes: [String: FileFingerprint?] = [:]
         await Self.inOrder(due) {
             try await Self.fingerprint($0.url, cached: $0.track.fingerprint)
         } each: { position, result in
@@ -637,12 +649,12 @@ final class LocalMusicLibrary {
             do { fingerprint = try result.get() } catch {
                 failures.append("\(track.originalFilename ?? track.filename): \(error.localizedDescription)")
             }
-            if fingerprint != track.fingerprint { changes.append((track.id, fingerprint)) }
+            if fingerprint != track.fingerprint { changes.updateValue(fingerprint, forKey: track.id) }
             progress?(total - due.count + position + 1, total)
         }
         if !changes.isEmpty {
             var updated = index
-            for change in changes { updated.setFingerprint(change.fingerprint, for: change.id) }
+            updated.setFingerprints(changes)
             save(updated)
         }
         return failures
@@ -772,63 +784,80 @@ final class LocalMusicLibrary {
     func remove(_ id: String) throws {
         guard let track = track(id) else { return }
         if track.folderID != nil {
-            var updated = index
-            updated.hide(id)
-            save(updated)
-            deleteArtwork(of: [track])
-            return
-        }
-        let previous = index
-        var updated = index
-        updated.remove(id)
-        save(updated)
-        let file = root.appendingPathComponent(track.filename)
-        do {
+            index.hide(id)
+        } else {
+            // A file that can't be deleted keeps its song.
+            let file = root.appendingPathComponent(track.filename)
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
-        } catch {
-            save(previous)
-            throw error
+            index.remove(id)
         }
-        if let art = track.artworkFilename { try? FileManager.default.removeItem(at: artworkFile(art)) }
+        save(.now)
+        deleteArtwork(of: [track])
     }
-    func fileURL(_ id: String) throws -> URL {
-        guard let track = track(id) else { throw LocalLibraryError.missing }
-        guard let url = url(for: track) else {
-            throw LocalLibraryError.folderUnavailable(track.folderID.flatMap(index.folder)?.name ?? "Linked folder")
-        }
-        if track.folderID != nil {
-            // Ask iCloud for songs that aren't on the device. Current files are left alone, and
-            // reading a dataless file downloads it on demand.
+    /// Where a song's file should be. Asking about a linked one can wait on iCloud, so it's passed to
+    /// other threads to look for.
+    private struct SongFile: Sendable {
+        let url: URL
+        let title: String
+        /// Its linked folder's name; nil for Harmony's own copies.
+        let folder: String?
+
+        /// Checks that the file is there, and asks iCloud for one that isn't on the device. Current files
+        /// are left alone, and reading a dataless file downloads it on demand.
+        func find() throws -> URL {
+            let exists = { FileManager.default.fileExists(atPath: $0) }
+            guard let folder else {
+                guard exists(url.path) else { throw LocalLibraryError.missing }
+                return url
+            }
             let status = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
                 .ubiquitousItemDownloadingStatus
             if let status, status != .current { try? FileManager.default.startDownloadingUbiquitousItem(at: url) }
-            if !FileManager.default.fileExists(atPath: url.path) {
-                let placeholder = url.deletingLastPathComponent().appendingPathComponent(
-                    ".\(url.lastPathComponent).icloud")
-                if FileManager.default.fileExists(atPath: placeholder.path) {
-                    throw LocalLibraryError.downloading(track.song.title)
-                }
-                throw LocalLibraryError.missingFromFolder(index.folder(track.folderID ?? "")?.name ?? "its folder")
-            }
+            guard !exists(url.path) else { return url }
+            let placeholder = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
+            throw exists(placeholder.path)
+                ? LocalLibraryError.downloading(title) : LocalLibraryError.missingFromFolder(folder)
         }
-        guard FileManager.default.fileExists(atPath: url.path) else { throw LocalLibraryError.missing }
+
+        /// Whether it's on the device. iCloud songs may still need downloading; reading one before then
+        /// makes the reader wait for the whole download.
+        var isOnDevice: Bool {
+            var url = url
+            url.removeAllCachedResourceValues()
+            let status = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+                .ubiquitousItemDownloadingStatus
+            return status != .notDownloaded && FileManager.default.fileExists(atPath: url.path)
+        }
+    }
+    private func file(of id: String) throws -> SongFile {
+        guard let track = track(id) else { throw LocalLibraryError.missing }
+        let folder = track.folderID.map { index.folder($0)?.name ?? "Linked folder" }
+        guard let url = url(for: track) else { throw LocalLibraryError.folderUnavailable(folder ?? "Harmony") }
+        return SongFile(url: url, title: track.song.title, folder: folder)
+    }
+
+    /// The song's file if it can be read right away; nil when it's missing or still in iCloud.
+    func readyURL(_ id: String) -> URL? {
+        guard let file = try? file(of: id), let url = try? file.find(), file.isOnDevice, !isSimulatingDownload(of: url)
+        else { return nil }
         return url
     }
-    /// Whether a song's file is on the device. iCloud songs may still need downloading; reading
-    /// one before then makes the reader wait for the whole download.
-    func isOnDevice(_ url: URL) -> Bool {
+
+    /// As `readyURL`, but looks off the main thread and never asks iCloud for the song.
+    func localURL(_ id: String) async -> URL? {
+        guard let file = try? file(of: id) else { return nil }
+        return await Self.waiting { file.isOnDevice } ? file.url : nil
+    }
+
+    private func isSimulatingDownload(of url: URL) -> Bool {
         #if DEBUG
-            if let delay = Self.simulatedDownloadDelay {
-                let asked = simulatedDownloads[url] ?? Date()
-                simulatedDownloads[url] = asked
-                if Date().timeIntervalSince(asked) < delay { return false }
-            }
+            guard let delay = Self.simulatedDownloadDelay else { return false }
+            let asked = simulatedDownloads[url] ?? Date()
+            simulatedDownloads[url] = asked
+            return Date().timeIntervalSince(asked) < delay
+        #else
+            return false
         #endif
-        var url = url
-        url.removeAllCachedResourceValues()
-        let status = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
-            .ubiquitousItemDownloadingStatus
-        return status != .notDownloaded && FileManager.default.fileExists(atPath: url.path)
     }
 
     #if DEBUG
@@ -843,18 +872,29 @@ final class LocalMusicLibrary {
 
     /// The song's file once it's on the device. A song iCloud hasn't downloaded is asked for and
     /// waited on without blocking, for up to `timeout`.
-    func downloadedURL(_ id: String, timeout: Duration = .seconds(20)) async throws -> URL {
+    func downloadedURL(
+        _ id: String, timeout: Duration = .seconds(20), checkingEvery interval: Duration = .milliseconds(500)
+    ) async throws -> URL {
         let deadline = ContinuousClock.now + timeout
         while true {
+            let file = try file(of: id)
+            let found = await Self.waiting { Result { (url: try file.find(), ready: file.isOnDevice) } }
             do {
-                let url = try fileURL(id)
-                if isOnDevice(url) { return url }
+                let (url, ready) = try found.get()
+                if ready, !isSimulatingDownload(of: url) { return url }
             } catch LocalLibraryError.downloading {}
             guard ContinuousClock.now < deadline else {
-                throw LocalLibraryError.notDownloaded(track(id)?.song.title ?? "This song")
+                throw LocalLibraryError.notDownloaded(file.title)
             }
-            try await Task.sleep(for: .milliseconds(500))
+            try await Task.sleep(for: interval)
         }
+    }
+
+    /// Asks iCloud for songs that will play soon, without waiting for them.
+    func requestDownloads(_ ids: [String]) async {
+        let files = ids.compactMap { try? file(of: $0) }.filter { $0.folder != nil }
+        guard !files.isEmpty else { return }
+        await Self.waiting { for file in files { _ = try? file.find() } }
     }
 
     /// Asks iCloud for a linked folder's songs that aren't on the device, such as ones iOS removed
@@ -866,7 +906,8 @@ final class LocalMusicLibrary {
         #if DEBUG
             if Self.simulatedDownloadDelay != nil {
                 let files = index.tracks(inFolder: id).filter { songs?.contains($0.id) ?? true }
-                return Set(files.filter { !isOnDevice(directory.appendingPathComponent($0.filename)) }.map(\.id))
+                return Set(
+                    files.filter { isSimulatingDownload(of: directory.appendingPathComponent($0.filename)) }.map(\.id))
             }
         #endif
         return await Task.detached(priority: .utility) {

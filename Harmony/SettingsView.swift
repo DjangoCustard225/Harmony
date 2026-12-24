@@ -7,13 +7,17 @@ struct SettingsView: View {
 
     var body: some View {
         List {
-            Section("Playback") {
+            Section {
                 NavigationLink {
                     PlaybackSettings()
                 } label: {
                     Label("Crossfade", systemImage: "play.circle")
                 }
                 ReplayGainPicker()
+            } header: {
+                Text("Playback")
+            } footer: {
+                ReplayGainNote()
             }
             .listRowBackground(theme.surface)
             AppearanceSettings()
@@ -39,7 +43,7 @@ private struct AppearanceSettings: View {
     }
 }
 
-/// Evens out the volume between songs that have ReplayGain tags.
+/// Evens out the volume between songs, by their ReplayGain tags or how loud Harmony measures them to be.
 private struct ReplayGainPicker: View {
     @Environment(AppStore.self) private var store
     @AppStorage(PlayerStore.replayGainKey) private var mode = ReplayGainMode.off
@@ -51,7 +55,23 @@ private struct ReplayGainPicker: View {
             Label("ReplayGain", systemImage: "speaker.wave.2")
         }
         .pickerStyle(.menu)
-        .onChange(of: mode) { store.player.refreshReplayGain() }
+        .onChange(of: mode) {
+            store.player.refreshReplayGain()
+            store.player.measureLoudness()
+        }
+    }
+}
+
+private struct ReplayGainNote: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage(PlayerStore.replayGainKey) private var mode = ReplayGainMode.off
+
+    var body: some View {
+        if mode != .off, let progress = store.player.loudness.progress {
+            Text("Measuring how loud your songs are: \(progress.done) of \(progress.total)").monospacedDigit()
+        } else {
+            Text("ReplayGain plays every song, or every album, about equally loud.")
+        }
     }
 }
 

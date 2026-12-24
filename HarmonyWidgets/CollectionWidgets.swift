@@ -33,6 +33,7 @@ struct FavoritesWidget: Widget {
 /// Covers that open their page: one filling the small widget, a row of three, or two rows of three or six.
 private struct CollectionView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var mode
     let entry: ContentEntry
     let items: [WidgetContent.Item]
     let title: String
@@ -54,8 +55,20 @@ private struct CollectionView: View {
         }
     }
 
-    private func small(_ item: WidgetContent.Item) -> some View {
-        Cover(image: entry.image(item.cover), name: item.title)
+    @ViewBuilder private func small(_ item: WidgetContent.Item) -> some View {
+        let cover = Cover(image: entry.image(item.cover), name: item.title)
+        if mode == .accented {
+            GlassSmall(cover: cover, title: item.title, subtitle: item.subtitle ?? " ") {
+                Image(systemName: symbol + ".fill").font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.9)).accessibilityLabel(title)
+            }
+        } else {
+            filled(item, cover)
+        }
+    }
+
+    private func filled(_ item: WidgetContent.Item, _ cover: Cover) -> some View {
+        cover
             .overlay {
                 LinearGradient(
                     stops: [
