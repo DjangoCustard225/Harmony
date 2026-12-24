@@ -11,19 +11,29 @@ struct ArtistDetailView: View {
     @State private var showingInfo = false
     @State private var infoLoading = true
     @State private var chartsLoading = true
-    /// Sorted off the main thread, since albums the artist only appears on are found song by song.
-    @State private var sorted: Discography?
+    @State private var catalog: Catalog?
+
+    /// What the page lists, gathered off the main thread: albums the artist only appears on are found
+    /// song by song, and rankings are matched to the library by name.
+    private struct Catalog: Sendable {
+        let shelves: Discography
+        /// Whether a ranking was there to match.
+        let ranked: Bool
+        let topSongs: [Song]
+        let related: [Artist]
+    }
 
     /// The artist's own albums show with the page's first frame.
     private var shelves: Discography {
-        sorted ?? Discography(of: artist, in: store.albums.filter { $0.artistId == artist.id })
+        catalog?.shelves ?? Discography(of: artist, in: store.albums.filter { $0.artistId == artist.id })
     }
     private var charts: ArtistCharts? { fetchesInfo ? store.artistProfiles.cachedCharts(artist) : nil }
 
     var body: some View {
         let shelves = shelves, charts = charts
-        let topSongs = charts?.songs(in: shelves.songs) ?? []
-        let related = (charts?.similar(in: store.artists) ?? []).filter { $0.id != artist.id }
+        let ranked = catalog.flatMap { $0.ranked == (charts != nil) ? $0 : nil }
+        let topSongs = ranked?.topSongs ?? charts?.songs(in: shelves.songs) ?? []
+        let related = ranked?.related ?? []
         let loading = fetchesInfo && chartsLoading && charts == nil
         ArtworkPage(cover: .artist(artist)) { alignment in
             header(alignment, topSongs: topSongs, shelves: shelves)
@@ -70,9 +80,9 @@ struct ArtistDetailView: View {
                     ("Genres", Set(shelves.own.compactMap(\.genre)).sorted().joined(separator: ", ")),
                 ])
         }
-        .task(id: "\(store.sessionID):\(artist.id)") {
-            let value = await Self.discography(of: artist, in: store.albums)
-            if !Task.isCancelled { sorted = value }
+        .task(id: "\(store.sessionID):\(artist.id):\(charts != nil)") {
+            let value = await Self.catalog(of: artist, albums: store.albums, artists: store.artists, charts: charts)
+            if !Task.isCancelled { catalog = value }
         }
         .task(id: "\(artist.id):\(fetchesInfo)") {
             guard fetchesInfo else { return }
@@ -82,8 +92,13 @@ struct ArtistDetailView: View {
         }
     }
 
-    @concurrent private static func discography(of artist: Artist, in albums: [Album]) async -> Discography {
-        Discography(of: artist, in: albums)
+    @concurrent private static func catalog(
+        of artist: Artist, albums: [Album], artists: [Artist], charts: ArtistCharts?
+    ) async -> Catalog {
+        let shelves = Discography(of: artist, in: albums)
+        return Catalog(
+            shelves: shelves, ranked: charts != nil, topSongs: charts?.songs(in: shelves.songs) ?? [],
+            related: charts?.similar(in: artists).filter { $0.id != artist.id } ?? [])
     }
 
     // MARK: Heading

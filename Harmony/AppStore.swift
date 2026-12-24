@@ -231,7 +231,7 @@ final class AppStore {
             player.removeFromQueue(Set(missing.map(\.id)))
             syncPlaylists { $0.removeSongs(Set(missing.map(\.id))) }
             let scan = try await library.filesForRefresh()
-            var summary = await importBatch(library.unindexedFiles(scan.files), into: library)
+            var summary = await importBatch(await library.unindexedFiles(scan.files), into: library)
             summary.missing += missing.count
             summary.failures.insert(contentsOf: scan.warnings, at: 0)
             for folder in library.index.folders {
@@ -712,7 +712,8 @@ final class AppStore {
                 self.duplicateProgress = "Rechecking \(checked) of \(total) songs"
             }
             // "Remove all" only touches identical files; similar ones need the user's choice.
-            let currentGroups = library.index.duplicateGroups + (ids == nil ? [] : library.index.similarGroups)
+            await findDuplicates(in: library)
+            let currentGroups = duplicateGroups + (ids == nil ? [] : similarGroups)
             var removed = 0
             var removedBytes: Int64 = 0
             for group in currentGroups {

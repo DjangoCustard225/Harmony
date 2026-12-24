@@ -117,7 +117,7 @@ struct LatestRelease: View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         AlbumLink(album: album) {
             HStack(spacing: 12) {
-                ArtworkView(id: album.coverArt, cornerRadius: 8).frame(width: 96, height: 96)
+                ArtworkView(id: album.coverArt, size: 300, cornerRadius: 8).frame(width: 96, height: 96)
                 VStack(alignment: .leading, spacing: 1) {
                     if let date = album.released?.text {
                         Text(date).font(.footnote).foregroundStyle(theme.secondary)

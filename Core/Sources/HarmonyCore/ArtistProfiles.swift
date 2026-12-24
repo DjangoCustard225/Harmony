@@ -15,6 +15,8 @@ public struct ArtistProfile: Codable, Sendable {
     public var biographyCredit: ArtistProfileCredit?
     public var photoURL: URL?
     public var photoCredit: ArtistProfileCredit?
+    /// Set when the biography couldn't be fetched, so it's worth asking again soon.
+    public var isPartial: Bool?
     public init(
         name: String, biography: String? = nil, biographyCredit: ArtistProfileCredit? = nil,
         photoURL: URL? = nil, photoCredit: ArtistProfileCredit? = nil
@@ -64,6 +66,7 @@ public actor ArtistProfileClient {
                 } catch {
                     try Task.checkCancellation()
                     lookupError = error
+                    profile?.isPartial = true
                 }
             }
         } catch {

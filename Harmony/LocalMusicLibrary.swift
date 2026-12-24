@@ -86,6 +86,8 @@ final class LocalMusicLibrary {
     /// The latest write, which runs after the one before it; see `write()`.
     private var writing: Task<Void, Never>?
     private var writeGeneration = 0
+    /// Covers being deleted. New ones wait for it, since a song that comes back uses the same name.
+    private var deletingArtwork: Task<Void, Never>?
     /// Told when writing the index fails. The changes stay in memory and the next save retries.
     var onSaveFailure: (@MainActor (Error) -> Void)?
     /// Linked folders by ID, with security-scoped access held for as long as the app runs.
@@ -216,7 +218,7 @@ final class LocalMusicLibrary {
         }
         let folders = index.folders
         let task = Task {
-            let results = await Task.detached(priority: .userInitiated) { Self.resolve(folders) }.value
+            let results = await Self.waiting { Self.resolve(folders) }
             var updated = index
             // A folder unlinked while its bookmark resolved stays closed.
             for result in results where index.folder(result.folder.id) != nil {
@@ -318,15 +320,20 @@ final class LocalMusicLibrary {
         guard let folder = index.folder(id) else { return FolderSyncResult() }
         guard let directory = folderURLs[id] else { throw LocalLibraryError.folderUnavailable(folder.name) }
         progress("Scanning \(folder.name)…")
-        let scan = try await Self.coordinatedRead(directory) { try MusicFolderScan.scan($0) }
-        var result = FolderSyncResult()
-        result.failures = scan.warnings
-        for placeholder in scan.placeholders {
-            if (try? FileManager.default.startDownloadingUbiquitousItem(at: placeholder)) != nil {
-                result.downloading += 1
+        // Working out thousands of paths and asking for downloads takes a while too, so it's done there as well.
+        let (warnings, downloading, paths) = try await Self.coordinatedRead(directory) { found in
+            let scan = try MusicFolderScan.scan(found)
+            let downloading = scan.placeholders.count {
+                (try? FileManager.default.startDownloadingUbiquitousItem(at: $0)) != nil
             }
+            return (
+                scan.warnings, downloading,
+                scan.files.compactMap { MusicFolderScan.relativePath(of: $0, in: directory) }
+            )
         }
-        let paths = scan.files.compactMap { MusicFolderScan.relativePath(of: $0, in: directory) }
+        var result = FolderSyncResult()
+        result.failures = warnings
+        result.downloading = downloading
         let changes = LinkedFolderChanges(folderID: id, scanned: paths, index: index)
         var missing = changes.missing
         var skipped: [String] = []
@@ -384,9 +391,14 @@ final class LocalMusicLibrary {
         return result
     }
 
+    /// Deletes covers off the main thread: unlinking a folder can drop thousands at once.
     private func deleteArtwork(of tracks: [LocalTrack]) {
-        for artwork in tracks.compactMap(\.artworkFilename) {
-            try? FileManager.default.removeItem(at: artworkFile(artwork))
+        let files = tracks.compactMap(\.artworkFilename).map(artworkFile)
+        guard !files.isEmpty else { return }
+        let previous = deletingArtwork
+        deletingArtwork = Task.detached(priority: .utility) {
+            await previous?.value
+            for file in files { try? FileManager.default.removeItem(at: file) }
         }
     }
 
@@ -468,6 +480,7 @@ final class LocalMusicLibrary {
             contents = try await Self.contents(of: file)
         }
         let metadata = contents.metadata
+        await deletingArtwork?.value
         let entry = LocalTrack(
             id: id, filename: filename, title: metadata.title ?? Self.title(fromFilename: originalFilename),
             artist: metadata.artist, album: metadata.album, albumArtist: metadata.albumArtist,
@@ -543,28 +556,40 @@ final class LocalMusicLibrary {
         return try await Task.detached(priority: .userInitiated) { try MusicFolderScan.scan(directory) }.value
     }
 
+    /// Runs work that may wait on a file provider, such as for iCloud Drive to download a song. Swift's own
+    /// threads are few and shared by the whole app, so a slow download there would hold up covers and more.
+    private nonisolated static func waiting<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+        await withCheckedContinuation { continuation in
+            providerQueue.async { continuation.resume(returning: work()) }
+        }
+    }
+    private nonisolated static let providerQueue = DispatchQueue(
+        label: "app.harmony.files", qos: .userInitiated, attributes: .concurrent)
+
     /// Runs `body` off the main thread with coordinated read access, so a file provider such as
     /// iCloud Drive can download or settle the item first.
     private nonisolated static func coordinatedRead<Value: Sendable>(
         _ url: URL, _ body: @escaping @Sendable (URL) throws -> Value
     ) async throws -> Value {
-        try await Task.detached(priority: .userInitiated) {
+        try await waiting { () -> Result<Value, Error> in
             var coordinationError: NSError?
             var result: Result<Value, Error>?
             NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { url in
                 result = Result { try body(url) }
             }
-            if let coordinationError { throw coordinationError }
-            guard let result else { throw CocoaError(.fileReadUnknown) }
-            return try result.get()
-        }.value
+            if let coordinationError { return .failure(coordinationError) }
+            return result ?? .failure(CocoaError(.fileReadUnknown))
+        }.get()
     }
 
-    func unindexedFiles(_ files: [URL]) -> [URL] {
-        let indexed = Set(index.tracks(inFolder: nil).map(\.filename))
-        return files.filter { url in
-            MusicFolderScan.relativePath(of: url, in: root).map { !indexed.contains($0) } ?? false
-        }
+    func unindexedFiles(_ files: [URL]) async -> [URL] {
+        let tracks = index.tracks(inFolder: nil), root = root
+        return await Task.detached(priority: .userInitiated) {
+            let indexed = Set(tracks.map(\.filename))
+            return files.filter { url in
+                MusicFolderScan.relativePath(of: url, in: root).map { !indexed.contains($0) } ?? false
+            }
+        }.value
     }
 
     /// Drops songs whose files were deleted from Harmony's folder (for example in the Files app).

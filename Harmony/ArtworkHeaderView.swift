@@ -2,113 +2,121 @@ import CoreImage
 import HarmonyCore
 import SwiftUI
 
+/// An artist's photo across the top of the page, fading into it below.
 struct ArtworkHeaderView: View {
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.colorScheme) private var colorScheme
     let artist: Artist
     /// The colour the artwork fades into.
     let fade: Color
-    /// The photo's blurred lower part, and the photo it was made from.
-    @State private var glow: (photo: UIImage, picture: UIImage)?
-    private static let extensionHeight: CGFloat = 140
+    /// How far the photo's colours reach below it, behind the name and buttons.
+    nonisolated fileprivate static let extensionHeight: CGFloat = 140
 
     var body: some View {
-        ArtistPhoto(artist: artist, size: 1200) { photo in header(photo) }
-            .aspectRatio(1, contentMode: .fit)
-            .transaction { $0.animation = nil }
-            .accessibilityHidden(true)
-    }
-
-    private func header(_ photo: UIImage?) -> some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let position = proxy.frame(in: .scrollView(axis: .vertical)).minY
-            let pull = max(0, position)
-            // Scrolling up, the photo falls behind the page and slips under its blurred lower part.
-            let lag = max(0, -position) * 0.6
-            // Cover fractional-pixel gaps while the native scroll view restores its top inset.
-            let overlap = 1 / max(1, displayScale)
-            let side = width + pull + 2 * overlap
-            let extensionHeight = Self.extensionHeight
-            ZStack(alignment: .top) {
-                // Continue the artwork's colors beneath the title before fading into the page colour.
-                Group {
-                    if let glow, glow.photo === photo {
-                        Image(uiImage: glow.picture).resizable()
-                    } else {
-                        artwork(photo).frame(width: side, height: side)
-                            .scaleEffect(x: 1.12, y: 1 + (extensionHeight + 64) / max(1, side), anchor: .top)
-                            .blur(radius: 32)
-                    }
-                }
-                .frame(width: side, height: side + extensionHeight, alignment: .top)
-                .offset(y: lag)
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .clear, location: 0.32),
-                            .init(color: .white, location: 0.55),
-                            .init(color: .white, location: 0.78),
-                            .init(color: .clear, location: 1),
-                        ],
-                        startPoint: .top, endPoint: .bottom)
-                }
-                artwork(photo).frame(width: side, height: side)
-                    .offset(y: lag)
-                    .mask {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .white, location: 0),
-                                .init(color: .white, location: 0.5),
-                                .init(color: .white.opacity(0.7), location: 0.72),
-                                .init(color: .clear, location: 1),
-                            ],
-                            startPoint: .top, endPoint: .bottom)
-                    }
-                LinearGradient(
-                    // Strong enough behind the name to read it on any photo. Black text needs more help.
-                    stops: colorScheme == .light
-                        ? [
-                            .init(color: fade.opacity(0), location: 0.4),
-                            .init(color: fade.opacity(0.4), location: 0.55),
-                            .init(color: fade.opacity(0.8), location: 0.66),
-                            .init(color: fade, location: 0.95),
-                        ]
-                        : [
-                            .init(color: fade.opacity(0), location: 0.46),
-                            .init(color: fade.opacity(0.4), location: 0.66),
-                            .init(color: fade.opacity(0.75), location: 0.83),
-                            .init(color: fade, location: 1),
-                        ],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .frame(height: side + extensionHeight)
-                LinearGradient(colors: [.black.opacity(0.25), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 140)
-            }
-            .frame(width: side, height: side + extensionHeight).clipped()
-            .frame(width: width, height: width, alignment: .top)
-            .offset(y: -pull - overlap)
-            // Blurring while scrolling would keep the GPU busy with every frame, so it's done once.
-            .task(id: GlowRequest(photo: photo.map(ObjectIdentifier.init), width: width)) {
-                guard let photo, width > 0 else { return }
-                let picture = await photo.headerGlow(width: width, extended: extensionHeight)
-                guard !Task.isCancelled, let picture else { return }
-                glow = (photo, picture)
-            }
+        ArtistPhoto(artist: artist, size: 1200) { photo in
+            HeaderPicture(artist: artist, photo: photo, fade: fade)
         }
+        .transaction { $0.animation = nil }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The photo is faded and blurred into one picture ahead of time. Scrolling then only moves that picture,
+/// without laying anything out or masking it again for each frame.
+private struct HeaderPicture: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+    let artist: Artist
+    let photo: UIImage?
+    let fade: Color
+    @State private var width: CGFloat = 0
+    @State private var made: UIImage?
+
+    /// Finished pictures of the last few artists, to show in the first frame when going back to one.
+    private static let finished: NSCache<UIImage, UIImage> = {
+        let cache = NSCache<UIImage, UIImage>()
+        cache.countLimit = 4
+        return cache
+    }()
+
+    var body: some View {
+        let picture = photo.flatMap { Self.finished.object(forKey: $0) ?? made }
+        // Cover fractional-pixel gaps while the native scroll view restores its top inset.
+        let overlap = 1 / max(1, displayScale)
+        Color.clear.aspectRatio(1, contentMode: .fit)
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+            .overlay {
+                ZStack {
+                    layers(picture)
+                        // Scrolling up, the photo falls behind the page.
+                        .visualEffect { content, proxy in
+                            content.offset(y: max(0, -proxy.frame(in: .scrollView(axis: .vertical)).minY) * 0.6)
+                        }
+                    fadeOut
+                }
+                .overlay(alignment: .top) {
+                    LinearGradient(colors: [.black.opacity(0.25), .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 140)
+                }
+                .clipped()
+                // Pulled down, it grows up to the top of the screen.
+                .visualEffect { content, proxy in
+                    let pull = max(0, proxy.frame(in: .scrollView(axis: .vertical)).minY)
+                    let side = max(1, proxy.size.height - ArtworkHeaderView.extensionHeight)
+                    return content.scaleEffect(
+                        (side + pull) / side, anchor: UnitPoint(x: 0.5, y: side / max(1, proxy.size.height)))
+                }
+                .padding(.bottom, -ArtworkHeaderView.extensionHeight)
+                .padding([.top, .horizontal], -overlap)
+            }
+            .task(id: Request(photo: photo.map(ObjectIdentifier.init), width: width)) {
+                guard let photo, width > 0 else { return }
+                if Self.finished.object(forKey: photo)?.size.width == width { return }
+                let picture = await photo.headerPicture(
+                    width: width, extended: ArtworkHeaderView.extensionHeight, scale: displayScale)
+                guard !Task.isCancelled, let picture else { return }
+                Self.finished.setObject(picture, forKey: photo)
+                made = picture
+            }
     }
 
-    private struct GlowRequest: Equatable {
+    private struct Request: Equatable {
         let photo: ObjectIdentifier?
         let width: CGFloat
     }
 
-    private func artwork(_ photo: UIImage?) -> some View {
-        Color.clear.overlay {
-            if let photo { Image(uiImage: photo).resizable().scaledToFill() } else { ArtistPlaceholder() }
-        }.clipped()
+    private func layers(_ picture: UIImage?) -> some View {
+        // The silhouette is only for artists without a photo, not for one that's about to show.
+        let expected = photo != nil || store.artistProfiles.cached(artist)?.photoURL != nil
+        return ZStack {
+            if let picture {
+                Image(uiImage: picture).resizable().transition(.opacity)
+            } else if !expected {
+                ArtistPlaceholder()
+                    .mask { LinearGradient(colors: [.white, .white, .clear], startPoint: .top, endPoint: .bottom) }
+                    .padding(.bottom, ArtworkHeaderView.extensionHeight)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.easeOut(duration: 0.25), value: picture == nil)
+    }
+
+    /// Strong enough behind the name to read it on any photo. Black text needs more help.
+    private var fadeOut: some View {
+        LinearGradient(
+            stops: colorScheme == .light
+                ? [
+                    .init(color: fade.opacity(0), location: 0.4),
+                    .init(color: fade.opacity(0.4), location: 0.55),
+                    .init(color: fade.opacity(0.8), location: 0.66),
+                    .init(color: fade, location: 0.95),
+                ]
+                : [
+                    .init(color: fade.opacity(0), location: 0.46),
+                    .init(color: fade.opacity(0.4), location: 0.66),
+                    .init(color: fade.opacity(0.75), location: 0.83),
+                    .init(color: fade, location: 1),
+                ],
+            startPoint: .top, endPoint: .bottom)
     }
 }
 
@@ -116,8 +124,27 @@ extension UIImage {
     /// Without colour management, colours mix as they do in a live blur.
     private static let blurring = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
 
+    /// The photo fading into a blurred copy of itself, which carries its colours on below its lower edge.
+    @concurrent fileprivate func headerPicture(width: CGFloat, extended: CGFloat, scale: CGFloat) async -> UIImage? {
+        guard let glow = headerGlow(width: width, extended: extended) else { return nil }
+        let canvas = CGRect(x: 0, y: 0, width: width, height: width + extended)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: canvas.size, format: format).image { renderer in
+            let context = renderer.cgContext
+            context.drawFaded(
+                in: canvas, stops: [(0, 0), (0.32, 0), (0.55, 1), (0.78, 1), (1, 0)]
+            ) { glow.draw(in: canvas) }
+            let square = CGRect(x: 0, y: 0, width: width, height: width)
+            context.drawFaded(in: square, stops: [(0, 1), (0.5, 1), (0.72, 0.7), (1, 0)]) {
+                draw(in: filling(square))
+            }
+        }
+    }
+
     /// The photo, stretched below its lower edge and blurred. A point per pixel is plenty for a blur this soft.
-    @concurrent fileprivate func headerGlow(width: CGFloat, extended: CGFloat) async -> UIImage? {
+    private func headerGlow(width: CGFloat, extended: CGFloat) -> UIImage? {
         let canvas = CGRect(x: 0, y: 0, width: width.rounded(), height: (width + extended).rounded())
         // Past the edges, so the blur has something to draw on there.
         let margin: CGFloat = 96
@@ -130,14 +157,7 @@ extension UIImage {
                     x: margin - canvas.width * 0.06, y: margin, width: canvas.width * 1.12,
                     height: width + extended + 64)
                 context.clip(to: area)
-                // Fills a square, as the photo above does, before it's stretched.
-                let shorter = max(1, min(size.width, size.height))
-                let drawn = CGSize(
-                    width: area.width * size.width / shorter, height: area.height * size.height / shorter)
-                draw(
-                    in: CGRect(
-                        x: area.midX - drawn.width / 2, y: area.midY - drawn.height / 2, width: drawn.width,
-                        height: drawn.height))
+                draw(in: filling(area))
             }
         guard let source = stretched.cgImage else { return nil }
         let blurred = CIImage(cgImage: source).applyingGaussianBlur(sigma: 32)
@@ -145,6 +165,34 @@ extension UIImage {
         let bottom = CGFloat(source.height) - margin - canvas.height
         let area = CGRect(x: margin, y: bottom, width: canvas.width, height: canvas.height)
         return Self.blurring.createCGImage(blurred, from: area).map { UIImage(cgImage: $0) }
+    }
+
+    /// Where to draw the photo so that its middle square fills `area`, stretched with it.
+    private func filling(_ area: CGRect) -> CGRect {
+        let shorter = max(1, min(size.width, size.height))
+        let drawn = CGSize(width: area.width * size.width / shorter, height: area.height * size.height / shorter)
+        return CGRect(
+            x: area.midX - drawn.width / 2, y: area.midY - drawn.height / 2, width: drawn.width, height: drawn.height)
+    }
+}
+
+extension CGContext {
+    /// Draws inside `area`, as opaque from top to bottom as `stops` say (place, opacity).
+    fileprivate func drawFaded(in area: CGRect, stops: [(CGFloat, CGFloat)], _ drawing: () -> Void) {
+        let colors = stops.map { UIColor(white: 1, alpha: $0.1).cgColor } as CFArray
+        guard
+            let gradient = CGGradient(
+                colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: stops.map(\.0))
+        else { return }
+        saveGState()
+        clip(to: area)
+        beginTransparencyLayer(auxiliaryInfo: nil)
+        drawing()
+        setBlendMode(.destinationIn)
+        drawLinearGradient(
+            gradient, start: CGPoint(x: area.midX, y: area.minY), end: CGPoint(x: area.midX, y: area.maxY), options: [])
+        endTransparencyLayer()
+        restoreGState()
     }
 }
 

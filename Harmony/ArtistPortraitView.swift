@@ -18,7 +18,7 @@ struct ArtistPhoto<Content: View>: View {
             ? store.artistProfiles.cached(artist).flatMap { store.artistProfiles.cachedPhoto($0, size: size) } ?? loaded
             : nil
         content(shown)
-            .task(id: "\(artist.id):\(store.artistProfiles.revision):\(enabled)") {
+            .task(id: "\(artist.id):\(store.artistProfiles.revision(artist)):\(enabled)") {
                 guard enabled else { loaded = nil; return }
                 // Lookups wait in line, so artists that only scroll past don't hold up the ones on screen.
                 if store.artistProfiles.cached(artist) == nil {

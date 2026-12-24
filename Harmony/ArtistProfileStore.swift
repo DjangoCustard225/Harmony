@@ -5,36 +5,45 @@ import CryptoKit
 import HarmonyCore
 
 @MainActor
-@Observable
 final class ArtistProfileStore {
-    private struct Entry: Codable, Sendable {
+    fileprivate struct Entry: Codable, Sendable {
         let profile: ArtistProfile?
         let fetched: Date
         let providerVersion: Int?
     }
     private static let providerVersion = 8
-    private var entries: [String: Entry] = [:]
-    private var errors: [String: String] = [:]
-    /// When a lookup last failed, so scrolling without a connection doesn't try every artist again and again.
-    @ObservationIgnored private var failures: [String: Date] = [:]
+    /// What's known about one artist. Views only follow the artists they show, so a lookup that finishes
+    /// doesn't update every photo on screen.
+    @Observable
+    final class Record {
+        fileprivate var entry: Entry?
+        fileprivate var ranking: Ranking?
+        fileprivate var error: String?
+        /// Goes up when a lookup was asked for again, so photos are loaded again too.
+        fileprivate var revision = 0
+        /// When a lookup last failed, so scrolling without a connection doesn't try again and again.
+        @ObservationIgnored fileprivate var failed: Date?
+    }
+    private var records: [String: Record] = [:]
+    /// When a photo last failed to download, by its URL.
+    private var photoFailures: [URL: Date] = [:]
+    private var photoKeys: [URL: String] = [:]
     private static let retryDelay: TimeInterval = 60
     /// Rankings by artist, kept beside the profiles so they also show offline.
-    private struct Ranking: Codable, Sendable {
+    fileprivate struct Ranking: Codable, Sendable {
         let charts: ArtistCharts?
         let fetched: Date
     }
-    private var rankings: [String: Ranking] = [:]
-    private(set) var revision = UUID()
-    @ObservationIgnored private let client = ArtistProfileClient()
-    @ObservationIgnored private var tasks: [String: Task<ArtistProfile?, Never>] = [:]
-    @ObservationIgnored private var photoTasks: [String: Task<UIImage?, Never>] = [:]
-    @ObservationIgnored private let images = NSCache<NSString, UIImage>()
-    @ObservationIgnored private let directory: URL?
+    private let client = ArtistProfileClient()
+    private var tasks: [String: Task<ArtistProfile?, Never>] = [:]
+    private var photoTasks: [String: Task<UIImage?, Never>] = [:]
+    private let images = NSCache<NSString, UIImage>()
+    private let directory: URL?
     /// Reading saved profiles, which happens off the main thread after launch.
-    @ObservationIgnored private var restoring: Task<Void, Never>?
+    private var restoring: Task<Void, Never>?
     /// The latest write of Profiles.json; each one waits for the one before.
-    @ObservationIgnored private var persisting: Task<Void, Never>?
-    @ObservationIgnored private var persistScheduled = false
+    private var persisting: Task<Void, Never>?
+    private var persistScheduled = false
 
     init() {
         directory = try? FileManager.default.url(
@@ -48,8 +57,8 @@ final class ArtistProfileStore {
             let saved = await Task.detached(priority: .utility) { Self.restore(from: directory) }.value
             guard let self, let saved else { return }
             // What was fetched while the files were read is newer.
-            entries = saved.entries.merging(entries) { _, fetched in fetched }
-            rankings = saved.rankings.merging(rankings) { _, fetched in fetched }
+            for (key, entry) in saved.entries where record(key).entry == nil { record(key).entry = entry }
+            for (key, ranking) in saved.rankings where record(key).ranking == nil { record(key).ranking = ranking }
             if saved.changed { persist() }
         }
     }
@@ -91,7 +100,7 @@ final class ArtistProfileStore {
             await previous?.value
             try? await Task.sleep(for: .seconds(2))
             persistScheduled = false
-            let entries = entries, rankings = rankings
+            let entries = records.compactMapValues(\.entry), rankings = records.compactMapValues(\.ranking)
             await Task.detached(priority: .utility) {
                 if let data = try? JSONEncoder().encode(entries) {
                     try? data.write(to: directory.appendingPathComponent("Profiles.json"), options: .atomic)
@@ -103,63 +112,89 @@ final class ArtistProfileStore {
         }
     }
     private func key(for artist: Artist) -> String { ArtistProfileClient.normalized(artist.name) }
-    func cached(_ artist: Artist) -> ArtistProfile? { entries[key(for: artist)]?.profile }
-    func error(_ artist: Artist) -> String? { errors[key(for: artist)] }
+    private func record(_ key: String) -> Record {
+        if let record = records[key] { return record }
+        let record = Record()
+        records[key] = record
+        return record
+    }
+    private func record(for artist: Artist) -> Record { record(key(for: artist)) }
+    func cached(_ artist: Artist) -> ArtistProfile? { record(for: artist).entry?.profile }
+    func error(_ artist: Artist) -> String? { record(for: artist).error }
+    func revision(_ artist: Artist) -> Int { record(for: artist).revision }
 
     func load(_ artist: Artist, force: Bool = false) async -> ArtistProfile? {
         await restoring?.value
-        let key = key(for: artist)
+        let key = key(for: artist), record = record(key)
         guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { return nil }
-        if !force, let entry = entries[key], entry.providerVersion == Self.providerVersion,
-            Date().timeIntervalSince(entry.fetched) < (entry.profile == nil ? 86400 : 604800)
+        if !force, let entry = record.entry, entry.providerVersion == Self.providerVersion,
+            Date().timeIntervalSince(entry.fetched) < Self.lifetime(of: entry)
         {
             return entry.profile
         }
         if let task = tasks[key] { return await task.value }
-        if !force, let failed = failures[key], Date().timeIntervalSince(failed) < Self.retryDelay {
-            return entries[key]?.profile
-        }
-        errors[key] = nil
+        if !force, Self.isRecent(record.failed) { return record.entry?.profile }
+        if record.error != nil { record.error = nil }
         let task = Task<ArtistProfile?, Never> { [weak self] in
             guard let self else { return nil }
             do {
-                let profile = try await client.profile(name: artist.name)
-                entries[key] = Entry(profile: profile, fetched: Date(), providerVersion: Self.providerVersion)
-                failures[key] = nil
+                var profile = try await client.profile(name: artist.name)
+                if profile?.isPartial == true, let known = record.entry?.profile {
+                    profile?.biography = known.biography
+                    profile?.biographyCredit = known.biographyCredit
+                }
+                record.entry = Entry(profile: profile, fetched: Date(), providerVersion: Self.providerVersion)
+                record.failed = nil
                 persist()
                 return profile
             } catch {
-                errors[key] = "Artist details couldn’t load. Check your connection and try again."
-                failures[key] = Date()
-                return entries[key]?.profile
+                record.error = "Artist details couldn’t load. Check your connection and try again."
+                record.failed = Date()
+                return record.entry?.profile
             }
         }
         tasks[key] = task
         let result = await task.value
         tasks[key] = nil
-        if force { revision = UUID() }
+        if force {
+            if let url = result?.photoURL { photoFailures[url] = nil }
+            record.revision += 1
+        }
         return result
     }
+    /// A week, or a day when nothing was found. A profile whose biography failed to load is tried again
+    /// after an hour.
+    private static func lifetime(of entry: Entry) -> TimeInterval {
+        guard let profile = entry.profile else { return 86400 }
+        return profile.isPartial == true ? 3600 : 604800
+    }
+    private static func isRecent(_ failure: Date?) -> Bool {
+        failure.map { Date().timeIntervalSince($0) < retryDelay } ?? false
+    }
 
-    func cachedCharts(_ artist: Artist) -> ArtistCharts? { rankings[key(for: artist)]?.charts }
+    func cachedCharts(_ artist: Artist) -> ArtistCharts? { record(for: artist).ranking?.charts }
 
     /// Fetches the artist's most played songs and similar artists, unless they're less than a week old.
     /// They're extras, so a failed lookup leaves what's there.
     func loadCharts(_ artist: Artist) async {
         await restoring?.value
-        let key = key(for: artist)
+        let record = record(for: artist)
         guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { return }
-        if let saved = rankings[key], Date().timeIntervalSince(saved.fetched) < (saved.charts == nil ? 86400 : 604800) {
+        if let saved = record.ranking, Date().timeIntervalSince(saved.fetched) < (saved.charts == nil ? 86400 : 604800)
+        {
             return
         }
         do {
-            rankings[key] = Ranking(charts: try await client.charts(name: artist.name), fetched: Date())
+            record.ranking = Ranking(charts: try await client.charts(name: artist.name), fetched: Date())
             persist()
         } catch {}
     }
 
     private func photoKey(_ url: URL) -> String {
-        SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+        if let key = photoKeys[url] { return key }
+        let key = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+        photoKeys[url] = key
+        return key
     }
     /// A photo already in memory at `size`, for showing in a row's first frame.
     func cachedPhoto(_ profile: ArtistProfile, size: Int) -> UIImage? {
@@ -177,29 +212,16 @@ final class ArtistProfileStore {
         let task = Task<UIImage?, Never> { [weak self] in
             guard let self else { return nil }
             let file = directory?.appendingPathComponent(key + ".image")
-            let data: Data
-            let saved: Data? =
-                if let file {
-                    await Task.detached(priority: .userInitiated) { try? Data(contentsOf: file) }.value
-                } else { nil }
-            if let saved {
-                data = saved
-            } else {
-                guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { return nil }
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 20
-                request.setValue("Harmony/1.0 (https://github.com/DjangoCustard225)", forHTTPHeaderField: "User-Agent")
-                guard let (downloaded, response) = try? await URLSession.shared.data(for: request),
-                    let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                    downloaded.count <= 16 * 1024 * 1024, UIImage(data: downloaded) != nil
+            var image: UIImage?
+            if let file { image = await Self.savedPhoto(file, size: size) }
+            if image == nil {
+                guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false,
+                    !Self.isRecent(photoFailures[url])
                 else { return nil }
-                data = downloaded
-                if let file {
-                    await Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }.value
-                }
+                image = await Self.downloadPhoto(url, to: file, size: size)
+                photoFailures[url] = image == nil ? Date() : nil
             }
-            guard let source = UIImage(data: data) else { return nil }
-            let image = await source.byPreparingThumbnail(ofSize: CGSize(width: size, height: size)) ?? source
+            guard let image else { return nil }
             images.setObject(
                 image, forKey: sizedKey as NSString, cost: image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0)
             return image
@@ -208,5 +230,28 @@ final class ArtistProfileStore {
         let result = await task.value
         photoTasks[sizedKey] = nil
         return result
+    }
+
+    /// A photo saved earlier. One that can't be read is downloaded again.
+    @concurrent private static func savedPhoto(_ file: URL, size: Int) async -> UIImage? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return await scaled(data, size: size)
+    }
+
+    @concurrent private static func downloadPhoto(_ url: URL, to file: URL?, size: Int) async -> UIImage? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        request.setValue("Harmony/1.0 (https://github.com/DjangoCustard225)", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+            let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+            data.count <= 16 * 1024 * 1024, let image = await scaled(data, size: size)
+        else { return nil }
+        if let file { try? data.write(to: file, options: .atomic) }
+        return image
+    }
+
+    private nonisolated static func scaled(_ data: Data, size: Int) async -> UIImage? {
+        guard let source = UIImage(data: data) else { return nil }
+        return await source.byPreparingThumbnail(ofSize: CGSize(width: size, height: size)) ?? source
     }
 }
