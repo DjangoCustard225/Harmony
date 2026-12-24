@@ -61,6 +61,49 @@ final class ArtistProfileTests: XCTestCase {
             XCTFail("Expected the lookup to fail")
         } catch {}
     }
+    func testApplePicksTheFirstArtistWithTheExactName() throws {
+        func page(_ name: String) throws -> URL? {
+            try ArtistProfileClient.applePage(
+                Data(
+                    #"{"results":[{"artistName":"Kristian Bush","artistLinkUrl":"https://music.apple.com/us/artist/3"},{"artistName":"Beyoncé","artistLinkUrl":"https://music.apple.com/us/artist/beyonc%C3%A9/1?uo=4"},{"artistName":"Beyoncé","artistLinkUrl":"https://music.apple.com/us/artist/2"},{"artistName":"Odd","artistLinkUrl":"https://example.com/4"},{"artistName":"None"}]}"#
+                        .utf8), name: name)
+        }
+        XCTAssertEqual(try page("beyonce")?.absoluteString, "https://music.apple.com/us/artist/beyonc%C3%A9/1?uo=4")
+        for name in ["Bush", "Odd", "None"] { XCTAssertNil(try page(name), name) }
+    }
+    func testApplePhotosLeaveOutCoversAndLogos() {
+        func photo(_ url: String) -> String? {
+            ArtistProfileClient.applePhoto(
+                inPage: Data(
+                    #"<head><meta name="x" content="y"><meta property="og:image" content="\#(url)"></head>"#.utf8)
+            )?.absoluteString
+        }
+        let images = "https://is1-ssl.mzstatic.com/image/thumb/"
+        XCTAssertEqual(
+            photo(images + "AMCArtistImages211/v4/a8/file_cropped.png/1200x630cw.png"),
+            images + "AMCArtistImages211/v4/a8/file_cropped.png/1200x1200cc.jpg")
+        XCTAssertNotNil(photo(images + "Features221/v4/9c/mza_51.jpeg/1200x630cw.png"))
+        for other in [
+            images + "Music221/v4/0f/453897.jpg/1200x630cw.png", "https://music.apple.com/assets/meta/apple-music.png",
+            "https://example.com/AMCArtistImages211/a.png/1200x630cw.png", "",
+        ] { XCTAssertNil(photo(other), other) }
+    }
+    func testAppleSearchesStayUnderItsLimit() async throws {
+        ProfileProtocol.configure { _ in (200, Data(#"{"results":[]}"#.utf8)) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ProfileProtocol.self]
+        let client = ArtistProfileClient(session: URLSession(configuration: config))
+        for index in 0..<15 {
+            let photo = try await client.applePhoto(name: "Artist \(index)", waits: false)
+            XCTAssertNil(photo)
+        }
+        do {
+            _ = try await client.applePhoto(name: "One more", waits: false)
+            XCTFail("Expected it to be too busy")
+        } catch is ArtistProfileClient.Busy {}
+        XCTAssertEqual(ProfileProtocol.requests.count, 15)
+        XCTAssertEqual(ProfileProtocol.requests.first?.url?.host, "itunes.apple.com")
+    }
     func testLiveDeezerFixtures() throws {
         let env = ProcessInfo.processInfo.environment
         guard let search = env["HARMONY_DEEZER_FIXTURE"], let biography = env["HARMONY_DEEZER_BIO_FIXTURE"] else {

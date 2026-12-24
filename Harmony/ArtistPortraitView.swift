@@ -11,6 +11,13 @@ struct ArtistPhoto<Content: View>: View {
     @ViewBuilder let content: (UIImage?) -> Content
     @State private var loaded: UIImage?
 
+    private struct Request: Equatable {
+        let artist: String
+        let revision: Int
+        let enabled: Bool
+        let photo: URL?
+    }
+
     var body: some View {
         // A photo in memory shows in the first frame, so scrolling back doesn't flash the placeholder.
         let shown =
@@ -18,7 +25,12 @@ struct ArtistPhoto<Content: View>: View {
             ? store.artistProfiles.cached(artist).flatMap { store.artistProfiles.cachedPhoto($0, size: size) } ?? loaded
             : nil
         content(shown)
-            .task(id: "\(artist.id):\(store.artistProfiles.revision(artist)):\(enabled)") {
+            .task(
+                id: Request(
+                    artist: artist.id, revision: store.artistProfiles.revision(artist), enabled: enabled,
+                    // Deezer's photo shows until Apple Music's has been found.
+                    photo: store.artistProfiles.cached(artist)?.photoURL)
+            ) {
                 guard enabled else { loaded = nil; return }
                 // Lookups wait in line, so artists that only scroll past don't hold up the ones on screen.
                 if store.artistProfiles.cached(artist) == nil {

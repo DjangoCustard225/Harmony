@@ -7,6 +7,7 @@ import Foundation
 public struct ArtistProfileCredit: Codable, Sendable {
     public var name: String
     public init(name: String) { self.name = name }
+    public static let apple = ArtistProfileCredit(name: "Apple Music")
 }
 
 public struct ArtistProfile: Codable, Sendable {
@@ -26,21 +27,26 @@ public struct ArtistProfile: Codable, Sendable {
     }
     /// Remove fields from providers that Harmony no longer uses when reading older caches.
     public var musicServiceSourcesOnly: ArtistProfile? {
-        let allowed: Set<String> = ["Deezer"]
         var result = self
-        if !allowed.contains(biographyCredit?.name ?? "") { result.biography = nil; result.biographyCredit = nil }
-        if !allowed.contains(photoCredit?.name ?? "") { result.photoURL = nil; result.photoCredit = nil }
+        if biographyCredit?.name != "Deezer" { result.biography = nil; result.biographyCredit = nil }
+        if !["Deezer", ArtistProfileCredit.apple.name].contains(photoCredit?.name) {
+            result.photoURL = nil
+            result.photoCredit = nil
+        }
         return result.hasContent ? result : nil
     }
     public var hasContent: Bool { biography != nil || photoURL != nil }
 }
 
-/// Artist photos and biographies from Deezer.
+/// Artist photos from Apple Music's public pages, and biographies, rankings and other photos from Deezer.
 public actor ArtistProfileClient {
     private let session: URLSession
     private var nextDeezerRequest = Date.distantPast
     private var anonymousToken: String?
     private var tokenExpiration = Date.distantPast
+    /// When Apple was last searched, to stay under the 20 searches a minute it allows.
+    private var appleSearches: [Date] = []
+    private static let appleSearchesPerMinute = 15
     public init(session: URLSession = .shared) { self.session = session }
 
     public func profile(name: String) async throws -> ArtistProfile? {
@@ -85,6 +91,56 @@ public actor ArtistProfileClient {
         async let top = request(URL(string: "https://api.deezer.com/artist/\(artist.id)/top?limit=50")!)
         async let related = request(URL(string: "https://api.deezer.com/artist/\(artist.id)/related?limit=50")!)
         return try await ArtistCharts(songs: Self.deezerNames(top), similar: Self.deezerNames(related))
+    }
+
+    /// Too many artists were just looked up on Apple Music to ask about another one yet.
+    public struct Busy: Error {}
+
+    /// The artist's Apple Music photo, or nil without one. Throws `Busy` when there have been too many
+    /// searches lately, unless it `waits` for its turn.
+    public func applePhoto(name: String, waits: Bool) async throws -> URL? {
+        guard !Self.normalized(name).isEmpty, Self.normalized(name) != "unknown artist" else { return nil }
+        while true {
+            appleSearches.removeAll { $0.timeIntervalSinceNow < -60 }
+            guard appleSearches.count >= Self.appleSearchesPerMinute, let first = appleSearches.first else { break }
+            guard waits else { throw Busy() }
+            try await Task.sleep(for: .seconds(max(0.1, first.timeIntervalSinceNow + 60)))
+        }
+        appleSearches.append(Date())
+        var parts = URLComponents(string: "https://itunes.apple.com/search")!
+        parts.queryItems = [
+            URLQueryItem(name: "term", value: name), URLQueryItem(name: "entity", value: "musicArtist"),
+            URLQueryItem(name: "limit", value: "10"),
+        ]
+        guard let page = try Self.applePage(try await request(parts.url!), name: name) else { return nil }
+        return Self.applePhoto(inPage: try await request(page))
+    }
+
+    /// The page of the best match with the artist's exact name; Apple lists the best known first.
+    static func applePage(_ data: Data, name: String) throws -> URL? {
+        struct Response: Decodable { let results: [Item] }
+        struct Item: Decodable { let artistName: String?; let artistLinkUrl: String? }
+        let match = try JSONDecoder().decode(Response.self, from: data).results.first {
+            normalized($0.artistName ?? "") == normalized(name)
+        }
+        guard let page = https(match?.artistLinkUrl), page.host == "music.apple.com" else { return nil }
+        return page
+    }
+
+    /// The photo a page offers for link previews. Artists without one get an album cover or Apple Music's
+    /// logo there, which are left out.
+    static func applePhoto(inPage data: Data) -> URL? {
+        let head = String(decoding: data.prefix(100_000), as: UTF8.self)
+        guard
+            let tag = head.range(
+                of: #"<meta[^>]*property="og:image"[^>]*content="[^"]+""#, options: .regularExpression),
+            let content = head[tag].range(of: "content=\""),
+            let url = https(decodeEntities(String(head[content.upperBound..<tag.upperBound].dropLast()))),
+            url.host?.hasSuffix(".mzstatic.com") == true,
+            url.path.contains("/AMCArtistImages") || url.path.contains("/Features")
+        else { return nil }
+        // The last part of the address is the size and crop to send.
+        return url.deletingLastPathComponent().appendingPathComponent("1200x1200cc.jpg")
     }
 
     private func search(_ name: String) async throws -> DeezerArtist? {

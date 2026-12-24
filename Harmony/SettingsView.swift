@@ -34,10 +34,12 @@ private struct AppearanceSettings: View {
 
     var body: some View {
         Section("Appearance") {
-            Picker("Appearance", selection: $appearance) {
+            Picker(selection: $appearance) {
                 ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
+            } label: {
+                Label("Theme", systemImage: "circle.lefthalf.filled")
             }
-            .pickerStyle(.segmented).labelsHidden()
+            .pickerStyle(.menu)
         }
         .listRowBackground(theme.surface)
     }

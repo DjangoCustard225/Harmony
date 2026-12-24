@@ -54,4 +54,4 @@ Audio files stay on your device. Optional artist lookups send artist names to on
 
 ## Credits
 
-Artist information uses Deezer. Licensed under [MIT](LICENSE).
+Artist photos come from Apple Music and Deezer, and other artist information from Deezer. Licensed under [MIT](LICENSE).
