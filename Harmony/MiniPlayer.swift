@@ -23,7 +23,8 @@ struct MiniPlayer: View {
                 } label: {
                     HStack(spacing: 10) {
                         ArtworkView(
-                            id: song.coverArt, size: Self.artworkPixels, cornerRadius: Self.artworkRadius
+                            id: song.coverArt, size: Self.artworkPixels, cornerRadius: Self.artworkRadius,
+                            keepsLast: true
                         )
                         .frame(width: Self.artworkSide, height: Self.artworkSide)
                         .background { MiniPlayerProbe(anchor: store.miniPlayer) }
@@ -56,11 +57,17 @@ struct MiniPlayer: View {
     }
 }
 
-/// The glass lights up under the finger, so the title itself doesn't change.
+/// Gets the player ready as the finger lands. The glass lights up there, so the title itself doesn't change.
 private struct MiniPlayerButtonStyle: ButtonStyle {
     let anchor: MiniPlayerAnchor
+    /// What the button opens inside the player. Its symbol fades while it's pressed.
+    var panel: PlayerPanel?
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.onChange(of: configuration.isPressed) { _, pressed in anchor.onPress?(pressed) }
+        let pressed = configuration.isPressed
+        configuration.label
+            .opacity(panel != nil && pressed ? 0.5 : 1)
+            .animation(pressed ? nil : .easeOut(duration: 0.25), value: pressed)
+            .onChange(of: pressed) { _, pressed in anchor.onPress?(pressed, panel) }
     }
 }
 
@@ -121,10 +128,8 @@ struct FloatingPlayer: View {
             .frame(height: Self.height)
             .background { MiniPlayerProbe(anchor: store.miniPlayer, isBar: true) }
             .glassEffect(.regular.interactive(), in: .capsule)
-            .opacity(store.miniPlayer.standsIn ? 0 : 1)
             .frame(maxWidth: 690).padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
-            .transaction { $0.animation = nil }
         }
     }
 }
@@ -164,7 +169,7 @@ struct FloatingPlayerTitle: View {
                         if let anchor {
                             ArtworkView(
                                 id: song.coverArt, size: MiniPlayer.artworkPixels,
-                                cornerRadius: MiniPlayer.artworkRadius
+                                cornerRadius: MiniPlayer.artworkRadius, keepsLast: true
                             ).background { MiniPlayerProbe(anchor: anchor) }
                         } else {
                             Color.clear
@@ -175,7 +180,10 @@ struct FloatingPlayerTitle: View {
                         Text(interface.error == nil ? song.artistName : "Playback needs attention")
                             .font(.footnote).foregroundStyle(theme.secondary)
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                }.contentShape(Rectangle())
+                }
+                .contentShape(Rectangle())
+                // Another song's title is there at once. The glass around it needs its animations.
+                .transaction { $0.animation = nil }
             }
             .buttonStyle(MiniPlayerButtonStyle(anchor: store.miniPlayer))
             .accessibilityLabel("Now playing: \(song.title) by \(song.artistName). Open player")
@@ -193,6 +201,7 @@ struct FloatingPlayerTitle: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: size, weight: weight))
+                .contentTransition(.symbolEffect(.replace)).animation(.default, value: symbol)
                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }.accessibilityLabel(label).hoverEffect()
     }
@@ -215,12 +224,12 @@ struct FloatingPlayerButtons: View {
                 open(.lyrics)
             } label: {
                 icon("quote.bubble")
-            }.accessibilityLabel("Lyrics")
+            }.buttonStyle(style(.lyrics)).accessibilityLabel("Lyrics")
             Button {
                 open(.queue)
             } label: {
                 icon("list.bullet")
-            }.accessibilityLabel("Queue")
+            }.buttonStyle(style(.queue)).accessibilityLabel("Queue")
         }
         .hoverEffect().buttonStyle(.plain).foregroundStyle(.primary)
         .padding(.trailing, 16).frame(width: Self.width).frame(maxHeight: .infinity)
@@ -229,6 +238,10 @@ struct FloatingPlayerButtons: View {
     private func icon(_ symbol: String) -> some View {
         Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(width: 48, height: 44)
             .contentShape(Rectangle())
+    }
+
+    private func style(_ panel: PlayerPanel) -> MiniPlayerButtonStyle {
+        MiniPlayerButtonStyle(anchor: store.miniPlayer, panel: panel)
     }
 
     private func open(_ panel: PlayerPanel) {

@@ -8,8 +8,10 @@ struct ArtworkView: View {
     var cornerRadius: CGFloat = Theme.artworkCornerRadius
     /// The faint outline that keeps small covers distinct; large covers draw their own edge.
     var bordered = true
+    /// Whether another cover waits for the new one to load in place of the placeholder.
+    var keepsLast = false
     var body: some View {
-        CoverImage(id: id, size: size) { image in
+        CoverImage(id: id, size: size, keepsLast: keepsLast) { image in
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
@@ -42,6 +44,7 @@ struct CoverImage<Content: View>: View {
     @Environment(AppStore.self) private var store
     let id: String?
     let size: Int
+    var keepsLast = false
     @ViewBuilder let content: (UIImage?) -> Content
     @State private var shown = Shown()
     /// Counts the covers that had to be loaded, which draws them.
@@ -66,11 +69,11 @@ struct CoverImage<Content: View>: View {
     var body: some View {
         let key = key
         let _ = loads
-        content(image(for: key))
+        content(image(for: key) ?? (keepsLast && id != nil ? shown.image : nil))
             .task(id: key) {
-                guard let key, let id, let library = store.library, image(for: key) == nil,
-                    let image = await store.artwork.image(id: id, library: library, size: size), !Task.isCancelled
-                else { return }
+                guard let key, let id, let library = store.library, image(for: key) == nil else { return }
+                let image = await store.artwork.image(id: id, library: library, size: size)
+                guard !Task.isCancelled, image != nil || shown.image != nil else { return }
                 shown.key = key
                 shown.image = image
                 loads += 1

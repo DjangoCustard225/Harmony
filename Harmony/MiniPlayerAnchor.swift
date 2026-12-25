@@ -31,14 +31,12 @@ final class MiniPlayerAnchor {
         var buttonsWidth: CGFloat { self == .bar ? MiniPlayer.buttonsWidth : FloatingPlayerButtons.width }
     }
     private(set) var layout = Layout.bar
-    /// Whether the player stands in for the floating bar, which is then hidden.
-    private(set) var standsIn = false
 
     @ObservationIgnored private let probes = NSHashTable<UIView>.weakObjects()
     @ObservationIgnored private let bars = NSHashTable<UIView>.weakObjects()
     @ObservationIgnored private weak var hiddenBar: UIView?
-    /// Hears when a finger touches the mini player's title and when it lifts.
-    @ObservationIgnored var onPress: ((Bool) -> Void)?
+    /// Hears when a finger touches what opens the player and when it lifts, and which panel opens with it.
+    @ObservationIgnored var onPress: ((Bool, PlayerPanel?) -> Void)?
 
     fileprivate func add(_ probe: UIView, isBar: Bool) { (isBar ? bars : probes).add(probe) }
 
@@ -50,7 +48,7 @@ final class MiniPlayerAnchor {
 
     func place(in view: UIView) -> Place? {
         update()
-        guard let probe, let bar = bar(around: probe) else { return nil }
+        guard let probe, let bar = Self.visible(bars) ?? container(of: probe) else { return nil }
         return Place(
             layout: layout, bar: bar.convert(bar.bounds, to: nil), artwork: probe.convert(probe.bounds, to: nil),
             style: bar.traitCollection.userInterfaceStyle)
@@ -59,9 +57,7 @@ final class MiniPlayerAnchor {
     /// Hides the bar while the player stands in for it. Glass is drawn in full at any opacity but none.
     func hide() {
         show()
-        update()
-        if layout == .floating { return standsIn = true }
-        guard let probe, let bar = bar(around: probe) else { return }
+        guard let probe = Self.visible(bars) ?? probe, let bar = container(of: probe) else { return }
         bar.alpha = 0
         hiddenBar = bar
     }
@@ -69,7 +65,6 @@ final class MiniPlayerAnchor {
     func show() {
         hiddenBar?.alpha = 1
         hiddenBar = nil
-        if standsIn { standsIn = false }
     }
 
     private var probe: UIView? { Self.visible(probes) }
@@ -79,8 +74,7 @@ final class MiniPlayerAnchor {
     }
 
     /// The outermost view that's no taller than a bar.
-    private func bar(around probe: UIView) -> UIView? {
-        if let bar = Self.visible(bars) { return bar }
+    private func container(of probe: UIView) -> UIView? {
         var bar: UIView?, view = probe.superview
         while let candidate = view, candidate.bounds.height <= probe.bounds.height + 32 {
             bar = candidate

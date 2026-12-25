@@ -70,7 +70,7 @@ final class PlayerPresenterController: UIViewController {
         presentationSubscription = store.player.$expanded.removeDuplicates().sink { [weak self] expanded in
             self?.setPresented(expanded, reduceMotion: UIAccessibility.isReduceMotionEnabled)
         }
-        store.miniPlayer.onPress = { [weak self] pressed in self?.miniPlayerPressed(pressed) }
+        store.miniPlayer.onPress = { [weak self] pressed, panel in self?.miniPlayerPressed(pressed, panel: panel) }
     }
 
     @available(*, unavailable)
@@ -110,10 +110,16 @@ final class PlayerPresenterController: UIViewController {
     }
 
     private func synchronizePresentation() {
+        // One made for another button won't do.
+        if wantsPresentation, let playerController, !playerController.opened,
+            playerController.panel != store.playerPanelRequest
+        {
+            remove()
+        }
         // A player that was only just made is drawn for the first time along with everything else.
         let ready = playerController != nil
         if wantsPresentation {
-            makePlayer()
+            makePlayer(panel: store.playerPanelRequest)
             guard let playerController, playerController.closing else { return }
             view.window?.endEditing(true)
             playerWindow?.passesTouches = false
@@ -133,10 +139,11 @@ final class PlayerPresenterController: UIViewController {
     }
 
     /// Building the player takes a moment, so it starts when a finger touches the mini player, not when it lifts.
-    private func miniPlayerPressed(_ pressed: Bool) {
+    private func miniPlayerPressed(_ pressed: Bool, panel: PlayerPanel?) {
         discarding?.cancel()
         if pressed {
-            makePlayer()
+            if playerController?.opened == false, playerController?.panel != panel { remove() }
+            makePlayer(panel: panel)
         } else {
             discarding = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(1))
@@ -147,13 +154,13 @@ final class PlayerPresenterController: UIViewController {
     }
 
     /// Lays out the player in its own window, unseen until it opens.
-    private func makePlayer() {
+    private func makePlayer(panel: PlayerPanel?) {
         guard playerController == nil, isViewLoaded, let window = view.window, let scene = window.windowScene,
             presentedViewController == nil
         else { return }
         store.miniPlayer.update()
         let controller = PlayerSurfaceController(
-            store: store, safeAreaInsets: window.safeAreaInsets, over: traitCollection.userInterfaceStyle)
+            store: store, panel: panel, safeAreaInsets: window.safeAreaInsets, over: traitCollection.userInterfaceStyle)
         let overlay = PlayerWindow(windowScene: scene)
         overlay.frame = window.frame
         overlay.windowLevel = UIWindow.Level(rawValue: window.windowLevel.rawValue + 1)
@@ -192,6 +199,8 @@ private final class PlayerWindow: UIWindow {
 @MainActor
 private final class PlayerSurfaceController: UIViewController, UIGestureRecognizerDelegate {
     private let store: AppStore
+    /// The lyrics or queue, if the player opens with them.
+    let panel: PlayerPanel?
     private lazy var host = UIHostingController(rootView: playerRootView())
     private lazy var player = PlayerMorphView(
         anchor: store.miniPlayer, backdrop: part(PlayerBackground()), content: host.view, row: miniPlayerRow(),
@@ -209,8 +218,9 @@ private final class PlayerSurfaceController: UIViewController, UIGestureRecogniz
     private var lifecycleSubscriptions = Set<AnyCancellable>()
     private var safeAreaInsets: UIEdgeInsets
 
-    init(store: AppStore, safeAreaInsets: UIEdgeInsets, over pageStyle: UIUserInterfaceStyle) {
+    init(store: AppStore, panel: PlayerPanel?, safeAreaInsets: UIEdgeInsets, over pageStyle: UIUserInterfaceStyle) {
         self.store = store
+        self.panel = panel
         self.pageStyle = pageStyle
         self.safeAreaInsets = safeAreaInsets
         super.init(nibName: nil, bundle: nil)
@@ -318,7 +328,7 @@ private final class PlayerSurfaceController: UIViewController, UIGestureRecogniz
     private func playerRootView() -> PlayerEnvironment<NowPlayingView> {
         PlayerEnvironment(store: store) {
             NowPlayingView(
-                safeAreaInsets: EdgeInsets(safeAreaInsets), panel: store.playerPanelRequest,
+                safeAreaInsets: EdgeInsets(safeAreaInsets), panel: panel,
                 onClose: { [weak self] velocity in self?.requestClose(velocity: velocity) })
         }
     }
