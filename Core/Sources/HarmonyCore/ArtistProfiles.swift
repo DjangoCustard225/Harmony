@@ -51,6 +51,7 @@ public actor ArtistProfileClient {
     private var tokenExpiration = Date.distantPast
     /// When Apple was last searched, to stay under the 20 searches a minute it allows.
     private var appleSearches: [Date] = []
+    private var clipFiles: [URL: URL] = [:]
     private static let appleSearchesPerMinute = 15
     public init(session: URLSession = .shared) { self.session = session }
 
@@ -126,17 +127,22 @@ public actor ArtistProfileClient {
     public func motion(album: String, artist: String) async throws -> AlbumMotion? {
         guard !Self.normalized(album).isEmpty, !Self.normalized(artist).isEmpty else { return nil }
         let results = try await searchApple("album", for: "\(artist) \(album)", waits: true)
-        for page in try Self.applePages(results, album: album, artist: artist).prefix(2) {
-            if let motion = AlbumMotion.inPage(try await request(page)) { return motion }
-        }
-        return nil
+        let pages = try Self.applePages(results, album: album, artist: artist).prefix(2)
+        // Both at once, since a page takes over a second. The album itself goes before its other edition.
+        async let other = pages.count > 1 ? request(pages[1]) : nil
+        guard let page = pages.first else { return nil }
+        if let motion = AlbumMotion.inPage(try await request(page)) { return motion }
+        return try await other.flatMap(AlbumMotion.inPage)
     }
 
     /// Where to download a clip from, as one file.
     public func file(of clip: AlbumMotion.Clip) async throws -> URL? {
+        if let file = clipFiles[clip.sizes] { return file }
         let sizes = String(decoding: try await request(clip.sizes), as: UTF8.self)
         guard let size = AlbumMotion.size(in: sizes, from: clip.sizes) else { return nil }
-        return AlbumMotion.file(in: String(decoding: try await request(size), as: UTF8.self), from: size)
+        let file = AlbumMotion.file(in: String(decoding: try await request(size), as: UTF8.self), from: size)
+        clipFiles[clip.sizes] = file
+        return file
     }
 
     private func searchApple(_ entity: String, for term: String, waits: Bool) async throws -> Data {

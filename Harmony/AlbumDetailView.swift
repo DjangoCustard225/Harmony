@@ -24,6 +24,7 @@ struct AlbumDetailView: View {
                 trackList(songs, albumArtist: shown.artistName)
             }
         }
+        .task { await store.motionArtwork.expect(songs.first) }
         .sheet(isPresented: $showingInfo) {
             CollectionInfoView(
                 title: shown.name, songs: songs,

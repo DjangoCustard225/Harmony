@@ -15,7 +15,7 @@ When **Fetch artist info** is on in Settings, Harmony sends the name of an artis
 
 ## Animated covers
 
-When **Animated Covers** is on in Settings, Harmony sends the name and artist of the album that’s playing to [Apple](https://www.apple.com/legal/privacy/) to find its moving cover. Nothing else is sent. Turn off both this and **Fetch Artist Info** to keep Harmony fully offline.
+When **Animated Covers** is on in Settings, Harmony sends the name and artist of the album that’s playing, the one that plays next and any album whose page you open to [Apple](https://www.apple.com/legal/privacy/) to find their moving covers. Nothing else is sent. Turn off both this and **Fetch Artist Info** to keep Harmony fully offline.
 
 ## Your files
 

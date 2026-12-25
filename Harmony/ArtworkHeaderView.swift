@@ -273,13 +273,26 @@ struct ArtworkPage<Header: View, Content: View>: View {
 
 extension View {
     fileprivate func artworkPage(alwaysDark: Bool, blursText: Bool) -> some View {
-        ignoresSafeArea(.container, edges: .top)
+        modifier(SteadyInsets())
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .pageBackground()
             .modifier(ArtworkScrollEdges(blursText: blursText))
             .tint(.primary)
             .toolbarBackground(.hidden, for: .navigationBar)
             .modifier(DarkScheme(enabled: alwaysDark))
+    }
+}
+
+/// Lets a page reach every edge, with room for the tab bar and the mini player that stays the same while they
+/// shrink and grow. If it changed while the page bounces back to its top, the system would finish the bounce by
+/// itself, and a photo that stretches with the page would come loose from the top of the screen.
+private struct SteadyInsets: ViewModifier {
+    @State private var bottom: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content.contentMargins(.bottom, bottom, for: .scrollContent)
+            .ignoresSafeArea(.container, edges: .vertical)
+            .onGeometryChange(for: CGFloat.self, of: \.safeAreaInsets.bottom) { bottom = max(bottom, $0) }
     }
 }
 

@@ -34,26 +34,11 @@ struct NowPlayingView: View {
     @State private var lyrics = LyricsModel()
     /// The cover on screen, kept here so it's still there when turning an iPad changes the layout.
     @State private var cover: UIImage?
-    /// The album's moving cover, once it's on this device, and the clip that is.
-    @State private var motion: Motion?
-    @State private var motionReady = false
-
-    private struct Motion: Equatable {
-        let clip: MotionArtworkStore.Clip
-        let url: URL
-        let isTall: Bool
-    }
-
     private var isOpen: Bool { panel != nil }
-    /// Whether the player has room for a moving cover across its whole width.
-    @State private var fitsTallMotion = false
-    private var clip: (value: MotionArtworkStore.Clip, isTall: Bool)? {
-        guard !reduceMotion, !savesPower, let cover = store.motionArtwork.cover else { return nil }
-        if fitsTallMotion, let tall = cover.tall { return (tall, true) }
-        return cover.square.map { ($0, false) }
+    /// The album's moving cover, unless something speaks against motion.
+    private var motion: MotionArtworkStore.Cover? {
+        reduceMotion || savesPower ? nil : store.motionArtwork.cover
     }
-    /// The moving cover to play inside the artwork.
-    private var framedMotion: URL? { motion.flatMap { $0.isTall ? nil : $0.url } }
     @State private var savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private var tint: Color { Color(appearance.playerTint) }
     private var lowerTint: Color { Color(appearance.playerLowerTint) }
@@ -82,18 +67,6 @@ struct NowPlayingView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .contentShape(Rectangle())
-        .onGeometryChange(for: Bool.self) {
-            $0.size.width < 600 && $0.size.height > $0.size.width * 1.5
-        } action: {
-            fitsTallMotion = $0
-        }
-        .task(id: clip?.value) {
-            guard let clip else { return motion = nil }
-            if motion?.clip != clip.value { motion = nil }
-            guard let url = await store.motionArtwork.video(of: clip.value), !Task.isCancelled else { return }
-            motionReady = false
-            motion = Motion(clip: clip.value, url: url, isTall: clip.isTall)
-        }
         .onReceive(
             NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)
         ) { _ in savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled }
@@ -164,22 +137,16 @@ struct NowPlayingView: View {
         let panelTop = top + thumbnail + 15
         let lyricsHeight = max(0, size.height - panelTop + Self.panelFade)
         let queueHeight = max(0, seek - 22 - panelTop + Self.panelFade), showsLyrics = panel == .lyrics
-        // As tall as the picture itself, unless the controls start before that.
-        let motionHeight = min(size.width * 4 / 3, title + headingHeight / 2)
-        let showsMotion = motion?.isTall == true && motionReady && !isOpen
+        // Phones have room for a tall moving cover. It's as high as the clip, unless the controls start before that.
+        let tall = spacious ? nil : motion?.tall
+        let artworkLeft = left + (width - full) / 2, artworkTop = top + extra
+        // A little past the edges, which it then reaches before its spring has quite settled.
+        let overlap: CGFloat = 6
+        let stage = CGRect(
+            x: -artworkLeft - overlap, y: -artworkTop - overlap, width: size.width + 2 * overlap,
+            height: min(size.width * 4 / 3, title + headingHeight / 2) + overlap)
         return ZStack(alignment: .topLeading) {
             Color.clear
-            if let motion, motion.isTall {
-                MotionBackdrop(
-                    url: motion.url, still: motion.clip.still, plays: interface.isPlaying && !isOpen,
-                    isShown: showsMotion,
-                    isReady: $motionReady
-                )
-                .frame(width: size.width, height: motionHeight)
-                .animation(.easeInOut(duration: isOpen ? 0.2 : 0.35), value: showsMotion)
-                .transition(.opacity.animation(.easeOut(duration: 0.3)))
-                .id(motion.url)
-            }
             panels(showsModes: !spacious, queueHeight: queueHeight)
                 .modifier(
                     PanelMotion(
@@ -194,10 +161,12 @@ struct NowPlayingView: View {
                 .offset(x: left + margin - Self.panelMargin, y: panelTop - Self.panelFade)
             PlayerArtwork(
                 id: song.coverArt, image: $cover, raised: interface.isPlaying || interface.buffering,
-                video: framedMotion, plays: interface.isPlaying, isCovered: showsMotion, corner: corner,
-                isOpen: isOpen
+                motion: tall ?? motion?.square, stage: tall == nil ? nil : stage,
+                plays: interface.isPlaying && !(isOpen && tall != nil), corner: corner, isOpen: isOpen
             )
-            .frame(width: full, height: full).offset(x: left + (width - full) / 2, y: top + extra)
+            .frame(width: full, height: full).offset(x: artworkLeft, y: artworkTop)
+            // The panel opens over a tall cover on its way to the corner.
+            .zIndex(tall == nil ? 0 : -1)
             closeButton(side: thumbnail).offset(x: left + margin, y: top)
             headings(
                 song, width: content, inset: thumbnail + 12, height: headingHeight,
@@ -265,7 +234,7 @@ struct NowPlayingView: View {
                 Color.clear.allowsHitTesting(false)
                 PlayerArtwork(
                     id: song.coverArt, image: $cover, raised: interface.isPlaying || interface.buffering,
-                    video: framedMotion, plays: interface.isPlaying
+                    motion: motion?.square, plays: interface.isPlaying
                 )
                 .frame(width: side, height: side).offset(y: top + lift)
                 heading(song, compact: false).frame(height: headingHeight)
@@ -296,7 +265,7 @@ struct NowPlayingView: View {
             Color.clear
             ZStack {
                 PlayerArtwork(
-                    id: song.coverArt, image: $cover, video: framedMotion, plays: interface.isPlaying && !isOpen
+                    id: song.coverArt, image: $cover, motion: motion?.square, plays: interface.isPlaying && !isOpen
                 )
                 .frame(width: side, height: side)
                 .opacity(isOpen ? 0 : 1).animation(fade(in: !isOpen, delay: 0.1), value: isOpen)

@@ -207,7 +207,11 @@ final class PlayerStore {
         configurePlayerObservation()
         configureAudioObservation()
         remoteCommands = RemotePlaybackCommands(player: self)
-        motionArtwork.onChange = { [weak self] in self?.updateNowPlaying(force: true) }
+        motionArtwork.onChange = { [weak self] in
+            // A song that's still loading is published once it's ready.
+            guard let self, loadedSongID != nil else { return }
+            updateNowPlaying(force: true)
+        }
     }
 
     /// Moves the time along while a song plays. Nothing shows it in the background, where it only
@@ -664,6 +668,7 @@ final class PlayerStore {
         player.unload()
         loadedSongID = nil
         loading?.cancel()
+        motionArtwork.follow(song, next: queue.upcoming.first)
         saveSession(position: start)
         loading = Task {
             defer {
@@ -867,13 +872,13 @@ final class PlayerStore {
 
     /// Looks for the current album's moving cover, or stops showing it, after a change in Settings.
     func refreshMotionArtwork() {
-        motionArtwork.follow(current)
+        motionArtwork.follow(current, next: queue.upcoming.first)
         updateNowPlaying(force: true)
     }
 
     private func updateNowPlaying(force: Bool = false) {
         guard let song = current else { return }
-        motionArtwork.follow(song)
+        motionArtwork.follow(song, next: queue.upcoming.first)
         let rate: Float =
             timeline.pendingSeek == nil && error == nil && wantsPlayback && isPlaying && loadedSongID == song.id
             ? 1 : 0

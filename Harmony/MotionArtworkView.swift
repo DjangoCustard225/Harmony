@@ -1,5 +1,6 @@
 import AVFoundation
-import SwiftUI
+import HarmonyCore
+import UIKit
 
 /// Plays a moving cover's clip over and over, without sound.
 final class MotionVideoView: UIView {
@@ -74,45 +75,45 @@ final class MotionVideoView: UIView {
     }
 }
 
-/// A moving cover across the top of the player, which it fades into below.
-struct MotionBackdrop: View {
-    let url: URL
-    /// The clip's first frame, for until it's drawn.
-    let still: UIImage
-    let plays: Bool
-    let isShown: Bool
-    @Binding var isReady: Bool
+/// A moving cover across the top of the player, which it fades into below. Its first frame shows until the clip
+/// plays.
+final class TallCoverView: UIView {
+    let source: AlbumMotion.Clip
+    private let still = UIImageView()
+    let video = MotionVideoView()
+    private let shade = GradientView()
+    private let fade = GradientView()
 
-    var body: some View {
-        MotionVideo(url: url, plays: plays) { isReady = true }
-            .background { Image(uiImage: still).resizable().scaledToFill() }
-            .clipped()
-            .overlay(alignment: .top) {
-                // Keeps the time and battery readable.
-                LinearGradient(colors: [.black.opacity(0.3), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 110)
-            }
-            .mask {
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0.62), .init(color: .black.opacity(0.75), location: 0.76),
-                        .init(color: .black.opacity(0.25), location: 0.9), .init(color: .clear, location: 1),
-                    ], startPoint: .top, endPoint: .bottom)
-            }
-            .opacity(isShown ? 1 : 0)
-            .allowsHitTesting(false).accessibilityHidden(true)
+    init(_ clip: MotionArtworkStore.Clip) {
+        source = clip.source
+        super.init(frame: .zero)
+        still.image = clip.still
+        still.contentMode = .scaleAspectFill
+        still.clipsToBounds = true
+        // Keeps the time and battery readable.
+        shade.show([(0, UIColor(white: 0, alpha: 0.3)), (1, .clear)])
+        fade.show([
+            (0.62, .black), (0.76, UIColor(white: 0, alpha: 0.75)), (0.9, UIColor(white: 0, alpha: 0.25)), (1, .clear),
+        ])
+        for view in [still, video, shade] { addSubview(view) }
+        mask = fade
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for view in [still, video, fade] { view.frame = bounds }
+        shade.frame = CGRect(x: 0, y: 0, width: bounds.width, height: min(110, bounds.height))
     }
 }
 
-private struct MotionVideo: UIViewRepresentable {
-    let url: URL
-    let plays: Bool
-    let onReady: () -> Void
+private final class GradientView: UIView {
+    override static var layerClass: AnyClass { CAGradientLayer.self }
 
-    func makeUIView(context: Context) -> MotionVideoView { MotionVideoView() }
-    func updateUIView(_ view: MotionVideoView, context: Context) {
-        view.onReady = onReady
-        view.show(url)
-        view.plays = plays
+    func show(_ stops: [(CGFloat, UIColor)]) {
+        guard let layer = layer as? CAGradientLayer else { return }
+        layer.colors = stops.map(\.1.cgColor)
+        layer.locations = stops.map { NSNumber(value: $0.0) }
     }
 }

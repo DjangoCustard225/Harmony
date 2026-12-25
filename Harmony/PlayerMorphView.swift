@@ -102,7 +102,7 @@ final class PlayerMorphView: UIView {
         let start = reopening ? visibleProgress : 0
         if reopening { prepare() }
         if place != nil { anchor.hide() } else { anchor.show() }
-        if let artwork { card.bringSubviewToFront(artwork.carrier) }
+        if let artwork, artwork.tallness == 0 { card.bringSubviewToFront(artwork.carrier) }
         if place != nil { handle?.fade(from: 0, to: 1, over: 0.2, .easeInEaseOut, delay: 0.12) }
         animate(Self.spring) {
             self.mover.transform = .identity
@@ -264,9 +264,13 @@ final class PlayerMorphView: UIView {
             artwork.isVisible(in: content)
         else { return }
         self.artwork = artwork
-        artwork.takeOff()
         artwork.carrier.center = artwork.convert(artwork.carrier.center, to: content)
-        card.addSubview(artwork.carrier)
+        // One that fills the top of the screen lies behind the title.
+        if artwork.tallness > 0 {
+            card.insertSubview(artwork.carrier, belowSubview: content)
+        } else {
+            card.addSubview(artwork.carrier)
+        }
     }
 
     /// Everything in its place at one end of the way or the other.
@@ -281,10 +285,12 @@ final class PlayerMorphView: UIView {
         if open {
             carrier.center = artwork.convert(artwork.restingCenter, to: content)
             carrier.transform = CGAffineTransform(scaleX: artwork.restingScale, y: artwork.restingScale)
+            artwork.shape(square: false)
         } else {
             carrier.center = CGPoint(x: place.artwork.midX - place.bar.minX, y: place.artwork.midY - place.bar.minY)
             let scale = place.artwork.width / side
             carrier.transform = CGAffineTransform(scaleX: scale, y: scale)
+            artwork.shape(square: true)
         }
     }
 
@@ -316,12 +322,14 @@ final class PlayerMorphView: UIView {
         let small = place.artwork.width / max(1, artwork.bounds.width), whole = artwork.restingScale
         artwork.shadows.layer.follow("opacity", for: duration) { moment($0).progress }
         // The corners as they should look, at the size the cover has on screen by then.
-        artwork.picture.layer.follow("cornerRadius", for: duration) { time in
+        let restingRadius = artwork.restingRadius, tallness = artwork.tallness
+        artwork.frameView.layer.follow("cornerRadius", for: duration) { time in
             let progress = moment(time).progress
-            let radius =
-                MiniPlayer.artworkRadius + (Theme.playerArtworkCornerRadius - MiniPlayer.artworkRadius)
-                * progress
+            let radius = MiniPlayer.artworkRadius + (restingRadius - MiniPlayer.artworkRadius) * progress
             return radius / (small + (whole - small) * progress)
+        }
+        artwork.picture.layer.follow("opacity", for: duration) {
+            PlayerArtworkView.pictureOpacity(tallness: tallness * moment($0).progress)
         }
     }
 
