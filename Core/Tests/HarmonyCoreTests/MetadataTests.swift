@@ -43,10 +43,10 @@ final class MetadataTests: XCTestCase {
         // A positive LRC offset shows every line sooner.
         XCTAssertEqual(lyrics.offset, 200)
         XCTAssertEqual(try XCTUnwrap(lyrics.cues.first).start, 1.05, accuracy: 0.000001)
-        XCTAssertNil(lyrics.cues.index(at: 1.04))
-        XCTAssertEqual(lyrics.cues.index(at: 1.051), 0)
+        XCTAssertNil(lyrics.cues.index(at: 0.86))
+        XCTAssertEqual(lyrics.cues.index(at: 0.88), 0)
         XCTAssertEqual(EmbeddedLyrics.parse("[offset:-300]\n[00:01.00]Late").offset, -300)
-        XCTAssertNil(EmbeddedLyrics.parse("[offset:-300]\n[00:01.00]Late").cues.index(at: 1.2))
+        XCTAssertNil(EmbeddedLyrics.parse("[offset:-300]\n[00:01.00]Late").cues.index(at: 1.1))
         let plain = EmbeddedLyrics.parse("First\r\n\r\nSecond")
         XCTAssertFalse(plain.synced)
         XCTAssertEqual(plain.line.map(\.value), ["First", "", "Second"])

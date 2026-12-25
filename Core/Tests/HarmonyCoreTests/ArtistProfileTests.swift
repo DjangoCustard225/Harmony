@@ -88,17 +88,42 @@ final class ArtistProfileTests: XCTestCase {
             "https://example.com/AMCArtistImages211/a.png/1200x630cw.png", "",
         ] { XCTAssertNil(photo(other), other) }
     }
+    func testApplePicturesComeFromThePageData() {
+        let images = "https://is1-ssl.mzstatic.com/image/thumb/", photo = images + "AMCArtistImages221/v4/63/a.png"
+        func pictures(_ top: String) -> ArtistProfileClient.ApplePictures {
+            ArtistProfileClient.applePictures(
+                inPage: Data(
+                    #"""
+                    <meta property="og:image" content="\#(photo)/1200x630cw.png"><script type="application/json" \#
+                    id="serialized-server-data">{"data":[{"data":{"sections":[{"items":[{\#(top)}]}]}}]}</script>
+                    """#.utf8))
+        }
+        let found = pictures(
+            #"""
+            "artistLogo":{"dictionary":{"bgColor":"7332b4","url":"\#(images)bvq/{w}x{h}{c}.{f}"},"cropStyle":"bb"},
+            "artwork":{"dictionary":{"bgColor":"ffffff","url":"\#(images)Features/b.png/{w}x{h}{c}.{f}"}},
+            "colorBackdropArtwork":{"dictionary":{"bgColor":"0090d5","url":"\#(photo)/{w}x{h}{c}.{f}"}}
+            """#)
+        XCTAssertEqual(found.photo?.absoluteString, photo + "/1200x1200cc.jpg")
+        XCTAssertEqual(found.photoColor, "0090d5")
+        XCTAssertEqual(found.logo?.absoluteString, images + "bvq/900x450bb.png")
+        let bare = pictures(#""artistLogo":null,"artwork":{"dictionary":{"url":"https://example.com/{w}x{h}.png"}}"#)
+        XCTAssertNotNil(bare.photo)
+        XCTAssertNil(bare.photoColor)
+        XCTAssertNil(bare.logo)
+        XCTAssertNil(pictures(#""artistLogo":{"dictionary":{"url":"https://example.com/a/{w}x{h}{c}.{f}"}}"#).logo)
+    }
     func testAppleSearchesStayUnderItsLimit() async throws {
         ProfileProtocol.configure { _ in (200, Data(#"{"results":[]}"#.utf8)) }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ProfileProtocol.self]
         let client = ArtistProfileClient(session: URLSession(configuration: config))
         for index in 0..<15 {
-            let photo = try await client.applePhoto(name: "Artist \(index)", waits: false)
-            XCTAssertNil(photo)
+            let pictures = try await client.applePictures(name: "Artist \(index)", waits: false)
+            XCTAssertEqual(pictures, .init())
         }
         do {
-            _ = try await client.applePhoto(name: "One more", waits: false)
+            _ = try await client.applePictures(name: "One more", waits: false)
             XCTFail("Expected it to be too busy")
         } catch is ArtistProfileClient.Busy {}
         XCTAssertEqual(ProfileProtocol.requests.count, 15)

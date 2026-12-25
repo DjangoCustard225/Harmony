@@ -180,6 +180,7 @@ final class PlayerStore {
     private var remoteCommands: RemotePlaybackCommands?
     private var artworkTask: Task<Void, Never>?
     private let artwork: ArtworkCache
+    private let motionArtwork: MotionArtworkStore
     private var mediaArtwork: MPMediaItemArtwork?
     private var silence: AVAudioPlayer?
     private var artworkRevision: UUID?
@@ -198,13 +199,15 @@ final class PlayerStore {
     private var resumeWhenRestored = false
     var current: Song? { queue.current }
 
-    init(artwork: ArtworkCache) {
+    init(artwork: ArtworkCache, motionArtwork: MotionArtworkStore) {
         self.artwork = artwork
+        self.motionArtwork = motionArtwork
         interface.playbackID = playbackID
         player = CrossfadePlayer(meter: interface.levels) { [weak self] event in self?.handle(event) }
         configurePlayerObservation()
         configureAudioObservation()
         remoteCommands = RemotePlaybackCommands(player: self)
+        motionArtwork.onChange = { [weak self] in self?.updateNowPlaying(force: true) }
     }
 
     /// Moves the time along while a song plays. Nothing shows it in the background, where it only
@@ -627,6 +630,7 @@ final class PlayerStore {
         buffering = false
         error = nil
         expanded = false
+        motionArtwork.follow(nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         AudioSession.deactivate()
     }
@@ -861,8 +865,15 @@ final class PlayerStore {
         }
     }
 
+    /// Looks for the current album's moving cover, or stops showing it, after a change in Settings.
+    func refreshMotionArtwork() {
+        motionArtwork.follow(current)
+        updateNowPlaying(force: true)
+    }
+
     private func updateNowPlaying(force: Bool = false) {
         guard let song = current else { return }
+        motionArtwork.follow(song)
         let rate: Float =
             timeline.pendingSeek == nil && error == nil && wantsPlayback && isPlaying && loadedSongID == song.id
             ? 1 : 0
@@ -882,6 +893,7 @@ final class PlayerStore {
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
         if let mediaArtwork { info[MPMediaItemPropertyArtwork] = mediaArtwork }
+        info.merge(motionArtwork.nowPlayingInfo) { $1 }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         onNowPlayingChange()
     }

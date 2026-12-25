@@ -110,12 +110,18 @@ final class AppStore {
     let player: PlayerStore
     let artwork: ArtworkCache
     let appearance = ArtworkAppearance()
-    let artistProfiles = ArtistProfileStore()
+    let artistProfiles: ArtistProfileStore
+    let motionArtwork: MotionArtworkStore
 
     init() {
         let artwork = ArtworkCache()
         self.artwork = artwork
-        self.player = PlayerStore(artwork: artwork)
+        // One for both, so together they stay under Apple's limit for searches.
+        let client = ArtistProfileClient()
+        artistProfiles = ArtistProfileStore(client: client)
+        let motionArtwork = MotionArtworkStore(client: client)
+        self.motionArtwork = motionArtwork
+        self.player = PlayerStore(artwork: artwork, motionArtwork: motionArtwork)
         // Reading a large library takes a moment, so the first screen doesn't wait for it. iOS can also
         // get this far ahead of time, before any file can be read.
         loading = Task {

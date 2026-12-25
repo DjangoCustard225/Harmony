@@ -30,16 +30,24 @@ struct SettingsView: View {
 
 private struct AppearanceSettings: View {
     @Environment(\.appTheme) private var theme
+    @Environment(AppStore.self) private var store
     @AppStorage("appearance") private var appearance = AppearanceMode.dark
+    @AppStorage(MotionArtworkStore.enabledKey) private var motionArtwork = true
 
     var body: some View {
-        Section("Appearance") {
+        Section {
             Picker(selection: $appearance) {
                 ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
             } label: {
                 Label("Theme", systemImage: "circle.lefthalf.filled")
             }
             .pickerStyle(.menu)
+            Toggle("Animated Covers", systemImage: "play.square", isOn: $motionArtwork).tint(theme.switchTint)
+                .onChange(of: motionArtwork) { store.player.refreshMotionArtwork() }
+        } header: {
+            Text("Appearance")
+        } footer: {
+            Text("Shows an album’s moving cover from Apple Music in the player and on the Lock Screen, if it has one.")
         }
         .listRowBackground(theme.surface)
     }

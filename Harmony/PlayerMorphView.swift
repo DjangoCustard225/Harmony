@@ -264,6 +264,7 @@ final class PlayerMorphView: UIView {
             artwork.isVisible(in: content)
         else { return }
         self.artwork = artwork
+        artwork.takeOff()
         artwork.carrier.center = artwork.convert(artwork.carrier.center, to: content)
         card.addSubview(artwork.carrier)
     }

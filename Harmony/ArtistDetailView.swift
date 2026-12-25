@@ -5,8 +5,13 @@ struct ArtistDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(AppNavigation.self) private var navigation
     @AppStorage("artistDetailsEnabled") private var fetchesInfo = true
     let artist: Artist
+    /// The height of a name on one line.
+    @ScaledMetric(relativeTo: .largeTitle) private var nameHeight: CGFloat = 41
+    /// Whether the lettering has to be downloaded, so the name shows until it's there.
+    @State private var logoIsLate = false
     @State private var showsAbout = false
     @State private var showingInfo = false
     @State private var infoLoading = true
@@ -28,6 +33,9 @@ struct ArtistDetailView: View {
         catalog?.shelves ?? Discography(of: artist, in: store.albums.filter { $0.artistId == artist.id })
     }
     private var charts: ArtistCharts? { fetchesInfo ? store.artistProfiles.cachedCharts(artist) : nil }
+
+    /// Colours taken from the photo, as Apple Music does on iPhone. Beside the sidebar the page stays plain.
+    private var look: AppTheme? { navigation.hasSidebar ? nil : store.artistProfiles.look(artist) }
 
     var body: some View {
         let shelves = shelves, charts = charts
@@ -55,6 +63,7 @@ struct ArtistDetailView: View {
                 if !related.isEmpty { SimilarArtists(artists: related) }
             }
         }
+        .environment(\.appTheme, look ?? theme)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -105,10 +114,9 @@ struct ArtistDetailView: View {
 
     private func header(_ alignment: HorizontalAlignment, topSongs: [Song], shelves: Discography) -> some View {
         VStack(alignment: alignment, spacing: 13) {
-            Text(artist.name).font(.largeTitle.weight(.bold)).lineLimit(3).minimumScaleFactor(0.7)
-                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                .shadow(color: theme.background.opacity(0.5), radius: 10)
-                .collectionHeading(alignment)
+            title.shadow(color: (look ?? theme).background.opacity(0.5), radius: 10).collectionHeading(alignment)
+                // Taller ones reach further up the photo, so the buttons are always in the same place.
+                .frame(height: alignment == .center ? nameHeight : nil, alignment: .bottom)
             GlassEffectContainer {
                 HStack(spacing: 24) {
                     Button {
@@ -122,29 +130,56 @@ struct ArtistDetailView: View {
                         // Fainter until it's a favorite.
                         GlassCircle(symbol: $0, side: 48, faint: $0 == "star")
                     }
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).foregroundStyle(look?.accent ?? .primary)
             }
         }
     }
 
-    /// White on dark pages, black on light ones.
+    /// The artist's own lettering, as in Apple Music, or else the name. Beside the sidebar it's always the name.
+    @ViewBuilder private var title: some View {
+        let profiles = store.artistProfiles, logo = navigation.hasSidebar ? nil : profiles.logo(artist)
+        ZStack(alignment: .bottom) {
+            if let logo {
+                let scale = min(294 / max(1, logo.size.width), 98 / max(1, logo.size.height))
+                Image(uiImage: logo).resizable()
+                    .frame(width: logo.size.width * scale, height: logo.size.height * scale)
+                    .accessibilityLabel(artist.name).transition(.opacity)
+            } else {
+                Text(artist.name).font(.largeTitle.weight(.bold)).lineLimit(3).minimumScaleFactor(0.7)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // Lettering that's on this device takes a moment, too short to show the name first.
+                    .opacity(!navigation.hasSidebar && !logoIsLate && profiles.awaitsLogo(artist) ? 0 : 1)
+                    .transition(.opacity)
+            }
+        }
+        .accessibilityAddTraits(.isHeader)
+        .animation(.easeOut(duration: 0.2), value: logo)
+        .task(id: profiles.cached(artist)?.logoURL) { await profiles.loadLogo(artist) }
+        .task {
+            guard (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
+            withAnimation(.easeOut(duration: 0.2)) { logoIsLate = true }
+        }
+    }
+
+    /// White or the lettering's colour on the photo's page, or else white on dark pages and black on light ones.
     private func playButton(_ topSongs: [Song], shelves: Discography) -> some View {
         // The top songs, or everything by the artist when there's no ranking.
         let songs = topSongs.isEmpty ? shelves.own.flatMap(\.songs) : topSongs
         let playable = songs.contains { store.isDownloaded($0.id) }
-        let light = colorScheme == .light
+        let light = colorScheme == .light && (navigation.hasSidebar || !store.artistProfiles.hasPhoto(artist))
+        let fill = look?.accent ?? (light ? .black : .white), symbol = look?.background ?? (light ? .white : .black)
         let empty = !playable
         return Button {
             store.player.play(songs)
         } label: {
             Image(systemName: "play.fill").font(.system(size: 35)).foregroundStyle(
-                (light ? Color.white : .black).opacity(empty ? 0.6 : 1)
+                symbol.opacity(empty ? 0.6 : 1)
             )
             // A triangle looks centred slightly to the right.
             .offset(x: 2)
             .frame(width: 72, height: 72).contentShape(.circle)
             .glassEffect(
-                .regular.tint((light ? Color.black : .white).opacity(empty ? 0.35 : 1)).interactive(!empty), in: .circle
+                .regular.tint(fill.opacity(empty ? 0.35 : 1)).interactive(!empty), in: .circle
             )
         }
         .disabled(empty)

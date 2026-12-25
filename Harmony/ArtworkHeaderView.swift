@@ -51,7 +51,7 @@ private struct HeaderPicture: View {
                         .visualEffect { content, proxy in
                             content.offset(y: max(0, -proxy.frame(in: .scrollView(axis: .vertical)).minY) * 0.6)
                         }
-                    fadeOut
+                    fadeOut.animation(.easeOut(duration: 0.25), value: fade)
                 }
                 .overlay(alignment: .top) {
                     LinearGradient(colors: [.black.opacity(0.25), .clear], startPoint: .top, endPoint: .bottom)
@@ -226,7 +226,7 @@ enum PageCover {
 /// The scaffold shared by album, artist and playlist pages, with the page's heading and content below
 /// the cover and a transparent navigation bar above. Album and playlist pages show the cover as a card
 /// on a page coloured from it, and stay dark. Artist pages show a full-bleed photo that stretches on
-/// pull and fades into the page background, so they follow the appearance setting.
+/// pull and fades into a page of its colour. Without a photo they follow the appearance setting.
 struct ArtworkPage<Header: View, Content: View>: View {
     let cover: PageCover
     /// The heading, given the alignment to lay it out with.
@@ -234,8 +234,12 @@ struct ArtworkPage<Header: View, Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.appTheme) private var theme
     @Environment(\.wideLayout) private var wide
+    @Environment(AppStore.self) private var store
 
     private var card: Bool { if case .artist = cover { false } else { true } }
+    private var dark: Bool {
+        if case .artist(let artist) = cover { store.artistProfiles.hasPhoto(artist) } else { true }
+    }
 
     var body: some View {
         ScrollView {
@@ -263,23 +267,23 @@ struct ArtworkPage<Header: View, Content: View>: View {
                 .background { NativeScrollToTop().frame(width: 0, height: 0) }
         }
         .modifier(CoverBackground(cover: cover))
-        .artworkPage(alwaysDark: card)
+        .artworkPage(alwaysDark: dark, blursText: !card)
     }
 }
 
 extension View {
-    fileprivate func artworkPage(alwaysDark: Bool) -> some View {
+    fileprivate func artworkPage(alwaysDark: Bool, blursText: Bool) -> some View {
         ignoresSafeArea(.container, edges: .top)
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .pageBackground()
-            .modifier(ArtworkScrollEdges(blursText: !alwaysDark))
+            .modifier(ArtworkScrollEdges(blursText: blursText))
             .tint(.primary)
             .toolbarBackground(.hidden, for: .navigationBar)
             .modifier(DarkScheme(enabled: alwaysDark))
     }
 }
 
-/// Keeps pages filled with a cover's colour dark in light mode, with the tab bar left light.
+/// Keeps pages filled with a picture's colour dark in light mode, with the tab bar left light.
 private struct DarkScheme: ViewModifier {
     @Environment(AppNavigation.self) private var navigation
     let enabled: Bool
@@ -287,12 +291,11 @@ private struct DarkScheme: ViewModifier {
     @Environment(\.colorScheme) private var appearance
 
     func body(content: Content) -> some View {
-        if enabled && !navigation.hasSidebar {
-            content.toolbarColorScheme(.dark, for: .navigationBar).environment(\.colorScheme, .dark)
-                .toolbarColorScheme(appearance == .light ? .light : nil, for: .tabBar)
-        } else {
-            content
-        }
+        // No branches: an artist's photo can arrive while the page is open, which mustn't start it over.
+        let dark = enabled && !navigation.hasSidebar
+        content.toolbarColorScheme(dark ? .dark : nil, for: .navigationBar)
+            .environment(\.colorScheme, dark ? .dark : appearance)
+            .toolbarColorScheme(dark && appearance == .light ? .light : nil, for: .tabBar)
     }
 }
 
@@ -420,6 +423,28 @@ struct CoverPageBackground: ViewModifier {
 }
 
 enum CoverColor {
+    /// The colour around the photo's edges, mostly the lower ones, where it runs into an artist's page. For
+    /// photos that come without a colour of their own.
+    @concurrent static func edge(of image: UIImage) async -> PageColor? {
+        let side = 24
+        guard let pixels = image.pixels(side: side) else { return nil }
+        var total = PageColor(red: 0, green: 0, blue: 0), weights = 0.0
+        for y in 0..<side {
+            for x in 0..<side where x < 2 || y < 2 || x >= side - 2 || y >= side - 2 {
+                let offset = (y * side + x) * 4
+                let r = Double(pixels[offset]) / 255, g = Double(pixels[offset + 1]) / 255
+                let b = Double(pixels[offset + 2]) / 255
+                // The difference between the channels is how colourful the pixel is.
+                let weight = (0.25 + max(r, g, b) - min(r, g, b)) * (y >= side / 2 ? 1 : 0.5)
+                total.red += r * weight
+                total.green += g * weight
+                total.blue += b * weight
+                weights += weight
+            }
+        }
+        return PageColor(red: total.red / weights, green: total.green / weights, blue: total.blue / weights)
+    }
+
     /// The cover's background colour: the average of its outer edge, which is usually the backdrop
     /// the artwork sits on, darkened the way Apple Music does. Vivid edges keep more of their
     /// colour (a navy stays navy); pale or white edges become a dark slate; a black edge stays black.

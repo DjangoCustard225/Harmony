@@ -171,21 +171,3 @@ extension UIImage {
         return (CGFloat(sums[0]) / scale, CGFloat(sums[1]) / scale, CGFloat(sums[2]) / scale)
     }
 }
-
-/// The player's background on iPad and iPhone Duo's inner screen: one deep shade of the cover, so a
-/// large screen stays calm around the artwork.
-struct QuietPlayerBackdrop: View {
-    @Environment(ArtworkAppearance.self) private var appearance
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let shade = appearance.shade ?? Color(white: 0.12)
-        shade.saturation(0.55)
-            .overlay {
-                LinearGradient(
-                    colors: [.black.opacity(0.1), .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-            }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: shade)
-            .allowsHitTesting(false).accessibilityHidden(true)
-    }
-}

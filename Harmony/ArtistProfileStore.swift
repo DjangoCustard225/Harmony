@@ -10,27 +10,21 @@ final class ArtistProfileStore {
         var profile: ArtistProfile?
         let fetched: Date
         let providerVersion: Int?
-        /// When Apple Music was last asked for the photo.
-        var photoChecked: Date?
+        /// When Apple Music was last asked for the pictures.
+        var picturesChecked: Date?
 
-        mutating func usePhoto(_ url: URL, name: String) {
+        /// Apple's photo replaces Deezer's, which stays if there's none.
+        mutating func use(_ pictures: ArtistProfileClient.ApplePictures, name: String) {
+            guard pictures != .init() || profile != nil else { return }
             var changed = profile ?? ArtistProfile(name: name)
-            changed.photoURL = url
-            changed.photoCredit = .apple
+            if let photo = pictures.photo {
+                changed.photoURL = photo
+                changed.photoColor = pictures.photoColor
+                changed.photoCredit = .apple
+            }
+            changed.logoURL = pictures.logo
             profile = changed
         }
-        mutating func apply(_ photo: ApplePhoto, name: String) {
-            guard photo != .unknown else { return }
-            photoChecked = Date()
-            if case .found(let url) = photo { usePhoto(url, name: name) }
-        }
-    }
-    fileprivate enum ApplePhoto: Equatable {
-        case found(URL)
-        /// The artist has none, so Deezer's is used.
-        case missing
-        /// The lookup failed, or has to wait.
-        case unknown
     }
     private static let providerVersion = 9
     /// What's known about one artist. Views only follow the artists they show, so a lookup that finishes
@@ -40,6 +34,13 @@ final class ArtistProfileStore {
         fileprivate var entry: Entry?
         fileprivate var ranking: Ranking?
         fileprivate var error: String?
+        /// The colour at the photo's edges if it came without one, and the photo that was taken from.
+        fileprivate var edge: PageColor?
+        @ObservationIgnored fileprivate var edgeSource: URL?
+        fileprivate var logo: UIImage?
+        /// The lettering's own colour, unless it's white or has several.
+        fileprivate var logoColor: PageColor?
+        @ObservationIgnored fileprivate var logoSource: URL?
         /// Goes up when a lookup was asked for again, so photos are loaded again too.
         fileprivate var revision = 0
         /// When a lookup last failed, so scrolling without a connection doesn't try again and again.
@@ -56,7 +57,7 @@ final class ArtistProfileStore {
         let charts: ArtistCharts?
         let fetched: Date
     }
-    private let client = ArtistProfileClient()
+    private let client: ArtistProfileClient
     private var tasks: [String: Task<ArtistProfile?, Never>] = [:]
     private var photoTasks: [String: Task<UIImage?, Never>] = [:]
     /// Artists waiting for their Apple Music photo, which can only be looked up a few at a time. The last
@@ -71,7 +72,8 @@ final class ArtistProfileStore {
     private var persisting: Task<Void, Never>?
     private var persistScheduled = false
 
-    init() {
+    init(client: ArtistProfileClient) {
+        self.client = client
         directory = try? FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask,
             appropriateFor: nil, create: true
@@ -112,7 +114,7 @@ final class ArtistProfileStore {
             }
             return Entry(
                 profile: allowed, fetched: entry.fetched, providerVersion: entry.providerVersion,
-                photoChecked: entry.photoChecked)
+                picturesChecked: entry.picturesChecked)
         }
         let rankings = (try? Data(contentsOf: directory.appendingPathComponent("Charts.json"))).flatMap {
             try? JSONDecoder().decode([String: Ranking].self, from: $0)
@@ -148,6 +150,26 @@ final class ArtistProfileStore {
     }
     private func record(for artist: Artist) -> Record { record(key(for: artist)) }
     func cached(_ artist: Artist) -> ArtistProfile? { record(for: artist).entry?.profile }
+    /// Whether the artist has a photo to show, even if it's still loading.
+    func hasPhoto(_ artist: Artist) -> Bool {
+        UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false
+            && cached(artist)?.photoURL != nil
+    }
+    /// Colours for the artist's page.
+    func look(_ artist: Artist) -> AppTheme? {
+        let record = record(for: artist)
+        guard hasPhoto(artist),
+            let color = record.entry?.profile?.photoColor.flatMap(PageColor.init(hex:)) ?? record.edge
+        else { return nil }
+        return AppTheme(page: color.page, buttons: record.logoColor?.button)
+    }
+    /// The artist's own lettering, for showing in place of the name on a dark page.
+    func logo(_ artist: Artist) -> UIImage? { hasPhoto(artist) ? record(for: artist).logo : nil }
+    /// Whether the lettering is known but still has to load.
+    func awaitsLogo(_ artist: Artist) -> Bool {
+        let record = record(for: artist)
+        return hasPhoto(artist) && record.entry?.profile?.logoURL.map { $0 != record.logoSource } ?? false
+    }
     func error(_ artist: Artist) -> String? { record(for: artist).error }
     func revision(_ artist: Artist) -> Int { record(for: artist).revision }
 
@@ -167,25 +189,27 @@ final class ArtistProfileStore {
         let task = Task<ArtistProfile?, Never> { [weak self] in
             guard let self else { return nil }
             let asksApple = force || Self.needsPhoto(record.entry)
-            async let apple = asksApple ? applePhoto(artist.name) : .unknown
+            async let apple = asksApple ? applePictures(artist.name) : nil
             do {
                 var profile = try await client.profile(name: artist.name)
-                let photo = await apple, known = record.entry
+                let pictures = await apple, known = record.entry
                 if profile?.isPartial == true, let known = known?.profile {
                     profile?.biography = known.biography
                     profile?.biographyCredit = known.biographyCredit
                 }
                 var entry = Entry(
                     profile: profile, fetched: Date(), providerVersion: Self.providerVersion,
-                    photoChecked: known?.photoChecked)
-                // Keeps the photo found before, rather than going back to Deezer's until the next search.
-                if photo == .unknown, let known = known?.profile,
-                    known.photoCredit?.name == ArtistProfileCredit.apple.name,
-                    let url = known.photoURL
-                {
-                    entry.usePhoto(url, name: artist.name)
+                    picturesChecked: pictures == nil ? known?.picturesChecked : Date())
+                if let pictures {
+                    entry.use(pictures, name: artist.name)
+                } else if let known = known?.profile {
+                    // Keeps the pictures found before, rather than going back to Deezer's until the next search.
+                    let isApple = known.photoCredit?.name == ArtistProfileCredit.apple.name
+                    entry.use(
+                        .init(
+                            photo: isApple ? known.photoURL : nil, photoColor: known.photoColor, logo: known.logoURL),
+                        name: artist.name)
                 }
-                entry.apply(photo, name: artist.name)
                 record.entry = entry
                 record.failed = nil
                 persist()
@@ -207,14 +231,12 @@ final class ArtistProfileStore {
         return result
     }
     private static func needsPhoto(_ entry: Entry?) -> Bool {
-        entry?.photoChecked.map { Date().timeIntervalSince($0) > 30 * 86400 } ?? true
+        entry?.picturesChecked.map { Date().timeIntervalSince($0) > 30 * 86400 } ?? true
     }
 
-    /// Looks the photo up now, unless too many others were just looked up.
-    private func applePhoto(_ name: String, waits: Bool = false) async -> ApplePhoto {
-        do { return try await client.applePhoto(name: name, waits: waits).map(ApplePhoto.found) ?? .missing } catch {
-            return .unknown
-        }
+    /// Looks the pictures up now, unless too many others were just looked up. Nil if that failed or has to wait.
+    private func applePictures(_ name: String, waits: Bool = false) async -> ArtistProfileClient.ApplePictures? {
+        try? await client.applePictures(name: name, waits: waits)
     }
 
     private func findPhotoLater(_ name: String) {
@@ -226,9 +248,12 @@ final class ArtistProfileStore {
             while let name = waitingForPhoto.popLast() {
                 guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { continue }
                 let record = record(ArtistProfileClient.normalized(name))
-                let photo = await applePhoto(name, waits: true)
-                guard photo != .unknown else { record.photoFailed = Date(); continue }
-                record.entry?.apply(photo, name: name)
+                guard let pictures = await applePictures(name, waits: true) else {
+                    record.photoFailed = Date()
+                    continue
+                }
+                record.entry?.use(pictures, name: name)
+                record.entry?.picturesChecked = Date()
                 persist()
             }
             findingPhotos = nil
@@ -295,6 +320,11 @@ final class ArtistProfileStore {
                 photoFailures[url] = image == nil ? Date() : nil
             }
             guard let image else { return nil }
+            let record = record(ArtistProfileClient.normalized(profile.name))
+            if profile.photoColor == nil, record.edgeSource != url, let edge = await CoverColor.edge(of: image) {
+                record.edgeSource = url
+                record.edge = edge
+            }
             images.setObject(
                 image, forKey: sizedKey as NSString, cost: image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0)
             return image
@@ -305,13 +335,30 @@ final class ArtistProfileStore {
         return result
     }
 
+    /// Loads the artist's lettering, if they have any.
+    func loadLogo(_ artist: Artist) async {
+        let record = record(for: artist)
+        guard hasPhoto(artist), let url = record.entry?.profile?.logoURL, record.logoSource != url
+        else { return }
+        let file = directory?.appendingPathComponent(photoKey(url) + ".image")
+        var image: UIImage?
+        if let file { image = await Self.savedPhoto(file, size: nil) }
+        if image == nil { image = await Self.downloadPhoto(url, to: file, size: nil) }
+        guard !Task.isCancelled else { return }
+        // Dark lettering couldn't be read on the page.
+        let lettering = await image?.lettering()
+        record.logoSource = url
+        record.logoColor = lettering?.color
+        record.logo = lettering == nil ? nil : image
+    }
+
     /// A photo saved earlier. One that can't be read is downloaded again.
-    @concurrent private static func savedPhoto(_ file: URL, size: Int) async -> UIImage? {
+    @concurrent private static func savedPhoto(_ file: URL, size: Int?) async -> UIImage? {
         guard let data = try? Data(contentsOf: file) else { return nil }
         return await scaled(data, size: size)
     }
 
-    @concurrent private static func downloadPhoto(_ url: URL, to file: URL?, size: Int) async -> UIImage? {
+    @concurrent private static func downloadPhoto(_ url: URL, to file: URL?, size: Int?) async -> UIImage? {
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         request.setValue("Harmony/1.0 (https://github.com/DjangoCustard225)", forHTTPHeaderField: "User-Agent")
@@ -323,8 +370,42 @@ final class ArtistProfileStore {
         return image
     }
 
-    private nonisolated static func scaled(_ data: Data, size: Int) async -> UIImage? {
+    private nonisolated static func scaled(_ data: Data, size: Int?) async -> UIImage? {
         guard let source = UIImage(data: data) else { return nil }
+        guard let size else { return await source.byPreparingForDisplay() ?? source }
         return await source.byPreparingThumbnail(ofSize: CGSize(width: size, height: size)) ?? source
+    }
+}
+
+private struct Lettering: Sendable {
+    let color: PageColor?
+}
+
+extension UIImage {
+    /// Whether enough of what's drawn on a transparent background is bright enough to read on a dark page, and
+    /// the colour of those parts unless they're white or have several.
+    @concurrent fileprivate func lettering() async -> Lettering? {
+        guard let pixels = pixels(side: 64) else { return nil }
+        var drawn = 0.0, light = 0.0, strength = 0.0
+        var total = PageColor(red: 0, green: 0, blue: 0)
+        for offset in stride(from: 0, to: pixels.count, by: 4) where pixels[offset + 3] > 128 {
+            // The colours were multiplied by the opacity.
+            let alpha = Double(pixels[offset + 3])
+            let red = Double(pixels[offset]) / alpha, green = Double(pixels[offset + 1]) / alpha
+            let blue = Double(pixels[offset + 2]) / alpha
+            drawn += 1
+            guard 0.3 * red + 0.59 * green + 0.11 * blue > 0.55 else { continue }
+            light += 1
+            strength += max(red, green, blue) - min(red, green, blue)
+            total.red += red
+            total.green += green
+            total.blue += blue
+        }
+        guard drawn > 0, light * 5 >= drawn else { return nil }
+        let color = PageColor(red: total.red / light, green: total.green / light, blue: total.blue / light)
+        let brightest = max(color.red, color.green, color.blue), darkest = min(color.red, color.green, color.blue)
+        // Different colours average out to a grey.
+        let single = brightest - darkest > 0.7 * strength / light - 0.03
+        return Lettering(color: single && darkest < 0.94 ? color : nil)
     }
 }

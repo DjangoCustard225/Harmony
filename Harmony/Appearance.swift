@@ -65,6 +65,20 @@ struct AppTheme: Equatable {
         playerSecondary = Self.color(hue: secondaryHue, saturation: chroma, brightness: chroma == 0 ? 0.18 : 0.65)
     }
 
+    /// For an artist's page, coloured from the photo as in Apple Music. Buttons are white, or take on the
+    /// colour of the artist's lettering.
+    init(page: PageColor, buttons: PageColor?) {
+        background = Color(page)
+        surface = Color(page.lighter(by: 0.1))
+        elevated = Color(page.lighter(by: 0.16))
+        accent = buttons.map { Color($0) } ?? .white
+        secondary = Color(page.quietText)
+        border = .white.opacity(0.16)
+        playerPrimary = Theme.elevated
+        playerSecondary = Theme.background
+        usesOLEDBackground = true
+    }
+
     private init(
         background: Color, surface: Color, elevated: Color, accent: Color, secondary: Color, border: Color,
         playerPrimary: Color, playerSecondary: Color, usesOLEDBackground: Bool = false
@@ -139,6 +153,12 @@ extension UIImage {
     }
 }
 
+extension Color {
+    fileprivate init(_ color: PageColor) {
+        self.init(.sRGB, red: color.red, green: color.green, blue: color.blue)
+    }
+}
+
 extension EnvironmentValues {
     @Entry var appTheme = AppTheme.fallback
 }
@@ -146,7 +166,6 @@ extension EnvironmentValues {
 /// Everything the player takes from a cover.
 private struct CoverLook: Sendable {
     let theme: AppTheme
-    let shade: Color?
     let glow: UIImage?
     let tint: UIColor
     let lowerTint: UIColor
@@ -159,7 +178,6 @@ private struct CoverLook: Sendable {
 
     private init(_ small: UIImage) {
         theme = AppTheme(image: small)
-        shade = CoverColor.page(from: small)
         glow = small.playerGlow()
         tint = glow?.playerTint(over: 1) ?? .white
         lowerTint = glow?.playerTint(over: 0.6) ?? .white
@@ -170,8 +188,6 @@ private struct CoverLook: Sendable {
 @Observable
 final class ArtworkAppearance {
     private(set) var theme = AppTheme.fallback
-    /// One deep shade of the cover, for the player's background on larger screens.
-    private(set) var shade: Color?
     /// The cover blurred for the player's background, and the tint its quieter text and controls take on.
     private(set) var glow: UIImage?
     private(set) var playerTint = UIColor.white
@@ -204,7 +220,6 @@ final class ArtworkAppearance {
     private func apply(_ look: CoverLook?, reduceMotion: Bool) {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) {
             theme = look?.theme ?? .fallback
-            shade = look?.shade
             glow = look?.glow
             playerTint = look?.tint ?? .white
             playerLowerTint = look?.lowerTint ?? .white

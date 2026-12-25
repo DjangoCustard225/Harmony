@@ -11,7 +11,11 @@ Harmony is an offline music player. It does not collect, store or share personal
 
 ## Artist information
 
-When **Fetch artist info** is on in Settings, Harmony sends the name of an artist to [Apple](https://www.apple.com/legal/privacy/) to load a photo, and to [Deezer](https://www.deezer.com/legal/privacy) to load a biography, popular songs, similar artists and a photo when Apple has none. Nothing else is sent. Turn this off in Settings to keep Harmony fully offline.
+When **Fetch artist info** is on in Settings, Harmony sends the name of an artist to [Apple](https://www.apple.com/legal/privacy/) to load a photo and the artist’s own lettering, and to [Deezer](https://www.deezer.com/legal/privacy) to load a biography, popular songs, similar artists and a photo when Apple has none. Nothing else is sent. You can turn this off in Settings.
+
+## Animated covers
+
+When **Animated Covers** is on in Settings, Harmony sends the name and artist of the album that’s playing to [Apple](https://www.apple.com/legal/privacy/) to find its moving cover. Nothing else is sent. Turn off both this and **Fetch Artist Info** to keep Harmony fully offline.
 
 ## Your files
 

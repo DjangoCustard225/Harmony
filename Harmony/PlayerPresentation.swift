@@ -437,14 +437,12 @@ private struct PlayerBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        GeometryReader { geometry in
-            if geometry.isSpaciousForPlayer { QuietPlayerBackdrop() } else { PlayerBackdrop() }
-        }
-        .task(id: "\(store.sessionID):\(interface.current?.coverArt ?? "")") {
-            await appearance.update(
-                coverArt: interface.current?.coverArt, library: store.library, cache: store.artwork,
-                reduceMotion: reduceMotion)
-        }
+        PlayerBackdrop()
+            .task(id: "\(store.sessionID):\(interface.current?.coverArt ?? "")") {
+                await appearance.update(
+                    coverArt: interface.current?.coverArt, library: store.library, cache: store.artwork,
+                    reduceMotion: reduceMotion)
+            }
     }
 }
 

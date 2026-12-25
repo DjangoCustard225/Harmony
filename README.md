@@ -37,7 +37,7 @@ Harmony keeps your music on your device. Import audio files, browse your library
 - Add Home Screen and Lock Screen widgets.
 - Play from CarPlay.
 - Use it on iPhone and iPad, with a sidebar, a two-pane player and keyboard shortcuts on larger screens.
-- See artist photos and biographies when online.
+- See artist photos and biographies, and albums' animated covers, when online.
 - Play MP3, AAC/M4A, ALAC, FLAC, WAV and AIFF files supported by iOS.
 
 ## Get started
@@ -50,8 +50,8 @@ Harmony skips files with identical contents. Use **Review Duplicates** in Settin
 
 ## Privacy
 
-Audio files stay on your device. Optional artist lookups send artist names to online services. Harmony has no ads or analytics.
+Audio files stay on your device. Optional lookups send artist and album names to online services. Harmony has no ads or analytics.
 
 ## Credits
 
-Artist photos come from Apple Music and Deezer, and other artist information from Deezer. Licensed under [MIT](LICENSE).
+Artist photos, lettering and animated covers come from Apple Music, some photos from Deezer, and other artist information from Deezer. Licensed under [MIT](LICENSE).

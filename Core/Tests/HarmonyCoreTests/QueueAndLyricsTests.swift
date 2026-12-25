@@ -9,13 +9,13 @@ final class QueueAndLyricsTests: XCTestCase {
         XCTAssertEqual(early[0].start, 0.9, accuracy: 0.001)
         XCTAssertEqual(early[0].end, 1.9, accuracy: 0.001)
         XCTAssertEqual(early[1].end, .infinity)
-        XCTAssertNil(early.index(at: 0.8))
-        XCTAssertEqual(early.index(at: 0.91), 0)
+        XCTAssertNil(early.index(at: 0.7))
+        XCTAssertEqual(early.index(at: 0.73), 0)
         XCTAssertEqual(early.index(at: 60), 1)
         XCTAssertNil(early.index(at: .nan))
         let late = StructuredLyrics(synced: true, offset: -100, line: lines).cues
-        XCTAssertNil(late.index(at: 1))
-        XCTAssertEqual(late.index(at: 1.11), 0)
+        XCTAssertNil(late.index(at: 0.9))
+        XCTAssertEqual(late.index(at: 0.93), 0)
         XCTAssertEqual(StructuredLyrics(synced: true, offset: 5000, line: lines).cues.map(\.start), [0, 0])
         XCTAssertTrue(StructuredLyrics(line: [LyricLine(value: "Text")]).cues.isEmpty)
     }
@@ -208,6 +208,26 @@ final class QueueAndLyricsTests: XCTestCase {
         try JSONDecoder().decode(
             [Song].self,
             from: Data(#"[{"id":"1","title":"One"},{"id":"2","title":"Two"},{"id":"3","title":"Three"}]"#.utf8))
+    }
+
+    func testWordsKeepTheirTimes() {
+        let lyrics = EmbeddedLyrics.parse(
+            "[offset:100]\n[00:12.00]<00:12.00> Hello <00:12.50> world <00:13.00>\n"
+                + "[00:20.00]<00:20.00>Good<00:20.20>bye \n[00:21.00]<00:21.40>back<00:21.00>wards\n"
+                + "[00:22.00][00:30.00]<00:22.00>Twice\n[00:31.00]Plain")
+        let cues = lyrics.cues.filter { $0.text != nil }
+        XCTAssertEqual(cues.map(\.text), ["Hello world", "Goodbye", "backwards", "Twice", "Twice", "Plain"])
+        XCTAssertEqual(cues[0].words.map(\.text), ["Hello ", "world"])
+        XCTAssertEqual(cues[0].words[0].start, 11.9, accuracy: 0.001)
+        XCTAssertEqual(cues[0].words[0].end, 12.4, accuracy: 0.001)
+        XCTAssertEqual(cues[0].words[1].end, 12.9, accuracy: 0.001)
+        XCTAssertEqual(cues[1].words.map(\.text), ["Good", "bye"])
+        // Without a time for its end, the last word stops when the next line starts at the latest.
+        XCTAssertEqual(cues[1].words[1].end, 20.7, accuracy: 0.001)
+        XCTAssertTrue(cues[2...].allSatisfy(\.words.isEmpty))
+        // The next line arrives after the last word, but no more than a second early.
+        XCTAssertEqual(cues[1].arrival, 18.9, accuracy: 0.001)
+        XCTAssertEqual(cues[2].arrival, 20.72, accuracy: 0.001)
     }
 
     func testWordTimesAreLeftOutOfSyncedLines() {

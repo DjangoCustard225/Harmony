@@ -4,8 +4,6 @@ import SwiftUI
 
 /// The progress bar, sized and shaded like Apple Music's, with the time played and the time left below it.
 struct PlayerSeekView: View {
-    /// Larger times, for the larger screens.
-    var roomy = false
     @Environment(AppStore.self) private var store
     @Environment(PlaybackInterfaceState.self) private var interface
     @Environment(ArtworkAppearance.self) private var appearance
@@ -41,7 +39,7 @@ struct PlayerSeekView: View {
                     Text("\u{2212}" + TimeLabel.clock(remaining))
                         .accessibilityLabel("\(TimeLabel.clock(remaining)) left")
                 }
-                .font((roomy ? Font.footnote : .caption2).weight(.semibold)).monospacedDigit().dynamicTypeSize(
+                .font(.caption2.weight(.semibold)).monospacedDigit().dynamicTypeSize(
                     ...DynamicTypeSize.xxxLarge
                 )
                 .foregroundStyle(Color(appearance.playerTint).opacity(isScrubbing ? 0.9 : 0.36))

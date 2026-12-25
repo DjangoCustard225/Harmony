@@ -28,8 +28,10 @@ public enum EmbeddedLyrics {
                 remainder = remainder[remainder.index(after: end)...]
             }
             if !starts.isEmpty {
-                let text = withoutWordTimes(remainder)
-                for start in starts { lines.append(LyricLine(start: start, value: text)) }
+                let words = words(in: remainder), text = words.map(\.value).joined()
+                // Word times belong to one moment, so a line that comes back later can't use them.
+                let timed = starts.count == 1 && words.contains { $0.start != nil } ? words : nil
+                for start in starts { lines.append(LyricLine(start: start, value: text, words: timed)) }
             } else if !header {
                 plain.append(LyricLine(value: row))
             }
@@ -44,21 +46,29 @@ public enum EmbeddedLyrics {
         }
         return StructuredLyrics(line: plain)
     }
-    /// Leaves out the times some files give each word, as in "<00:12.00> Hello <00:12.50> world".
-    private static func withoutWordTimes(_ line: Substring) -> String {
-        var result = ""
+    /// Splits a line at the times some files give each word, as in "<00:12.00> Hello <00:12.50> world". A time
+    /// at the end belongs to an empty word.
+    private static func words(in line: Substring) -> [LyricLine] {
+        var words = [LyricLine(value: "")], text = ""
         var rest = line
+        func finishWord() { words[words.count - 1] = LyricLine(start: words.last?.start, value: text) }
         while let open = rest.firstIndex(of: "<"), let close = rest[open...].firstIndex(of: ">") {
-            result += rest[..<open]
+            text += rest[..<open]
             let tag = rest[open...close]
             rest = rest[rest.index(after: close)...]
-            if timestamp(String(tag.dropFirst().dropLast())) == nil {
-                result += tag
-            } else if result.last?.isWhitespace != false {
-                rest = rest.drop(while: \.isWhitespace)
+            guard let start = timestamp(String(tag.dropFirst().dropLast())) else {
+                text += tag
+                continue
             }
+            let spaced = text.last?.isWhitespace ?? words.dropLast().last?.value.last?.isWhitespace ?? true
+            finishWord()
+            words.append(LyricLine(start: start, value: ""))
+            text = ""
+            if spaced { rest = rest.drop(while: \.isWhitespace) }
         }
-        return result + rest
+        text += rest
+        finishWord()
+        return words
     }
     private static func timestamp(_ text: String) -> Double? {
         let parts = text.split(separator: ":", omittingEmptySubsequences: false)
