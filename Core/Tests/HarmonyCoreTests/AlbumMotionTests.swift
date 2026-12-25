@@ -26,6 +26,31 @@ final class AlbumMotionTests: XCTestCase {
         XCTAssertNil(AlbumMotion.inPage(Data("<html></html>".utf8)))
     }
 
+    func testSearchPageListsAlbumsWithTheirArtists() {
+        func item(_ kind: String, _ title: String, _ artists: [String], _ id: Int) -> String {
+            let links = artists.map { #"{"title":"\#($0)"}"# }.joined(separator: ",")
+            return #"{"titleLinks":[{"title":"\#(title)"}],"subtitleLinks":[\#(links)],"#
+                + #""contentDescriptor":{"kind":"\#(kind)","url":"https://music.apple.com/us/album/x/\#(id)"}}"#
+        }
+        let top =
+            #"{"title":"OCTANE","contentDescriptor":{"kind":"album","url":"https://music.apple.com/us/album/x/1"}}"#
+        let shelf = [
+            item("album", "OCTANE", ["Don Toliver"], 1), item("album", "OCTANE", ["Someone"], 2),
+            item("album", "OCTANE (Deluxe)", ["Don Toliver"], 3), item("playlist", "OCTANE", ["Don Toliver"], 4),
+            item("album", "Trio", ["A", "B", "C"], 5),
+        ].joined(separator: ",")
+        let page = Data(
+            #"<script id="serialized-server-data">{"data":[{"data":{"sections":[{"items":[\#(top)]},{"items":[\#(shelf)]}]}}]}</script>"#
+                .utf8)
+        func pages(_ title: String, _ artist: String) -> [String] {
+            ArtistProfileClient.applePages(inSearch: page, album: title, artist: artist).map(\.lastPathComponent)
+        }
+        XCTAssertEqual(pages("Octane", "Don Toliver"), ["1", "3"])
+        XCTAssertEqual(pages("Trio", "A, B & C"), ["5"])
+        XCTAssertEqual(pages("Trio", "A"), [])
+        XCTAssertEqual(ArtistProfileClient.applePages(inSearch: Data(), album: "Trio", artist: "A"), [])
+    }
+
     func testPicksTheSmallestSharpSize() {
         func size(_ streams: [(Int, Int)]) -> String? {
             let text = streams.map {

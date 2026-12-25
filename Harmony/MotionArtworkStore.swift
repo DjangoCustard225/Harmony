@@ -27,8 +27,9 @@ final class MotionArtworkStore {
 
     private struct Entry: Codable, Sendable {
         let motion: AlbumMotion?
-        let checked: Date
-        var isFresh: Bool { Date().timeIntervalSince(checked) < (motion == nil ? 7 : 60) * 86400 }
+        /// Renamed whenever more covers can be found, so every album is looked up again.
+        let searched: Date
+        var isFresh: Bool { Date().timeIntervalSince(searched) < (motion == nil ? 7 : 60) * 86400 }
     }
     @ObservationIgnored private var entries: [String: Entry] = [:]
     @ObservationIgnored private var restoring: Task<Void, Never>?
@@ -162,7 +163,7 @@ final class MotionArtworkStore {
             defer { lookups[key] = nil }
             do {
                 let motion = try await client.motion(album: name, artist: artist)
-                entries[key] = Entry(motion: motion, checked: Date())
+                entries[key] = Entry(motion: motion, searched: Date())
                 save()
                 return motion
             } catch {

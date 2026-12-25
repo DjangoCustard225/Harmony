@@ -72,14 +72,33 @@ public struct AlbumMotion: Codable, Equatable, Sendable {
 enum ApplePage {
     /// What the page shows at the top.
     static func top(of data: Data) -> [String: Any]? {
+        (sections(of: data).first?["items"] as? [[String: Any]])?.first
+    }
+
+    /// The albums a search page lists.
+    static func albums(in data: Data) -> [ArtistProfileClient.AppleAlbum] {
+        func names(_ links: Any?) -> [String] {
+            (links as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
+        }
+        return sections(of: data).flatMap { $0["items"] as? [[String: Any]] ?? [] }.compactMap { item in
+            guard let content = item["contentDescriptor"] as? [String: Any], content["kind"] as? String == "album",
+                let title = names(item["titleLinks"]).first, let page = url(content["url"], on: "music.apple.com")
+            else { return nil }
+            // Several artists are linked one by one. Elsewhere Apple writes them as "A, B & C".
+            let artists = names(item["subtitleLinks"])
+            let artist = [artists.dropLast().joined(separator: ", "), artists.last ?? ""].filter { !$0.isEmpty }
+            return .init(artist: artist.joined(separator: " & "), title: title, page: page)
+        }
+    }
+
+    private static func sections(of data: Data) -> [[String: Any]] {
         guard let tag = data.range(of: Data(#"id="serialized-server-data""#.utf8)),
             let start = data[tag.upperBound...].firstIndex(of: UInt8(ascii: ">")),
             let end = data.range(of: Data("</script>".utf8), in: start..<data.endIndex),
             let page = try? JSONSerialization.jsonObject(with: data[(start + 1)..<end.lowerBound]) as? [String: Any],
-            let content = (page["data"] as? [[String: Any]])?.first?["data"] as? [String: Any],
-            let section = (content["sections"] as? [[String: Any]])?.first
-        else { return nil }
-        return (section["items"] as? [[String: Any]])?.first
+            let content = (page["data"] as? [[String: Any]])?.first?["data"] as? [String: Any]
+        else { return [] }
+        return content["sections"] as? [[String: Any]] ?? []
     }
 
     static func dictionary(_ value: Any?) -> [String: Any]? {

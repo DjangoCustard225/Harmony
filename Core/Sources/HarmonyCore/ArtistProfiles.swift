@@ -126,11 +126,23 @@ public actor ArtistProfileClient {
     /// The moving versions of an album's cover, or nil without any. Waits its turn after other searches.
     public func motion(album: String, artist: String) async throws -> AlbumMotion? {
         guard !Self.normalized(album).isEmpty, !Self.normalized(artist).isEmpty else { return nil }
-        let results = try await searchApple("album", for: "\(artist) \(album)", waits: true)
+        let term = "\(artist) \(album)"
+        let results = try await searchApple("album", for: term, waits: true)
         let pages = try Self.applePages(results, album: album, artist: artist).prefix(2)
-        // Both at once, since a page takes over a second. The album itself goes before its other edition.
-        async let other = pages.count > 1 ? request(pages[1]) : nil
+        if let motion = try await motion(onOneOf: pages) { return motion }
+        // That search leaves out some albums, and the explicit edition of many others, which is often the only
+        // one with a moving cover. Apple Music's own search has them.
+        var search = URLComponents(string: "https://music.apple.com/us/search")!
+        search.queryItems = [URLQueryItem(name: "term", value: term)]
+        let others = Self.applePages(inSearch: try await request(search.url!), album: album, artist: artist)
+        let tried = Set(pages.map(\.lastPathComponent))
+        return try await motion(onOneOf: others.filter { !tried.contains($0.lastPathComponent) }.prefix(2))
+    }
+
+    /// Reads the pages at the same time, since each takes over a second. The first one's cover goes first.
+    private func motion(onOneOf pages: ArraySlice<URL>) async throws -> AlbumMotion? {
         guard let page = pages.first else { return nil }
+        async let other = pages.count > 1 ? request(pages[pages.startIndex + 1]) : nil
         if let motion = AlbumMotion.inPage(try await request(page)) { return motion }
         return try await other.flatMap(AlbumMotion.inPage)
     }
@@ -172,7 +184,13 @@ public actor ArtistProfileClient {
         return page
     }
 
-    /// The pages of an album: first the ones with its exact title, then its other editions.
+    /// An album as Apple lists it.
+    struct AppleAlbum: Equatable {
+        let artist, title: String
+        let page: URL
+    }
+
+    /// The pages of an album in the results of a search.
     static func applePages(_ data: Data, album: String, artist: String) throws -> [URL] {
         struct Response: Decodable { let results: [Item] }
         struct Item: Decodable {
@@ -180,15 +198,28 @@ public actor ArtistProfileClient {
             let collectionName: String?
             let collectionViewUrl: String?
         }
-        let results = try JSONDecoder().decode(Response.self, from: data).results.filter {
-            normalized($0.artistName ?? "") == normalized(artist)
+        let found = try JSONDecoder().decode(Response.self, from: data).results.compactMap { item in
+            https(item.collectionViewUrl).map {
+                AppleAlbum(artist: item.artistName ?? "", title: item.collectionName ?? "", page: $0)
+            }
         }
+        return editions(of: album, by: artist, in: found)
+    }
+
+    /// The pages of an album on Apple Music's search page.
+    static func applePages(inSearch data: Data, album: String, artist: String) -> [URL] {
+        editions(of: album, by: artist, in: ApplePage.albums(in: data))
+    }
+
+    /// First the albums with this exact title, then its other editions.
+    private static func editions(of album: String, by artist: String, in found: [AppleAlbum]) -> [URL] {
         let title = normalized(album), plain = AlbumMotion.plainTitle(album)
-        let exact = results.filter { normalized($0.collectionName ?? "") == title }
-        let others = results.filter {
-            normalized($0.collectionName ?? "") != title && AlbumMotion.plainTitle($0.collectionName ?? "") == plain
+        let found = found.filter {
+            $0.page.host == "music.apple.com" && normalized($0.artist) == normalized(artist)
         }
-        return (exact + others).compactMap { https($0.collectionViewUrl) }.filter { $0.host == "music.apple.com" }
+        let exact = found.filter { normalized($0.title) == title }
+        let others = found.filter { normalized($0.title) != title && AlbumMotion.plainTitle($0.title) == plain }
+        return (exact + others).map(\.page)
     }
 
     static func applePictures(inPage data: Data) -> ApplePictures {
