@@ -87,8 +87,7 @@ struct PlaylistsView: View {
                 }
                 .listRowBackground(Color.clear)
                 .contextMenu {
-                    SongCollectionActions(songs: store.songs(in: playlist))
-                    FavoriteButton(id: playlist.id, kind: .playlist)
+                    PlaylistMenuItems(playlist: playlist)
                     Section {
                         Button("Rename", systemImage: "pencil") { renaming = playlist }
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = playlist }
@@ -99,7 +98,17 @@ struct PlaylistsView: View {
                 }
             }
         }
-        .listStyle(.plain)
+        .listStyle(.plain).steadyBottom()
+    }
+}
+
+/// A view of its own, so a playlist's menu is only made once it opens, not for every row.
+private struct PlaylistMenuItems: View {
+    @Environment(AppStore.self) private var store
+    let playlist: Playlist
+    var body: some View {
+        SongCollectionActions(songs: store.songs(in: playlist))
+        FavoriteButton(id: playlist.id, kind: .playlist)
     }
 }
 

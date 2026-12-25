@@ -1,32 +1,34 @@
 import Foundation
 import HarmonyCore
 
-/// Stores playlists in Playlists.json next to the music library's own index (see `LibraryLocations`).
+/// Playlists, saved in Playlists.json next to the music library's own index (see `LibraryLocations`).
 @MainActor
 final class PlaylistLibrary {
-    private let file: URL
-    private(set) var collection = PlaylistCollection()
+    private(set) var collection: PlaylistCollection
     /// Set when an existing file couldn't be read. It is left in place until the user changes a playlist.
     private(set) var loadError: Error?
+    private let writer = FileWriter(LibraryLocations.playlists)
 
-    init() throws {
-        file = LibraryLocations.playlists
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
-        do {
-            collection = try JSONDecoder().decode(PlaylistCollection.self, from: Data(contentsOf: file))
-        } catch {
+    init(_ saved: Result<PlaylistCollection?, Error>) {
+        switch saved {
+        case .success(let value): collection = value ?? PlaylistCollection()
+        case .failure(let error):
+            collection = PlaylistCollection()
             loadError = error
         }
     }
 
-    /// Applies a change and saves it. Nothing changes in memory if the file can't be written.
+    /// Applies a change and saves it in the background. If that fails the change stays in memory, and the
+    /// next save writes it too.
     @discardableResult
-    func update<Result>(_ change: (inout PlaylistCollection) -> Result) throws -> Result {
-        var updated = collection
-        let result = change(&updated)
-        try JSONEncoder().encode(updated).write(to: file, options: .atomic)
-        collection = updated
+    func update<Result>(
+        _ change: (inout PlaylistCollection) -> Result, onFailure: @escaping @MainActor (Error) -> Void
+    ) -> Result {
+        let result = change(&collection)
         loadError = nil
+        writer.write(priority: .userInitiated, { self.collection }, onFailure: onFailure)
         return result
     }
+
+    func waitForWrites() async { await writer.finish() }
 }

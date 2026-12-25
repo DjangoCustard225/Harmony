@@ -39,7 +39,7 @@ struct TrackInfoView: View {
                 ContentUnavailableView("Song no longer available", systemImage: "music.note")
             }
         }
-        .scrollIndicators(.never)
+        .scrollIndicators(.never).steadyBottom()
         .navigationTitle("Song Info").navigationBarTitleDisplayMode(.inline).pageBackground()
         .toolbar {
             if track != nil {

@@ -2,17 +2,21 @@ import CoreImage
 import HarmonyCore
 import SwiftUI
 
-/// An artist's photo across the top of the page, fading into it below.
+/// An artist's photo across the top of the page, fading into it below. It's square on iPhone and a wide band
+/// from the middle of the photo on iPad.
 struct ArtworkHeaderView: View {
+    @Environment(\.roomyLayout) private var roomy
     let artist: Artist
     /// The colour the artwork fades into.
     let fade: Color
     /// How far the photo's colours reach below it, behind the name and buttons.
     nonisolated fileprivate static let extensionHeight: CGFloat = 140
+    /// The band's height, as in Apple Music.
+    nonisolated static func height(across width: CGFloat) -> CGFloat { min(520, (width * 0.483).rounded()) }
 
     var body: some View {
-        ArtistPhoto(artist: artist, size: 1200) { photo in
-            HeaderPicture(artist: artist, photo: photo, fade: fade)
+        ArtistPhoto(artist: artist, size: roomy ? ArtistProfileStore.bandPixels : 1200) { photo in
+            HeaderPicture(artist: artist, photo: photo, fade: fade, band: roomy)
         }
         .transaction { $0.animation = nil }
         .accessibilityHidden(true)
@@ -28,6 +32,7 @@ private struct HeaderPicture: View {
     let artist: Artist
     let photo: UIImage?
     let fade: Color
+    let band: Bool
     @State private var width: CGFloat = 0
     @State private var made: UIImage?
 
@@ -42,7 +47,7 @@ private struct HeaderPicture: View {
         let picture = photo.flatMap { Self.finished.object(forKey: $0) ?? made }
         // Cover fractional-pixel gaps while the native scroll view restores its top inset.
         let overlap = 1 / max(1, displayScale)
-        Color.clear.aspectRatio(1, contentMode: .fit)
+        Color.clear.modifier(HeaderShape(height: band ? ArtworkHeaderView.height(across: width) : nil))
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
             .overlay {
                 ZStack {
@@ -71,12 +76,20 @@ private struct HeaderPicture: View {
             .task(id: Request(photo: photo.map(ObjectIdentifier.init), width: width)) {
                 guard let photo, width > 0 else { return }
                 if Self.finished.object(forKey: photo)?.size.width == width { return }
+                let area = CGSize(width: width, height: band ? ArtworkHeaderView.height(across: width) : width)
                 let picture = await photo.headerPicture(
-                    width: width, extended: ArtworkHeaderView.extensionHeight, scale: displayScale)
+                    size: area, extended: ArtworkHeaderView.extensionHeight, scale: displayScale)
                 guard !Task.isCancelled, let picture else { return }
                 Self.finished.setObject(picture, forKey: photo)
                 made = picture
             }
+    }
+
+    private struct HeaderShape: ViewModifier {
+        let height: CGFloat?
+        func body(content: Content) -> some View {
+            if let height { content.frame(height: max(1, height)) } else { content.aspectRatio(1, contentMode: .fit) }
+        }
     }
 
     private struct Request: Equatable {
@@ -125,9 +138,9 @@ extension UIImage {
     private static let blurring = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
 
     /// The photo fading into a blurred copy of itself, which carries its colours on below its lower edge.
-    @concurrent fileprivate func headerPicture(width: CGFloat, extended: CGFloat, scale: CGFloat) async -> UIImage? {
-        guard let glow = headerGlow(width: width, extended: extended) else { return nil }
-        let canvas = CGRect(x: 0, y: 0, width: width, height: width + extended)
+    @concurrent fileprivate func headerPicture(size: CGSize, extended: CGFloat, scale: CGFloat) async -> UIImage? {
+        guard let glow = headerGlow(size: size, extended: extended) else { return nil }
+        let canvas = CGRect(x: 0, y: 0, width: size.width, height: size.height + extended)
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
@@ -136,16 +149,15 @@ extension UIImage {
             context.drawFaded(
                 in: canvas, stops: [(0, 0), (0.32, 0), (0.55, 1), (0.78, 1), (1, 0)]
             ) { glow.draw(in: canvas) }
-            let square = CGRect(x: 0, y: 0, width: width, height: width)
-            context.drawFaded(in: square, stops: [(0, 1), (0.5, 1), (0.72, 0.7), (1, 0)]) {
-                draw(in: filling(square))
-            }
+            context.drawFaded(
+                in: CGRect(origin: .zero, size: size), stops: [(0, 1), (0.5, 1), (0.72, 0.7), (1, 0)]
+            ) { draw(in: filling(CGRect(origin: .zero, size: size), stretched: false)) }
         }
     }
 
     /// The photo, stretched below its lower edge and blurred. A point per pixel is plenty for a blur this soft.
-    private func headerGlow(width: CGFloat, extended: CGFloat) -> UIImage? {
-        let canvas = CGRect(x: 0, y: 0, width: width.rounded(), height: (width + extended).rounded())
+    private func headerGlow(size: CGSize, extended: CGFloat) -> UIImage? {
+        let canvas = CGRect(x: 0, y: 0, width: size.width.rounded(), height: (size.height + extended).rounded())
         // Past the edges, so the blur has something to draw on there.
         let margin: CGFloat = 96
         let format = UIGraphicsImageRendererFormat()
@@ -155,7 +167,7 @@ extension UIImage {
             .image { context in
                 let area = CGRect(
                     x: margin - canvas.width * 0.06, y: margin, width: canvas.width * 1.12,
-                    height: width + extended + 64)
+                    height: size.height + extended + 64)
                 context.clip(to: area)
                 draw(in: filling(area))
             }
@@ -167,12 +179,20 @@ extension UIImage {
         return Self.blurring.createCGImage(blurred, from: area).map { UIImage(cgImage: $0) }
     }
 
-    /// Where to draw the photo so that its middle square fills `area`, stretched with it.
-    private func filling(_ area: CGRect) -> CGRect {
-        let shorter = max(1, min(size.width, size.height))
-        let drawn = CGSize(width: area.width * size.width / shorter, height: area.height * size.height / shorter)
+    /// Where to draw the photo so that it fills `area`. If it's too tall, more is cut below than above, where
+    /// the faces are. `stretched` keeps its middle square in view instead and stretches it with the area.
+    private func filling(_ area: CGRect, stretched: Bool = true) -> CGRect {
+        let across = area.width / max(1, size.width), down = area.height / max(1, size.height)
+        let even = max(across, down)
+        let square = max(1, min(size.width, size.height))
+        let drawn =
+            stretched
+            ? CGSize(width: area.width * size.width / square, height: area.height * size.height / square)
+            : CGSize(width: size.width * even, height: size.height * even)
+        let above: CGFloat = stretched || area.height >= area.width ? 0.5 : 0.25
         return CGRect(
-            x: area.midX - drawn.width / 2, y: area.midY - drawn.height / 2, width: drawn.width, height: drawn.height)
+            x: area.midX - drawn.width / 2, y: area.minY - (drawn.height - area.height) * above, width: drawn.width,
+            height: drawn.height)
     }
 }
 
@@ -199,14 +219,20 @@ extension CGContext {
 struct ArtworkScrollEdges: ViewModifier {
     /// Whether text that scrolls up to the clock is blurred there.
     var blursText = false
+    /// Whether that's below a photo across an iPad.
+    var band = false
     @Environment(\.wideLayout) private var wide
     @State private var textAtTop = false
 
     func body(content: Content) -> some View {
         content
-            .onScrollGeometryChange(for: Bool.self) { [blursText, wide] in
-                // The name sits near the bottom of the photo, which is as tall as the page is wide.
-                blursText && $0.contentOffset.y > (wide ? 40 : min(640, $0.containerSize.width) - 120)
+            .onScrollGeometryChange(for: Bool.self) { [blursText, wide, band] in
+                // The name sits near the bottom of the photo.
+                blursText
+                    && $0.contentOffset.y
+                        > (band
+                            ? ArtworkHeaderView.height(across: $0.containerSize.width) - 120
+                            : wide ? 40 : min(640, $0.containerSize.width) - 120)
             } action: {
                 textAtTop = $1
             }
@@ -234,9 +260,17 @@ struct ArtworkPage<Header: View, Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.appTheme) private var theme
     @Environment(\.wideLayout) private var wide
+    @Environment(\.roomyLayout) private var roomy
     @Environment(AppStore.self) private var store
 
+    /// Lines of songs longer than this are hard to follow.
+    private var width: CGFloat { wide ? 1100 : 640 }
+    private var margin: CGFloat { roomy ? 34 : 20 }
     private var card: Bool { if case .artist = cover { false } else { true } }
+    /// Whether an artist's photo goes across the page on iPad. Without one the page looks like an album's.
+    private var band: Bool {
+        if case .artist(let artist) = cover { roomy && !store.artistProfiles.lacksPhoto(artist) } else { false }
+    }
     private var dark: Bool {
         if case .artist(let artist) = cover { store.artistProfiles.hasPhoto(artist) } else { true }
     }
@@ -244,7 +278,7 @@ struct ArtworkPage<Header: View, Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                CollectionHeader(overlap: card ? 0 : 57) {
+                CollectionHeader(stacks: band, overlap: card ? 0 : 57) {
                     switch cover {
                     case .album(let id): CoverHeaderView(ids: [id].compactMap(\.self), card: true)
                     case .playlist(let ids): CoverHeaderView(ids: ids, card: true)
@@ -260,55 +294,42 @@ struct ArtworkPage<Header: View, Content: View>: View {
                     case .playlist(let ids): CoverHeaderView(ids: ids)
                     case .artist(let artist): ArtworkHeaderView(artist: artist, fade: theme.background)
                     }
-                }
+                }.frame(maxWidth: card ? width : roomy ? .infinity : width)
                 VStack(spacing: 24) { content }
-                    .padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 28)
-            }.frame(maxWidth: wide ? 1000 : 640).frame(maxWidth: .infinity)
-                .background { NativeScrollToTop().frame(width: 0, height: 0) }
+                    .padding(.horizontal, margin).padding(.top, roomy ? 34 : 24).padding(.bottom, 28)
+                    .frame(maxWidth: width)
+            }
+            .environment(\.pageMargin, margin).frame(maxWidth: .infinity)
+            .background { NativeScrollToTop(setsOwnMargins: true).frame(width: 0, height: 0) }
         }
+        .steadyBottom(ignoring: .vertical)
         .modifier(CoverBackground(cover: cover))
-        .artworkPage(alwaysDark: dark, blursText: !card)
+        .artworkPage(alwaysDark: dark, blursText: !card, band: band)
     }
 }
 
 extension View {
-    fileprivate func artworkPage(alwaysDark: Bool, blursText: Bool) -> some View {
-        modifier(SteadyInsets())
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+    fileprivate func artworkPage(alwaysDark: Bool, blursText: Bool, band: Bool) -> some View {
+        navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .pageBackground()
-            .modifier(ArtworkScrollEdges(blursText: blursText))
+            .modifier(ArtworkScrollEdges(blursText: blursText, band: band))
             .tint(.primary)
             .toolbarBackground(.hidden, for: .navigationBar)
             .modifier(DarkScheme(enabled: alwaysDark))
     }
 }
 
-/// Lets a page reach every edge, with room for the tab bar and the mini player that stays the same while they
-/// shrink and grow. If it changed while the page bounces back to its top, the system would finish the bounce by
-/// itself, and a photo that stretches with the page would come loose from the top of the screen.
-private struct SteadyInsets: ViewModifier {
-    @State private var bottom: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content.contentMargins(.bottom, bottom, for: .scrollContent)
-            .ignoresSafeArea(.container, edges: .vertical)
-            .onGeometryChange(for: CGFloat.self, of: \.safeAreaInsets.bottom) { bottom = max(bottom, $0) }
-    }
-}
-
 /// Keeps pages filled with a picture's colour dark in light mode, with the tab bar left light.
 private struct DarkScheme: ViewModifier {
-    @Environment(AppNavigation.self) private var navigation
     let enabled: Bool
     /// The app's appearance, read from above this page's own dark override.
     @Environment(\.colorScheme) private var appearance
 
     func body(content: Content) -> some View {
         // No branches: an artist's photo can arrive while the page is open, which mustn't start it over.
-        let dark = enabled && !navigation.hasSidebar
-        content.toolbarColorScheme(dark ? .dark : nil, for: .navigationBar)
-            .environment(\.colorScheme, dark ? .dark : appearance)
-            .toolbarColorScheme(dark && appearance == .light ? .light : nil, for: .tabBar)
+        content.toolbarColorScheme(enabled ? .dark : nil, for: .navigationBar)
+            .environment(\.colorScheme, enabled ? .dark : appearance)
+            .toolbarColorScheme(enabled && appearance == .light ? .light : nil, for: .tabBar)
     }
 }
 
@@ -379,6 +400,7 @@ struct CoverHeaderView: View {
     let ids: [String]
     /// Only the cover, for the wide layout, which places it itself.
     var card = false
+    @Environment(\.coverMotion) private var motion
 
     @ViewBuilder var body: some View {
         if card {
@@ -398,6 +420,7 @@ struct CoverHeaderView: View {
     private var framed: some View {
         ArtworkMosaic(ids: ids)
             .aspectRatio(1, contentMode: .fit)
+            .overlay { if let motion { MotionCoverView(clip: motion) } }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
                 // A faint light outline, so the cover stands out on dark pages.
@@ -408,19 +431,17 @@ struct CoverHeaderView: View {
     }
 }
 
-/// Fills an album or playlist page with a colour taken from its cover, as Apple Music does on iPhone.
-/// Beside the sidebar pages keep the plain background, as they do on iPad.
+/// Fills an album or playlist page with a colour taken from its cover, as Apple Music does.
 struct CoverPageBackground: ViewModifier {
     @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
-    @Environment(AppNavigation.self) private var navigation
     let id: String?
     @State private var color: Color?
 
     func body(content: Content) -> some View {
         content
-            .environment(\.appTheme, navigation.hasSidebar ? theme : theme.onCoverColor)
-            .background { if !navigation.hasSidebar { (color ?? .black).ignoresSafeArea() } }
+            .environment(\.appTheme, theme.onCoverColor)
+            .background { (color ?? .black).ignoresSafeArea() }
             .task(id: "\(store.sessionID):\(id ?? "")") {
                 guard let id, let library = store.library,
                     let image = await store.artwork.image(id: id, library: library, size: 600)

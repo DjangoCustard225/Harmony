@@ -7,8 +7,7 @@ import UIKit
 ///
 /// The card's size and the cover follow one spring. Its top edge follows another, which carries on at the
 /// finger's speed after a pull but always heads for the mini player. Core Animation plays both, so they stay
-/// smooth while the app is busy. Without a mini player to grow out of, as on iPad, the player slides over the
-/// page instead.
+/// smooth while the app is busy. Without a mini player to grow out of, the player slides over the page instead.
 @MainActor
 final class PlayerMorphView: UIView {
     private static let spring = PlayerSpring(response: 0.35, damping: 1)
@@ -259,11 +258,12 @@ final class PlayerMorphView: UIView {
         whiteRow.isHidden = place?.style != .light
         guard let place else { return }
         for view in [glass, row] { view.overrideUserInterfaceStyle = place.style }
-        for view in [row, whiteRow] { view.fit(to: place.bar.size) }
+        for view in [row, whiteRow] { view.fit(to: place.bar.size, layout: place.layout) }
         guard artwork == nil, let artwork = content.firstSubview(of: PlayerArtworkView.self),
             artwork.isVisible(in: content)
         else { return }
         self.artwork = artwork
+        artwork.takeOff()
         artwork.carrier.center = artwork.convert(artwork.carrier.center, to: content)
         // One that fills the top of the screen lies behind the title.
         if artwork.tallness > 0 {
@@ -368,13 +368,13 @@ final class MiniPlayerRow: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func fit(to size: CGSize) {
+    func fit(to size: CGSize, layout: MiniPlayerAnchor.Layout) {
         guard bounds.size != size else { return }
         UIView.performWithoutAnimation {
             frame = CGRect(origin: .zero, size: size)
-            let inset = MiniPlayer.titleInset, width = MiniPlayer.buttonsWidth
+            let inset = layout.titleInset, width = layout.buttonsWidth
             title.frame = CGRect(
-                x: inset, y: 0, width: max(0, size.width - inset - width - MiniPlayer.spacing), height: size.height)
+                x: inset, y: 0, width: max(0, size.width - inset - width - layout.spacing), height: size.height)
             buttons.frame = CGRect(x: size.width - width, y: 0, width: width, height: size.height)
         }
     }

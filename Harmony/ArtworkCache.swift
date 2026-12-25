@@ -10,6 +10,8 @@ final class ArtworkCache {
     /// any more, such as for a row scrolled off screen, is cancelled so visible covers load first.
     private var loads: [String: (task: Task<UIImage?, Never>, waiters: Set<UUID>)] = [:]
     private var generation = UUID()
+    /// The mini player's cover. The player grows out of it, even if the system has just emptied the cache.
+    private var playing: (key: String, image: UIImage)?
     init() {
         // About a hundred album covers and several screens of song rows, so going back to a page shows
         // them at once. The system empties the cache itself when memory runs short.
@@ -17,7 +19,12 @@ final class ArtworkCache {
         cache.countLimit = 600
     }
     func cachedImage(id: String, size: Int) -> UIImage? {
-        cache.object(forKey: key(id: id, size: size) as NSString)
+        let key = key(id: id, size: size)
+        guard let image = cache.object(forKey: key as NSString) else {
+            return playing?.key == key ? playing?.image : nil
+        }
+        if size == MiniPlayer.artworkPixels { playing = (key, image) }
+        return image
     }
 
     func image(id: String, library: LocalMusicLibrary, size: Int = 600) async -> UIImage? {
@@ -46,6 +53,7 @@ final class ArtworkCache {
         guard usable, let result else { return nil }
         let cost = result.cgImage.map { $0.bytesPerRow * $0.height } ?? Int(result.size.width * result.size.height * 4)
         cache.setObject(result, forKey: key as NSString, cost: cost)
+        if size == MiniPlayer.artworkPixels { playing = (key, result) }
         return result
     }
 
@@ -87,5 +95,6 @@ final class ArtworkCache {
         loads.values.forEach { $0.task.cancel() }
         loads.removeAll()
         cache.removeAllObjects()
+        playing = nil
     }
 }

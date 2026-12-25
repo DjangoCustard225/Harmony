@@ -137,7 +137,8 @@ struct RootView: View {
                 AlbumNavigationStack(tab: .browse) { BrowseView() }
             }
             Tab("Settings", systemImage: "gearshape", value: .settings) {
-                NavigationStack { SettingsView() }.tint(AppTheme.library.accent).floatingPlayer()
+                NavigationStack { SettingsView() }.tint(AppTheme.library.accent).measuresBottomBars()
+                    .floatingPlayer()
                     .reportsTabBarPlacement(for: .settings)
             }
             // Pinned to the bottom of the sidebar instead.

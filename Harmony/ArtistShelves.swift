@@ -29,6 +29,7 @@ private struct Shelf<Items: View>: View {
     let title: String
     let page: LibraryPage?
     @ViewBuilder var items: Items
+    @Environment(\.pageMargin) private var margin
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ShelfTitle(title: title, page: page)
@@ -36,8 +37,8 @@ private struct Shelf<Items: View>: View {
                 LazyHStack(alignment: .top, spacing: 12) { items }.scrollTargetLayout()
             }
             .scrollTargetBehavior(.viewAligned)
-            .contentMargins(.horizontal, 20, for: .scrollContent)
-            .padding(.horizontal, -20)
+            .contentMargins(.horizontal, margin, for: .scrollContent)
+            .padding(.horizontal, -margin)
         }
     }
 }
@@ -47,7 +48,7 @@ struct ShelfPage<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
     var body: some View {
-        ScrollView { content.scrollPageContent() }
+        ScrollView { content.scrollPageContent() }.steadyBottom()
             .navigationTitle(title)
             .pageBackground()
     }
@@ -148,21 +149,50 @@ extension ReleaseDate {
     }
 }
 
-/// The artist's most played songs, five to a page, swiping sideways for the next five.
+/// On iPad, the newest album or single beside the top songs.
+struct LatestReleaseFeature: View {
+    @Environment(\.appTheme) private var theme
+    let album: Album
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ShelfTitle(title: "Latest Release")
+            AlbumLink(album: album) {
+                HStack(spacing: 16) {
+                    ArtworkView(id: album.coverArt, cornerRadius: 8).frame(width: 170, height: 170)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let date = album.released?.text { Text(date).foregroundStyle(theme.secondary) }
+                        Text(album.name).fontWeight(.semibold).foregroundStyle(.primary).lineLimit(3)
+                        Text(counted(album.songs.count, "Song", "Songs")).foregroundStyle(theme.secondary)
+                    }.font(.subheadline)
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle()).accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+/// The artist's most played songs, a few to a page, swiping sideways for the next ones.
 struct TopSongs: View {
     @Environment(\.appTheme) private var theme
+    @Environment(\.roomyLayout) private var roomy
+    @Environment(\.pageMargin) private var margin
     let songs: [Song]
     let loading: Bool
+    /// How many pages are side by side. On iPhone there's always one, across the whole screen.
+    var columns = 2
+    private var rows: Int { roomy ? 3 : 5 }
     /// The page in view, for the dots below.
     @State private var current: Int? = 0
 
     var body: some View {
         let title = "Top Songs"
         VStack(alignment: .leading, spacing: 9) {
-            ShelfTitle(title: title, page: songs.count > 5 ? .songs(songs, title: title) : nil)
+            ShelfTitle(
+                title: title, page: songs.count > rows * (roomy ? columns : 1) ? .songs(songs, title: title) : nil)
             if loading {
                 // Hold the space until the ranking arrives, so the albums below don't jump.
-                VStack(spacing: 0) { ForEach(0..<5, id: \.self) { _ in placeholder } }.accessibilityHidden(true)
+                VStack(spacing: 0) { ForEach(0..<rows, id: \.self) { _ in placeholder } }.accessibilityHidden(true)
             } else {
                 pages
             }
@@ -172,10 +202,10 @@ struct TopSongs: View {
     private var pages: some View {
         // The rest are a tap on the title away.
         let shown = min(songs.count, 20)
-        let pages = stride(from: 0, to: shown, by: 5).map { $0..<min($0 + 5, shown) }
+        let pages = stride(from: 0, to: shown, by: rows).map { $0..<min($0 + rows, shown) }
         return VStack(spacing: 6) {
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 40) {
+                LazyHStack(alignment: .top, spacing: roomy ? 20 : 40) {
                     ForEach(pages.indices, id: \.self) { page in
                         VStack(spacing: 0) {
                             ForEach(pages[page], id: \.self) { index in
@@ -188,17 +218,18 @@ struct TopSongs: View {
                             }
                         }
                         // The container width already excludes the 20-point margins, so each page fills the
-                        // content width exactly and the next page starts off screen.
-                        .containerRelativeFrame(.horizontal)
+                        // content width exactly and the next page starts off screen, or fills its share on iPad.
+                        .containerRelativeFrame(.horizontal, count: roomy ? columns : 1, spacing: 20)
                     }
                 }
                 .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+            .scrollTargetBehavior(.viewAligned(limitBehavior: roomy ? .automatic : .always))
             .scrollPosition(id: $current)
-            .contentMargins(.horizontal, 20, for: .scrollContent)
-            .padding(.horizontal, -20)
-            if pages.count > 1 { dots(count: pages.count) }
+            .contentMargins(.leading, roomy && columns == 1 ? 0 : margin, for: .scrollContent)
+            .contentMargins(.trailing, margin, for: .scrollContent)
+            .padding(.leading, roomy && columns == 1 ? 0 : -margin).padding(.trailing, -margin)
+            if pages.count > 1, !roomy { dots(count: pages.count) }
         }
     }
 

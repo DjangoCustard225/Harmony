@@ -349,17 +349,19 @@ final class PlayerStore {
     private static let positionKey = "playbackPosition"
     private static let positionSongKey = "playbackPositionSong"
 
-    /// Brings back the queue saved when Harmony last closed, paused where it was. `song` finds
-    /// a song in the library by ID.
-    func restoreSession(song: (String) -> Song?) {
+    /// The queue saved when Harmony last closed. `song` finds a song in the library by ID.
+    nonisolated static func savedQueue(song: (String) -> Song?) -> PlaybackQueue? {
+        let saved: PlaybackQueue.Saved? = try? LibraryLocations.read(LibraryLocations.queue)
+        return saved.flatMap { PlaybackQueue($0, song: song) }
+    }
+
+    /// Brings back the last queue, paused where it was.
+    func restoreSession(_ restored: PlaybackQueue?) {
         defer {
             if resumeWhenRestored { resume() }
             resumeWhenRestored = false
         }
-        guard current == nil, let data = try? Data(contentsOf: LibraryLocations.queue),
-            let saved = try? JSONDecoder().decode(PlaybackQueue.Saved.self, from: data),
-            let restored = PlaybackQueue(saved, song: song)
-        else { return }
+        guard current == nil, let restored else { return }
         let defaults = UserDefaults.standard
         let position =
             defaults.string(forKey: Self.positionSongKey) == restored.current?.id
@@ -559,13 +561,23 @@ final class PlayerStore {
         guard canSeek, loadedSongID != nil else { return }
         guard let request = timeline.beginSeek(to: seconds) else { return }
         atEnd = false
-        player.seek(to: request.target)
-        // A seek into a finished song plays on if playback was wanted.
-        if wantsPlayback && !player.isPlaying { try? player.play() }
-        timeline.completeSeek(request, at: player.timing?.elapsed ?? request.target)
+        // The new place shows at once; the audio follows as soon as it's been read.
         publishTimeline()
-        syncPlaying()
-        updateNowPlaying(force: true)
+        let playbackID = playbackID, wantedPlayback = wantsPlayback
+        player.seek(to: request.target) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.playbackID == playbackID, self.timeline.pendingSeek == request else { return }
+                // A seek into a finished song plays on if playback was wanted.
+                if wantedPlayback, self.wantsPlayback, !self.player.isPlaying {
+                    await withCheckedContinuation { done in self.player.play { _ in done.resume() } }
+                    guard self.playbackID == playbackID else { return }
+                }
+                self.timeline.completeSeek(request, at: self.player.timing?.elapsed ?? request.target)
+                self.publishTimeline()
+                self.syncPlaying()
+                self.updateNowPlaying(force: true)
+            }
+        }
     }
 
     func previous() {
@@ -753,38 +765,27 @@ final class PlayerStore {
         var lookahead = queue
         let following = error == nil && lookahead.advance(automatic: true) ? lookahead.current : nil
         let fade = following.map { crossfade(from: song, to: $0) } ?? 0
-        // Only a song already on the device is queued; reading one that isn't would wait for its
-        // download. `prefetch` queues it once it arrives.
-        let ready = fade > 0 ? following.flatMap { library.readyURL($0.id) } : nil
-        prefetch(after: lookahead, first: following, queuesFirst: fade > 0 && ready == nil)
-        guard let following, let url = ready else {
-            player.setNext(id: nil, url: nil)
-            return
-        }
-        let gain = knownGain(of: following.id)
-        player.setNext(id: following.id, url: url, crossfade: fade, gain: gain ?? 1)
-        // Read well before the song fades in.
-        if gain == nil { Task { player.setGain(await self.gain(of: following.id, url: url), for: following.id) } }
-    }
-
-    /// Asks for the next three songs; `queue` is already at `first`. With `queuesFirst`, it then waits
-    /// for `first` to download and queues it for its crossfade.
-    private func prefetch(after queue: PlaybackQueue, first: Song?, queuesFirst: Bool) {
         prefetching?.cancel()
         prefetching = nil
-        guard let first, let library else { return }
-        var lookahead = queue
-        var ids = [first.id]
+        // Without a file this only takes out a song that no longer comes next, or fades differently.
+        player.setNext(id: fade > 0 ? following?.id : nil, url: nil, crossfade: fade)
+        guard let following else { return }
+        var ids = [following.id]
         while ids.count < 3, lookahead.advance(automatic: true), let song = lookahead.current, !ids.contains(song.id) {
             ids.append(song.id)
         }
         prefetching = Task { [weak self, ids] in
             await library.requestDownloads(ids)
-            guard queuesFirst, !Task.isCancelled,
-                (try? await library.downloadedURL(first.id, timeout: .seconds(3600), checkingEvery: .seconds(2)))
-                    != nil, !Task.isCancelled
+            // Reading a song that isn't on the device would hold up the player, so it's queued once it is.
+            guard fade > 0, !Task.isCancelled,
+                let url = try? await library.downloadedURL(
+                    following.id, timeout: .seconds(3600), checkingEvery: .seconds(2)),
+                !Task.isCancelled, let self
             else { return }
-            self?.refreshPreload()
+            let gain = knownGain(of: following.id)
+            player.setNext(id: following.id, url: url, crossfade: fade, gain: gain ?? 1)
+            // Read well before the song fades in.
+            if gain == nil { player.setGain(await self.gain(of: following.id, url: url), for: following.id) }
         }
     }
 

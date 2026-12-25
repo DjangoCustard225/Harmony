@@ -16,6 +16,10 @@ final class WidgetPublisher {
     /// The latest write; each one waits for the one before.
     private var writing: Task<Void, Never>?
     private var queueChanges: AnyCancellable?
+    /// What covers are called in the shared folder, by song. Refreshing tags can replace a cover, which
+    /// starts a new session.
+    private var coverNames: [String: String] = [:]
+    private var coverSession: UUID?
 
     func start() {
         guard queueChanges == nil, SharedContainer.widgets != nil else { return }
@@ -118,12 +122,22 @@ final class WidgetPublisher {
 
     private func content(covers: inout [String: @MainActor () async -> UIImage?]) -> WidgetContent {
         let player = store.player, artwork = store.artwork, profiles = store.artistProfiles
+        if coverSession != store.sessionID {
+            coverSession = store.sessionID
+            coverNames = [:]
+        }
 
         func cover(_ id: String?) -> String? {
             guard let id, let library = store.library, let file = library.artworkURL(id) else { return nil }
-            // Refreshing tags can replace a cover, which gets it a new name.
-            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            let name = "\(id)-\(Int(modified?.timeIntervalSince1970 ?? 0)).jpg"
+            let name: String
+            if let known = coverNames[id] {
+                name = known
+            } else {
+                let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?
+                    .contentModificationDate
+                name = "\(id)-\(Int(modified?.timeIntervalSince1970 ?? 0)).jpg"
+                coverNames[id] = name
+            }
             covers[name] = { await artwork.image(id: id, library: library, size: 480) }
             return name
         }

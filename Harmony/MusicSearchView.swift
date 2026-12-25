@@ -22,7 +22,7 @@ struct MusicSearchView: View {
             if store.songs.isEmpty {
                 LibraryEmptyState(title: "Nothing to search", symbol: "magnifyingglass")
             } else if term.isEmpty, !store.genres.isEmpty {
-                ScrollView { GenreTiles(genres: store.genres, art: art).scrollPageContent() }
+                ScrollView { GenreTiles(genres: store.genres, art: art).scrollPageContent() }.steadyBottom()
             } else if term.isEmpty {
                 ContentUnavailableView(
                     "Search your library", systemImage: "magnifyingglass",
@@ -39,7 +39,7 @@ struct MusicSearchView: View {
                             ContentUnavailableView.search(text: term).padding(.top, 24)
                         }
                     }.scrollPageContent(vertical: 16)
-                }
+                }.steadyBottom()
             }
         }
         .navigationTitle("Search").navigationBarTitleDisplayMode(.large).pageBackground()

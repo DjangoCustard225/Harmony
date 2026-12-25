@@ -68,6 +68,7 @@ struct FavoritesView: View {
             }
             .scrollPageContent()
         }
+        .steadyBottom()
         .safeAreaBar(edge: .top) {
             GlassPicker(title: "Favorites", options: Kind.allCases, selection: $kind, label: \.rawValue)
                 .padding(.horizontal, 16).padding(.vertical, 6)

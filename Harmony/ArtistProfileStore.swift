@@ -152,8 +152,15 @@ final class ArtistProfileStore {
     func cached(_ artist: Artist) -> ArtistProfile? { record(for: artist).entry?.profile }
     /// Whether the artist has a photo to show, even if it's still loading.
     func hasPhoto(_ artist: Artist) -> Bool {
+        Self.isEnabled && cached(artist)?.photoURL != nil
+    }
+    /// Whether there's no photo to come, so far as is known.
+    func lacksPhoto(_ artist: Artist) -> Bool {
+        let record = record(for: artist)
+        return !hasPhoto(artist) && (record.entry != nil || record.error != nil || !Self.isEnabled)
+    }
+    private static var isEnabled: Bool {
         UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false
-            && cached(artist)?.photoURL != nil
     }
     /// Colours for the artist's page.
     func look(_ artist: Artist) -> AppTheme? {
@@ -176,7 +183,7 @@ final class ArtistProfileStore {
     func load(_ artist: Artist, force: Bool = false) async -> ArtistProfile? {
         await restoring?.value
         let key = key(for: artist), record = record(key)
-        guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { return nil }
+        guard Self.isEnabled else { return nil }
         if !force, let entry = record.entry, entry.providerVersion == Self.providerVersion,
             Date().timeIntervalSince(entry.fetched) < Self.lifetime(of: entry)
         {
@@ -246,7 +253,7 @@ final class ArtistProfileStore {
         guard findingPhotos == nil else { return }
         findingPhotos = Task {
             while let name = waitingForPhoto.popLast() {
-                guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { continue }
+                guard Self.isEnabled else { continue }
                 let record = record(ArtistProfileClient.normalized(name))
                 guard let pictures = await applePictures(name, waits: true) else {
                     record.photoFailed = Date()
@@ -277,7 +284,7 @@ final class ArtistProfileStore {
     func loadCharts(_ artist: Artist) async {
         await restoring?.value
         let record = record(for: artist)
-        guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false else { return }
+        guard Self.isEnabled else { return }
         if let saved = record.ranking, Date().timeIntervalSince(saved.fetched) < (saved.charts == nil ? 86400 : 604800)
         {
             return
@@ -294,26 +301,37 @@ final class ArtistProfileStore {
         photoKeys[url] = key
         return key
     }
+    /// The saved square is enough for everything but the band across an iPad, which Apple Music crops around
+    /// the faces.
+    private static func address(of profile: ArtistProfile, size: Int) -> URL? {
+        guard let url = profile.photoURL, size == bandPixels, url.lastPathComponent == "1200x1200cc.jpg" else {
+            return profile.photoURL
+        }
+        return url.deletingLastPathComponent().appendingPathComponent("\(size)x\(size * 483 / 1000)va.jpg")
+    }
+    /// The size to ask for a photo that goes across an iPad.
+    nonisolated static let bandPixels = 2400
+
     /// A photo already in memory at `size`, for showing in a row's first frame.
     func cachedPhoto(_ profile: ArtistProfile, size: Int) -> UIImage? {
-        guard let url = profile.photoURL else { return nil }
+        guard let url = Self.address(of: profile, size: size) else { return nil }
         return images.object(forKey: "\(photoKey(url)):\(size)" as NSString)
     }
 
     /// The artist's photo scaled to `size` pixels, so list rows don't decode full-size portraits.
     func photo(_ profile: ArtistProfile, size: Int = 1200) async -> UIImage? {
-        guard let url = profile.photoURL else { return nil }
+        guard let url = Self.address(of: profile, size: size) else { return nil }
         let key = photoKey(url)
         let sizedKey = "\(key):\(size)"
         if let image = images.object(forKey: sizedKey as NSString) { return image }
         if let task = photoTasks[sizedKey] { return await task.value }
         let task = Task<UIImage?, Never> { [weak self] in
             guard let self else { return nil }
-            let file = directory?.appendingPathComponent(key + ".image")
+            let file = directory?.file(key + ".image")
             var image: UIImage?
             if let file { image = await Self.savedPhoto(file, size: size) }
             if image == nil {
-                guard UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false,
+                guard Self.isEnabled,
                     !Self.isRecent(photoFailures[url])
                 else { return nil }
                 image = await Self.downloadPhoto(url, to: file, size: size)
@@ -321,8 +339,10 @@ final class ArtistProfileStore {
             }
             guard let image else { return nil }
             let record = record(ArtistProfileClient.normalized(profile.name))
-            if profile.photoColor == nil, record.edgeSource != url, let edge = await CoverColor.edge(of: image) {
-                record.edgeSource = url
+            if profile.photoColor == nil, record.edgeSource != profile.photoURL,
+                let edge = await CoverColor.edge(of: image)
+            {
+                record.edgeSource = profile.photoURL
                 record.edge = edge
             }
             images.setObject(
@@ -340,7 +360,7 @@ final class ArtistProfileStore {
         let record = record(for: artist)
         guard hasPhoto(artist), let url = record.entry?.profile?.logoURL, record.logoSource != url
         else { return }
-        let file = directory?.appendingPathComponent(photoKey(url) + ".image")
+        let file = directory?.file(photoKey(url) + ".image")
         var image: UIImage?
         if let file { image = await Self.savedPhoto(file, size: nil) }
         if image == nil { image = await Self.downloadPhoto(url, to: file, size: nil) }
@@ -373,7 +393,9 @@ final class ArtistProfileStore {
     private nonisolated static func scaled(_ data: Data, size: Int?) async -> UIImage? {
         guard let source = UIImage(data: data) else { return nil }
         guard let size else { return await source.byPreparingForDisplay() ?? source }
-        return await source.byPreparingThumbnail(ofSize: CGSize(width: size, height: size)) ?? source
+        let scale = CGFloat(size) / max(1, source.size.width, source.size.height)
+        let area = CGSize(width: source.size.width * scale, height: source.size.height * scale)
+        return await source.byPreparingThumbnail(ofSize: area) ?? source
     }
 }
 

@@ -111,7 +111,11 @@ private struct QueueList: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UICollectionViewDelegate {
         private var parent: QueueList
+        /// The rows' songs. A long queue only gets its first rows, and more as they're scrolled to, since
+        /// going through thousands with every song would hold up the player.
         private var songs: [Row: Song] = [:]
+        private var limit = Coordinator.page
+        private static let page = 200
         private var filled = false
         private var source: UICollectionViewDiffableDataSource<Int, Row>?
         private weak var view: UICollectionView?
@@ -148,11 +152,30 @@ private struct QueueList: UIViewRepresentable {
             let old = self.parent.songs
             self.parent = parent
             // Usually it's the same list, such as when the colours change.
-            guard let source, !filled || old != parent.songs else { return }
+            guard !filled || old != parent.songs else { return }
             filled = true
+            // As many as before the list was scrolled down, if it's back near the top.
+            let lowest = view?.indexPathsForVisibleItems.map(\.item).max() ?? 0
+            limit = min(limit, lowest + Self.page)
+            fill(animated: animated)
+        }
+
+        /// Adds rows well before the last one comes into view.
+        func scrollViewDidScroll(_ view: UIScrollView) {
+            guard limit < parent.songs.count,
+                view.isDragging || view.isDecelerating || UIAccessibility.isVoiceOverRunning,
+                view.contentSize.height - view.bounds.maxY < 5 * view.bounds.height
+            else { return }
+            limit += 2 * Self.page
+            // Not while the list is still laying out this scroll.
+            DispatchQueue.main.async { [weak self] in self?.fill(animated: false) }
+        }
+
+        private func fill(animated: Bool) {
+            guard let source else { return }
             var seen: [String: Int] = [:]
             var updated: [Row: Song] = [:]
-            let rows = parent.songs.map { song in
+            let rows = parent.songs.prefix(limit).map { song in
                 let row = Row(songID: song.id, occurrence: seen[song.id, default: 0])
                 seen[song.id, default: 0] += 1
                 updated[row] = song
@@ -180,14 +203,13 @@ private struct QueueList: UIViewRepresentable {
             }
         }
 
-        /// Whether much of a long queue changes places, as when it's shuffled. Working out and animating
-        /// thousands of moves would hold up the player for a second, so such a queue fades over instead.
+        /// Whether many rows are replaced or change places, as when a long queue is shuffled. Such a queue
+        /// fades over, since so many rows flying about take long to work out and are only confusing.
         private static func reorders(_ old: [Row], into new: [Row]) -> Bool {
-            let shorter = min(old.count, new.count)
-            guard shorter > 300 else { return false }
-            let start = zip(old, new).prefix { $0 == $1 }.count
-            let end = zip(old.reversed(), new.reversed()).prefix { $0 == $1 }.count
-            return start + end < shorter - 100
+            var places: [Row: Int] = [:]
+            for (place, row) in old.enumerated() { places[row] = place }
+            let kept = new.compactMap { places[$0] }
+            return new.count - kept.count + zip(kept, kept.dropFirst()).count { $0 > $1 } > 100
         }
 
         func remove(at item: Int) { parent.store.player.removeFromUpNext(at: parent.firstIndex + item) }

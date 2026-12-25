@@ -189,6 +189,8 @@ final class CrossfadePlayer: @unchecked Sendable {
         var generation = 0
         /// Songs being unloaded; until they're gone the player already reports no song.
         var unloading = 0
+        /// Pauses `queue` hasn't come to yet; the player already reports that it isn't playing.
+        var pausing = 0
     }
     private let status = OSAllocatedUnfairLock(initialState: Status())
 
@@ -254,6 +256,7 @@ final class CrossfadePlayer: @unchecked Sendable {
     /// Queues the song to crossfade in at the end of the current one, or takes the queued one
     /// out with nil. A song with another sample rate or channel count is converted as it plays.
     /// When it can't be opened nothing is queued, and the caller starts the next song after `ended`.
+    /// Without `url`, a song already queued just the same stays, and any other is taken out.
     ///
     /// `crossfade` is how many seconds the two songs overlap at most.
     func setNext(id: String?, url: URL?, crossfade: Double = 0, gain: Float = 1) {
@@ -277,8 +280,6 @@ final class CrossfadePlayer: @unchecked Sendable {
         queue.async { for track in self.tracks where track.id == id { track.gain = gain } }
     }
 
-    func play() throws { try queue.sync { try startPlaying() } }
-
     /// Starts playing and then calls `completion`, without waiting for the audio hardware. A pause
     /// asked for after this call comes after it.
     func play(_ completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
@@ -294,10 +295,18 @@ final class CrossfadePlayer: @unchecked Sendable {
         startPolling()
     }
 
+    /// Falls silent right away, even while `queue` is busy, such as opening the next song.
     func pause() {
-        queue.sync {
+        output.pause()
+        status.withLock {
+            $0.playing = false
+            $0.pausing += 1
+        }
+        queue.async { [self] in
+            // Again, for a start that was still waiting.
             output.pause()
             playing = false
+            status.withLock { $0.pausing -= 1 }
             publishStatus()
             stopPolling()
             // Let the fade out play before the engine stops.
@@ -308,8 +317,10 @@ final class CrossfadePlayer: @unchecked Sendable {
         }
     }
 
-    func seek(to seconds: Double) {
-        queue.sync {
+    /// Moves to `seconds` in, and calls `completion` once the audio there is ready.
+    func seek(to seconds: Double, completion: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            defer { completion() }
             guard let current = tracks.first else { return }
             discardScheduled()
             if tracks.count > 1 { tracks[1].nodeStart = nil }
@@ -325,7 +336,7 @@ final class CrossfadePlayer: @unchecked Sendable {
     /// The same without waiting, for making way for another song. `timing` and `isPlaying` say it's
     /// gone from now on.
     func unload() {
-        status.withLock { $0 = Status(unloading: $0.unloading + 1) }
+        status.withLock { $0 = Status(unloading: $0.unloading + 1, pausing: $0.pausing) }
         queue.async { [self] in
             forgetSongs()
             status.withLock { $0.unloading -= 1 }
@@ -393,7 +404,13 @@ final class CrossfadePlayer: @unchecked Sendable {
             value.nodeStart = current.nodeStart
             value.nodeRate = current.nodeRate
         }
-        status.withLock { [value] in if $0.unloading == 0 { $0 = value } }
+        status.withLock { [value] in
+            guard $0.unloading == 0 else { return }
+            let pausing = $0.pausing
+            $0 = value
+            $0.pausing = pausing
+            if pausing > 0 { $0.playing = false }
+        }
     }
 
     private static func compatible(_ a: AVAudioFormat, _ b: AVAudioFormat) -> Bool {

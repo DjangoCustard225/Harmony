@@ -38,6 +38,7 @@ struct LibraryHomeView: View {
             }
             .scrollPageContent()
         }
+        .steadyBottom()
         .navigationTitle(navigation.hasSidebar ? "Recently Added" : "Library")
         .pageBackground()
     }
@@ -88,7 +89,7 @@ struct LibraryView: View {
             if isEmpty {
                 emptyState
             } else {
-                ScrollView { content.scrollPageContent() }
+                ScrollView { content.scrollPageContent() }.steadyBottom()
             }
         }
         .navigationTitle(category.title)

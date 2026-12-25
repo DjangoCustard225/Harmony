@@ -23,7 +23,7 @@ struct SettingsView: View {
             AppearanceSettings()
             LibrarySettings()
         }
-        .scrollIndicators(.never)
+        .scrollIndicators(.never).steadyBottom()
         .listSectionSpacing(.compact).navigationTitle("Settings").pageBackground()
     }
 }
@@ -115,7 +115,7 @@ private struct PlaybackSettings: View {
             }
             .listRowBackground(theme.surface)
         }
-        .scrollIndicators(.never)
+        .scrollIndicators(.never).steadyBottom()
         .navigationTitle("Crossfade").navigationBarTitleDisplayMode(.inline)
         .pageBackground()
     }

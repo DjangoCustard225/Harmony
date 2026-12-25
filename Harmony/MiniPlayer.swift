@@ -103,66 +103,137 @@ enum MiniPlayerSymbol: View {
     }
 }
 
-/// The mini player on iPad: a floating bar with every control, like Apple Music's.
+/// The mini player on iPad: a floating bar with every control, sized like Apple Music's.
 struct FloatingPlayer: View {
-    @Environment(\.appTheme) private var theme
+    static let height: CGFloat = 63
+    static let artworkSide: CGFloat = 46
+    /// How much room the buttons before the cover take.
+    static let controlsWidth: CGFloat = 238
     @Environment(AppStore.self) private var store
     @Environment(PlaybackInterfaceState.self) private var interface
-    private var player: PlayerStore { store.player }
 
     var body: some View {
         if let song = interface.current {
-            let playing = interface.isPlaying || interface.buffering
-            HStack(spacing: 2) {
-                button("shuffle", label: "Shuffle", small: true, on: interface.queue.shuffled) {
-                    player.toggleShuffle()
-                }
-                button("backward.fill", label: "Previous song") { player.previous() }
-                button(playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play") { player.toggle() }
-                button("forward.fill", label: "Next song") { player.next() }
-                button(
-                    interface.queue.repeatMode == .one ? "repeat.1" : "repeat", label: "Repeat", small: true,
-                    on: interface.queue.repeatMode != .off
-                ) { player.cycleRepeat() }
-                Button {
-                    player.expanded = true
-                } label: {
-                    HStack(spacing: 10) {
-                        ArtworkView(id: song.coverArt, size: 128, cornerRadius: 6).frame(width: 40, height: 40)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(song.title).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
-                            Text(interface.error == nil ? song.artistName : "Playback needs attention")
-                                .font(.footnote).foregroundStyle(theme.secondary)
-                        }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    }.contentShape(Rectangle())
-                }.accessibilityLabel("Now playing: \(song.title) by \(song.artistName). Open player")
-                    .padding(.horizontal, 8)
-                SongMenu(song: song, inPlayer: true)
-                button("quote.bubble", label: "Lyrics", small: true, on: true) { open(.lyrics) }
-                button("list.bullet", label: "Queue", small: true, on: true) { open(.queue) }
+            HStack(spacing: 0) {
+                FloatingPlayerTitle(song: song, anchor: store.miniPlayer)
+                FloatingPlayerButtons(song: song)
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12).padding(.vertical, 5)
+            .frame(height: Self.height)
+            .background { MiniPlayerProbe(anchor: store.miniPlayer, isBar: true) }
             .glassEffect(.regular.interactive(), in: .capsule)
-            .frame(maxWidth: 640).padding(.horizontal, 20).padding(.bottom, 12)
+            .opacity(store.miniPlayer.standsIn ? 0 : 1)
+            .frame(maxWidth: 690).padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
             .transaction { $0.animation = nil }
         }
     }
+}
 
-    private func open(_ panel: PlayerPanel) {
-        store.playerPanelRequest = panel
-        player.expanded = true
+/// The bar's playback buttons, cover and title. The player draws them without an `anchor` while it opens, and
+/// brings a cover of its own.
+struct FloatingPlayerTitle: View {
+    @Environment(\.appTheme) private var theme
+    @Environment(AppStore.self) private var store
+    @Environment(PlaybackInterfaceState.self) private var interface
+    let song: Song
+    var anchor: MiniPlayerAnchor?
+    private var player: PlayerStore { store.player }
+
+    var body: some View {
+        let playing = interface.isPlaying || interface.buffering
+        HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                mode("shuffle", label: "Shuffle", on: interface.queue.shuffled) { player.toggleShuffle() }
+                button("backward.fill", label: "Previous song", size: 21) { player.previous() }
+                button(playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play", size: 28) {
+                    player.toggle()
+                }
+                button("forward.fill", label: "Next song", size: 21) { player.next() }
+                mode(
+                    interface.queue.repeatMode == .one ? "repeat.1" : "repeat", label: "Repeat",
+                    on: interface.queue.repeatMode != .off
+                ) { player.cycleRepeat() }
+            }
+            .padding(.leading, 12).padding(.trailing, 8).frame(width: FloatingPlayer.controlsWidth)
+            .buttonStyle(.plain)
+            Button {
+                player.expanded = true
+            } label: {
+                HStack(spacing: 10) {
+                    Group {
+                        if let anchor {
+                            ArtworkView(
+                                id: song.coverArt, size: MiniPlayer.artworkPixels,
+                                cornerRadius: MiniPlayer.artworkRadius
+                            ).background { MiniPlayerProbe(anchor: anchor) }
+                        } else {
+                            Color.clear
+                        }
+                    }.frame(width: FloatingPlayer.artworkSide, height: FloatingPlayer.artworkSide)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(song.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        Text(interface.error == nil ? song.artistName : "Playback needs attention")
+                            .font(.footnote).foregroundStyle(theme.secondary)
+                    }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(MiniPlayerButtonStyle(anchor: store.miniPlayer))
+            .accessibilityLabel("Now playing: \(song.title) by \(song.artistName). Open player")
+        }.frame(maxHeight: .infinity)
+    }
+
+    private func mode(_ symbol: String, label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        button(symbol, label: label, size: 15, weight: .medium, action: action)
+            .foregroundStyle(on ? AnyShapeStyle(.primary) : AnyShapeStyle(theme.secondary))
+            .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func button(
-        _ symbol: String, label: String, small: Bool = false, on: Bool = false, action: @escaping () -> Void
+        _ symbol: String, label: String, size: CGFloat, weight: Font.Weight = .regular, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(small ? .subheadline.weight(.medium) : .title3)
-                .foregroundStyle(small && !on ? AnyShapeStyle(theme.secondary) : AnyShapeStyle(.primary))
-                .frame(width: small ? 36 : 42, height: 44).contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: size, weight: weight))
+                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }.accessibilityLabel(label).hoverEffect()
+    }
+}
+
+/// The song's menu, the lyrics and the queue at the end of the floating bar.
+struct FloatingPlayerButtons: View {
+    static let width: CGFloat = 160
+    @Environment(AppStore.self) private var store
+    let song: Song
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Menu {
+                SongMenuItems(song: song, inPlayer: true)
+            } label: {
+                icon("ellipsis")
+            }.accessibilityLabel("Actions for \(song.title)")
+            Button {
+                open(.lyrics)
+            } label: {
+                icon("quote.bubble")
+            }.accessibilityLabel("Lyrics")
+            Button {
+                open(.queue)
+            } label: {
+                icon("list.bullet")
+            }.accessibilityLabel("Queue")
+        }
+        .hoverEffect().buttonStyle(.plain).foregroundStyle(.primary)
+        .padding(.trailing, 16).frame(width: Self.width).frame(maxHeight: .infinity)
+    }
+
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(width: 48, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func open(_ panel: PlayerPanel) {
+        store.playerPanelRequest = panel
+        store.player.expanded = true
     }
 }
 

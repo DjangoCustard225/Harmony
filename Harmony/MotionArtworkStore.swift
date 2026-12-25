@@ -34,6 +34,7 @@ final class MotionArtworkStore {
     @ObservationIgnored private var entries: [String: Entry] = [:]
     @ObservationIgnored private var restoring: Task<Void, Never>?
     @ObservationIgnored private var album: String?
+    @ObservationIgnored private var upcoming: Album?
     @ObservationIgnored private var search: Task<Void, Never>?
     /// The album looked up ahead of time.
     @ObservationIgnored private var prepared: String?
@@ -43,6 +44,7 @@ final class MotionArtworkStore {
     @ObservationIgnored private var lookups: [String: Task<AlbumMotion?, Never>] = [:]
     @ObservationIgnored private var downloads: [URL: Task<URL?, Never>] = [:]
     private let client: ArtistProfileClient
+    @ObservationIgnored private lazy var writer = FileWriter(Self.index(in: folder))
     /// The system may empty it when space runs low.
     private let folder = URL.cachesDirectory.appendingPathComponent("MotionArtwork", isDirectory: true)
     /// About 40 clips.
@@ -63,7 +65,7 @@ final class MotionArtworkStore {
         }
     }
 
-    private nonisolated static func index(in folder: URL) -> URL { folder.appendingPathComponent("Albums.json") }
+    private nonisolated static func index(in folder: URL) -> URL { folder.file("Albums.json") }
     private static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool != false }
 
     // MARK: Following the player
@@ -71,9 +73,10 @@ final class MotionArtworkStore {
     /// Finds the song's moving cover, unless it's from the same album as the last one, and then gets the next
     /// song's ready. Called as soon as the song changes, and before the song is published to the Lock Screen.
     func follow(_ song: Song?, next: Song? = nil) {
-        let album = song.flatMap(Album.init), upcoming = next.flatMap(Album.init)
+        let album = song.flatMap(Album.init)
+        upcoming = next.flatMap(Album.init)
         guard album?.key != self.album else {
-            prepare(upcoming)
+            prepareNext()
             return
         }
         self.album = album?.key
@@ -93,16 +96,19 @@ final class MotionArtworkStore {
                 onChange()
             }
             search = nil
-            prepare(upcoming)
+            prepareNext()
             await fetch(found)
         }
     }
 
-    /// Looks an album up when its page opens, since it's likely to be played next.
-    func expect(_ song: Song?) async {
-        guard let album = song.flatMap(Album.init), album.key != self.album else { return }
+    /// Looks an album up when its page opens, which may show the moving cover and is likely to be played next.
+    @discardableResult func expect(_ song: Song?) async -> Cover? {
+        guard let album = song.flatMap(Album.init) else { return nil }
+        if let found = ([cover].compactMap(\.self) + known).first(where: { $0.album == album.key }) { return found }
         await restoring?.value
-        remember(await find(album))
+        let found = await find(album)
+        if album.key != self.album { remember(found) }
+        return found
     }
 
     private func remember(_ cover: Cover?) {
@@ -118,8 +124,8 @@ final class MotionArtworkStore {
     }
 
     /// Looks up the next album, so its cover is there as soon as it plays.
-    private func prepare(_ next: Album?) {
-        guard search == nil, let next, next.key != album, next.key != prepared else { return }
+    private func prepareNext() {
+        guard search == nil, let next = upcoming, next.key != album, next.key != prepared else { return }
         prepared = next.key
         preparing?.cancel()
         preparing = Task {
@@ -164,7 +170,7 @@ final class MotionArtworkStore {
             do {
                 let motion = try await client.motion(album: name, artist: artist)
                 entries[key] = Entry(motion: motion, searched: Date())
-                save()
+                writer.write { self.entries }
                 return motion
             } catch {
                 // Without a connection, what was found long ago still does.
@@ -173,13 +179,6 @@ final class MotionArtworkStore {
         }
         lookups[key] = lookup
         return await lookup.value
-    }
-
-    private func save() {
-        let entries = entries, file = Self.index(in: folder)
-        Task.detached(priority: .utility) {
-            if let data = try? JSONEncoder().encode(entries) { try? data.write(to: file, options: .atomic) }
-        }
     }
 
     // MARK: Files
@@ -192,7 +191,7 @@ final class MotionArtworkStore {
 
     private func file(for address: URL, type: String) -> URL {
         let name = SHA256.hash(data: Data(address.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
-        return folder.appendingPathComponent(name).appendingPathExtension(type)
+        return folder.file("\(name).\(type)")
     }
 
     /// The clip's video on this device. Over mobile data it's downloaded only once something shows it, not `ahead`.

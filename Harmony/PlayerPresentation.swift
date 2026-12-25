@@ -120,9 +120,7 @@ final class PlayerPresenterController: UIViewController {
             playerController.open(reduceMotion: reduceMotion)
         } else if let playerController, !playerController.closing {
             // The page underneath takes touches right away, and a tap on the mini player opens it again.
-            var title = store.miniPlayer.place(in: playerController.view)?.bar ?? .null
-            if !title.isNull { title.size.width -= MiniPlayer.buttonsWidth }
-            playerWindow?.reopeningArea = title
+            playerWindow?.reopeningArea = store.miniPlayer.place(in: playerController.view)?.title ?? .null
             playerWindow?.passesTouches = true
             playerController.close(over: traitCollection.userInterfaceStyle, reduceMotion: reduceMotion) {
                 [weak self] in self?.remove()
@@ -153,6 +151,7 @@ final class PlayerPresenterController: UIViewController {
         guard playerController == nil, isViewLoaded, let window = view.window, let scene = window.windowScene,
             presentedViewController == nil
         else { return }
+        store.miniPlayer.update()
         let controller = PlayerSurfaceController(
             store: store, safeAreaInsets: window.safeAreaInsets, over: traitCollection.userInterfaceStyle)
         let overlay = PlayerWindow(windowScene: scene)
@@ -319,7 +318,7 @@ private final class PlayerSurfaceController: UIViewController, UIGestureRecogniz
     private func playerRootView() -> PlayerEnvironment<NowPlayingView> {
         PlayerEnvironment(store: store) {
             NowPlayingView(
-                safeAreaInsets: EdgeInsets(safeAreaInsets),
+                safeAreaInsets: EdgeInsets(safeAreaInsets), panel: store.playerPanelRequest,
                 onClose: { [weak self] velocity in self?.requestClose(velocity: velocity) })
         }
     }
@@ -447,19 +446,32 @@ private struct PlayerBackground: View {
 }
 
 private struct MiniPlayerRowTitle: View {
+    @Environment(AppStore.self) private var store
     @Environment(PlaybackInterfaceState.self) private var interface
     var body: some View {
         if let song = interface.current {
-            MiniPlayerTitle(song: song).frame(maxHeight: .infinity).environment(\.appTheme, .library)
+            Group {
+                switch store.miniPlayer.layout {
+                case .bar: MiniPlayerTitle(song: song).frame(maxHeight: .infinity)
+                case .floating: FloatingPlayerTitle(song: song)
+                }
+            }.environment(\.appTheme, .library)
         }
     }
 }
 
 private struct MiniPlayerRowButtons: View {
+    @Environment(AppStore.self) private var store
+    @Environment(PlaybackInterfaceState.self) private var interface
     var body: some View {
-        HStack(spacing: 4) {
-            MiniPlayerSymbol.playPause
-            MiniPlayerSymbol.next
-        }.padding(.trailing, 8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        switch store.miniPlayer.layout {
+        case .bar:
+            HStack(spacing: 4) {
+                MiniPlayerSymbol.playPause
+                MiniPlayerSymbol.next
+            }.padding(.trailing, 8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        case .floating:
+            if let song = interface.current { FloatingPlayerButtons(song: song) }
+        }
     }
 }

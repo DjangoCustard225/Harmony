@@ -74,18 +74,15 @@ struct FolderSyncResult {
 @MainActor
 final class LocalMusicLibrary {
     private let root: URL
-    private var manifest: URL { LibraryLocations.index }
     /// Where a cover saved from a song's tags is. Covers are kept apart from the music, so Files
     /// shows only songs in Harmony's folder.
     private nonisolated func artworkFile(_ name: String) -> URL {
-        LibraryLocations.artwork.appendingPathComponent(name)
+        LibraryLocations.artwork.file(name)
     }
     /// When the index was last written, and whether changes made since are waiting for `flush()`.
     private var lastSaved = Date.distantPast
     private var unsaved = false
-    /// The latest write, which runs after the one before it; see `write()`.
-    private var writing: Task<Void, Never>?
-    private var writeGeneration = 0
+    private let writer = FileWriter(LibraryLocations.index)
     /// Covers being deleted. New ones wait for it, since a song that comes back uses the same name.
     private var deletingArtwork: Task<Void, Never>?
     /// Told when writing the index fails. The changes stay in memory and the next save retries.
@@ -112,6 +109,7 @@ final class LocalMusicLibrary {
     /// A saved library as read from disk, before it's opened on the main actor.
     struct Stored: Sendable {
         let index: LocalLibraryIndex
+        let lookup: TrackLookup
         /// Copies kept by older versions were dropped, so the file should be written again.
         let compacted: Bool
     }
@@ -119,17 +117,14 @@ final class LocalMusicLibrary {
     /// Call `LibraryLocations.moveSavedData()` first.
     nonisolated static func read() throws -> Stored {
         LibraryLocations.moveSavedArtwork()
-        let manifest = LibraryLocations.index
-        guard FileManager.default.fileExists(atPath: manifest.path) else {
-            return Stored(index: LocalLibraryIndex(), compacted: false)
-        }
-        var index = try JSONDecoder().decode(LocalLibraryIndex.self, from: Data(contentsOf: manifest))
+        var index = try LibraryLocations.read(LibraryLocations.index) ?? LocalLibraryIndex()
         let compacted = index.compact()
-        return Stored(index: index, compacted: compacted)
+        return Stored(index: index, lookup: TrackLookup(index), compacted: compacted)
     }
     init(_ stored: Stored) {
         root = LibraryLocations.music
         index = stored.index
+        savedLookup = stored.lookup
         if stored.compacted { write() }
     }
 
@@ -161,34 +156,15 @@ final class LocalMusicLibrary {
         if unsaved { write() }
     }
     /// Waits for writes already started, for example before the app is suspended.
-    func waitForWrites() async {
-        var current = writing
-        while let task = current {
-            await task.value
-            current = writing == task ? nil : writing
-        }
-    }
-    /// Encodes and writes the index on a background thread. Writes run in order, and one that a
-    /// newer save replaces before it starts is skipped, since the newer one writes the same changes.
+    func waitForWrites() async { await writer.finish() }
     private func write() {
         unsaved = false
         lastSaved = Date()
-        writeGeneration += 1
-        let generation = writeGeneration
-        let previous = writing
-        let manifest = manifest
-        writing = Task {
-            await previous?.value
-            guard generation == writeGeneration else { return }
-            let value = index
-            do {
-                try await Task.detached(priority: .utility) {
-                    try JSONEncoder().encode(value).write(to: manifest, options: .atomic)
-                }.value
-            } catch {
-                unsaved = true
-                onSaveFailure?(error)
-            }
+        writer.write {
+            self.index
+        } onFailure: { error in
+            self.unsaved = true
+            self.onSaveFailure?(error)
         }
     }
 
@@ -201,8 +177,8 @@ final class LocalMusicLibrary {
     func url(for track: LocalTrack) -> URL? { Self.url(for: track, root: root, folders: folderURLs) }
 
     private nonisolated static func url(for track: LocalTrack, root: URL, folders: [String: URL]) -> URL? {
-        guard let folderID = track.folderID else { return root.appendingPathComponent(track.filename) }
-        return folders[folderID]?.appendingPathComponent(track.filename)
+        guard let folderID = track.folderID else { return root.file(track.filename) }
+        return folders[folderID]?.file(track.filename)
     }
 
     /// "Harmony" for imported copies, or the linked folder and path.
@@ -348,9 +324,9 @@ final class LocalMusicLibrary {
         var skipped: [String] = []
         let known = knownContents
         await Self.inOrder(changes.added) { path in
-            try await Self.prepare(directory.appendingPathComponent(path), known: known)
+            try await Self.prepare(directory.file(path), known: known)
         } each: { position, prepared in
-            let path = changes.added[position], file = directory.appendingPathComponent(path)
+            let path = changes.added[position], file = directory.file(path)
             progress("Adding \(position + 1) of \(changes.added.count) from \(folder.name)…")
             do {
                 let prepared = try prepared.get()
@@ -611,7 +587,7 @@ final class LocalMusicLibrary {
         // Linked folders are checked by their own scans.
         let tracks = index.tracks(inFolder: nil), root = root
         let missing = await Task.detached(priority: .userInitiated) {
-            tracks.filter { !FileManager.default.fileExists(atPath: root.appendingPathComponent($0.filename).path) }
+            tracks.filter { !FileManager.default.fileExists(atPath: root.file($0.filename).path) }
         }.value
         // Songs removed while the files were checked are already gone.
         let current = missing.filter { track($0.id) != nil }
@@ -836,14 +812,8 @@ final class LocalMusicLibrary {
         return SongFile(url: url, title: track.song.title, folder: folder)
     }
 
-    /// The song's file if it can be read right away; nil when it's missing or still in iCloud.
-    func readyURL(_ id: String) -> URL? {
-        guard let file = try? file(of: id), let url = try? file.find(), file.isOnDevice, !isSimulatingDownload(of: url)
-        else { return nil }
-        return url
-    }
-
-    /// As `readyURL`, but looks off the main thread and never asks iCloud for the song.
+    /// The song's file if it can be read right away; nil when it's missing or still in iCloud, which isn't
+    /// asked for it.
     func localURL(_ id: String) async -> URL? {
         guard let file = try? file(of: id) else { return nil }
         return await Self.waiting { file.isOnDevice } ? file.url : nil
@@ -899,7 +869,8 @@ final class LocalMusicLibrary {
 
     /// Asks iCloud for a linked folder's songs that aren't on the device, such as ones iOS removed
     /// to free up space, while leaving 2 GB free. Returns the IDs of those still to download.
-    /// `songs` limits the check to those, such as the ones an earlier check found missing.
+    /// `songs` limits the check to those, such as the ones an earlier check found missing. Cancelling the
+    /// caller ends it early, with only some of them.
     func downloadMissing(inFolder id: String, only songs: Set<String>? = nil) async -> Set<String> {
         guard let directory = folderURLs[id] else { return [] }
         let index = index
@@ -907,27 +878,32 @@ final class LocalMusicLibrary {
             if Self.simulatedDownloadDelay != nil {
                 let files = index.tracks(inFolder: id).filter { songs?.contains($0.id) ?? true }
                 return Set(
-                    files.filter { isSimulatingDownload(of: directory.appendingPathComponent($0.filename)) }.map(\.id))
+                    files.filter { isSimulatingDownload(of: directory.file($0.filename)) }.map(\.id))
             }
         #endif
-        return await Task.detached(priority: .utility) {
+        let check = Task.detached(priority: .utility) {
             var missing: Set<String> = []
             var free =
                 (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
                 .volumeAvailableCapacityForImportantUsage ?? 0
             for file in index.tracks where file.folderID == id && songs?.contains(file.id) != false {
-                let url = directory.appendingPathComponent(file.filename)
-                let values = try? url.resourceValues(forKeys: [
-                    .ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsDownloadingKey, .fileSizeKey,
-                ])
-                guard values?.ubiquitousItemDownloadingStatus == .notDownloaded else { continue }
+                guard !Task.isCancelled else { break }
+                let url = directory.file(file.filename)
+                let status = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+                guard status?.ubiquitousItemDownloadingStatus == .notDownloaded else { continue }
                 missing.insert(file.id)
+                let values = try? url.resourceValues(forKeys: [.ubiquitousItemIsDownloadingKey, .fileSizeKey])
                 let size = Int64(values?.fileSize ?? 0)
                 guard values?.ubiquitousItemIsDownloading != true, free - size > 2_000_000_000 else { continue }
                 if (try? FileManager.default.startDownloadingUbiquitousItem(at: url)) != nil { free -= size }
             }
             return missing
-        }.value
+        }
+        return await withTaskCancellationHandler {
+            await check.value
+        } onCancel: {
+            check.cancel()
+        }
     }
 
     /// Where the song's saved cover is, or nil when it has none.

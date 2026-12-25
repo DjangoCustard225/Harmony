@@ -15,7 +15,8 @@ struct BrowseView: View {
                 ContentUnavailableView {
                     Label("No linked folders", systemImage: "folder")
                 } actions: {
-                    Button("Link Folder…", action: link).buttonStyle(.borderedProminent).disabled(store.libraryBusy)
+                    Button("Link Folder…", action: link).buttonStyle(.glass).controlSize(.large)
+                        .disabled(store.libraryBusy)
                 }
             } else {
                 List {
@@ -27,7 +28,7 @@ struct BrowseView: View {
                         Section { LibraryProgressRow() }.listRowBackground(theme.surface)
                     }
                 }
-                .scrollIndicators(.never)
+                .scrollIndicators(.never).steadyBottom()
             }
         }
         .navigationTitle("Browse")
@@ -150,7 +151,7 @@ struct FolderBrowserView: View {
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .background { NativeScrollToTop().frame(width: 0, height: 0) }
                 }
-                .scrollIndicators(.never)
+                .scrollIndicators(.never).steadyBottom()
             } else {
                 LibraryLoadingIndicator().frame(maxWidth: .infinity, maxHeight: .infinity)
             }

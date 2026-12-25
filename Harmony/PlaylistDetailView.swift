@@ -65,7 +65,7 @@ struct PlaylistDetailView: View {
 
     private func heading(_ playlist: Playlist, alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 10) {
-            Text(playlist.name).collectionTitle(alignment)
+            Text(playlist.name).collectionTitle()
             Text("Updated \(playlist.modified.formatted(date: .abbreviated, time: .omitted))")
                 .font(.footnote.weight(.semibold)).foregroundStyle(.primary.opacity(0.6))
         }.collectionHeading(alignment)

@@ -6,6 +6,7 @@ import SwiftUI
 struct PlaybackButtons<Trailing: View>: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.roomyLayout) private var roomy
     let songs: [Song]
     var alignment = HorizontalAlignment.center
     /// The round button on the right, such as a `FavoriteCircle`.
@@ -30,7 +31,7 @@ struct PlaybackButtons<Trailing: View>: View {
                         Label("Play", systemImage: "play.fill")
                             .font(.headline).foregroundStyle((light ? Color.white : .black).opacity(playable ? 1 : 0.6))
                             .lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(width: 160, height: GlassCircle.side)
+                            .frame(width: 160, height: GlassCircle.side(roomy: roomy))
                             .contentShape(.capsule)
                             .glassEffect(
                                 .regular.tint((light ? Color.black : .white).opacity(playable ? 1 : 0.35))
@@ -50,12 +51,15 @@ struct PlaybackButtons<Trailing: View>: View {
 /// A round Liquid Glass button face with a symbol, used beside the Play button. Glass ignores
 /// `opacity`, so a disabled button dims its symbol.
 struct GlassCircle: View {
-    static let side: CGFloat = 52
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.roomyLayout) private var roomy
     let symbol: String
-    var side = GlassCircle.side
+    /// Otherwise the size of the buttons beside Play.
+    var side: CGFloat?
     var faint = false
+    static func side(roomy: Bool) -> CGFloat { roomy ? 48 : 52 }
     var body: some View {
+        let side = side ?? Self.side(roomy: roomy)
         Image(systemName: symbol).font(.title3.weight(.semibold))
             .foregroundStyle(.primary.opacity(!isEnabled ? 0.35 : faint ? 0.45 : 1))
             .frame(width: side, height: side)

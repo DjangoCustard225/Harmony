@@ -5,7 +5,9 @@ struct AlbumDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     let album: Album
+    @Environment(\.roomyLayout) private var roomy
     @State private var showingInfo = false
+    @State private var motion: MotionArtworkStore.Clip?
 
     var body: some View {
         // Read from the library each time, so edits and removals show while the page is open.
@@ -24,7 +26,12 @@ struct AlbumDetailView: View {
                 trackList(songs, albumArtist: shown.artistName)
             }
         }
-        .task { await store.motionArtwork.expect(songs.first) }
+        .task {
+            let found = await store.motionArtwork.expect(songs.first)
+            // Apple Music shows the square clip here on iPad.
+            if roomy { motion = found?.square }
+        }
+        .environment(\.coverMotion, motion)
         .sheet(isPresented: $showingInfo) {
             CollectionInfoView(
                 title: shown.name, songs: songs,
@@ -50,7 +57,7 @@ struct AlbumDetailView: View {
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         // Spaced and sized like Apple Music's album header.
         return VStack(alignment: alignment, spacing: 0) {
-            Text(album.name).collectionTitle(alignment)
+            Text(album.name).collectionTitle()
             if let artist = artist(of: album) {
                 NavigationLink(value: LibraryPage.artist(artist)) {
                     Text(album.artistName).font(.title3).foregroundStyle(.primary.opacity(0.9))
@@ -102,6 +109,7 @@ struct AlbumTrackRow: View {
     static let dividerInset: CGFloat = 38
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
+    @Environment(\.roomyLayout) private var roomy
     let song: Song
     let number: Int
     let showArtist: Bool
@@ -125,7 +133,8 @@ struct AlbumTrackRow: View {
                             Text(song.artistName).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    Text(TimeLabel.clock(Double(song.duration ?? 0))).font(.caption).monospacedDigit()
+                    Text(TimeLabel.clock(Double(song.duration ?? 0))).font(roomy ? .subheadline : .caption)
+                        .monospacedDigit()
                         .foregroundStyle(theme.secondary)
                     // 54-point rows, as in Apple Music.
                 }.frame(minHeight: 46).contentShape(Rectangle()).padding(.vertical, 4)

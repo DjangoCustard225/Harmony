@@ -270,11 +270,21 @@ final class PlayerArtworkView: UIView {
         frameView.layer.cornerRadius = restingRadius / restingScale
     }
 
+    /// The artwork is about to move, inside another view.
+    func takeOff() {
+        motion?.waits = true
+        tallCover?.video.waits = true
+    }
+
+    private var isAway: Bool { carrier.superview !== self }
+
     /// Takes the artwork back once it has arrived.
     func land() {
         shadows.alpha = 1
         let center = carrier.superview.map { convert(carrier.center, from: $0) }
         addSubview(carrier)
+        motion?.waits = false
+        tallCover?.video.waits = false
         if let center { carrier.center = center }
         // A moving cover may have turned up on the way.
         UIView.animate(springDuration: 0.4, bounce: 0) { self.place() }
@@ -296,6 +306,7 @@ final class PlayerArtworkView: UIView {
             view.onReady = { [weak view] in UIView.animate(withDuration: 0.3) { view?.alpha = 1 } }
             picture.addSubview(view)
         }
+        view.waits = isAway
         view.show(url)
         view.plays = moving
     }
@@ -343,8 +354,10 @@ final class PlayerArtworkView: UIView {
     }
 
     func playTall(_ url: URL?, moving: Bool) {
-        tallCover?.video.show(url)
-        tallCover?.video.plays = moving
+        guard let video = tallCover?.video else { return }
+        video.waits = isAway
+        video.show(url)
+        video.plays = moving
     }
 
     func show(_ image: UIImage) {

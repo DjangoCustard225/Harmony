@@ -35,6 +35,15 @@ struct NowPlayingView: View {
     /// The cover on screen, kept here so it's still there when turning an iPad changes the layout.
     @State private var cover: UIImage?
     private var isOpen: Bool { panel != nil }
+
+    /// Starts with a `panel` open if it was asked for along with the player.
+    init(safeAreaInsets: EdgeInsets, panel: PlayerPanel?, onClose: @escaping (CGFloat) -> Void) {
+        self.safeAreaInsets = safeAreaInsets
+        self.onClose = onClose
+        _panel = State(initialValue: panel)
+        _shownPanel = State(initialValue: panel ?? .lyrics)
+        _panelsReady = State(initialValue: panel != nil)
+    }
     /// The album's moving cover, unless something speaks against motion.
     private var motion: MotionArtworkStore.Cover? {
         reduceMotion || savesPower ? nil : store.motionArtwork.cover

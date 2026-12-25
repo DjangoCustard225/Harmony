@@ -91,6 +91,7 @@ final class AppStore {
     var newPlaylistRequest: [Song]?
     /// Starred songs, albums, artists and playlists, saved in Favorites.json beside the library.
     private(set) var favorites = Favorites()
+    @ObservationIgnored private let favoritesWriter = FileWriter(LibraryLocations.favorites)
     /// A page the player asked to open. The current tab pushes it once the player has closed.
     var pageRequest: LibraryPage?
     /// Where the mini player is, for the player to grow out of.
@@ -128,7 +129,7 @@ final class AppStore {
             while !LibraryLocations.areReadable, !UIApplication.shared.isProtectedDataAvailable {
                 try? await Task.sleep(for: .seconds(1))
             }
-            loadPlaylistsAndFavorites()
+            await loadPlaylistsAndFavorites()
             await loadLibrary()
         }
         player.isPlayable = { [weak self] in self?.isDownloaded($0) ?? true }
@@ -136,29 +137,47 @@ final class AppStore {
 
     // MARK: Library
 
-    private func loadPlaylistsAndFavorites() {
-        // Earlier versions kept these beside the music, where Files showed them.
-        do { try LibraryLocations.moveSavedData() } catch {
+    /// Playlists and favorites as read from disk, before they're shown.
+    private struct SavedLists: Sendable {
+        var moveError: Error?
+        let playlists: Result<PlaylistCollection?, Error>
+        let favorites: Result<Favorites?, Error>
+
+        @concurrent static func read() async -> SavedLists {
+            // Earlier versions kept these beside the music, where Files showed them.
+            let moved = Result { try LibraryLocations.moveSavedData() }
+            var lists = SavedLists(
+                playlists: Result { try LibraryLocations.read(LibraryLocations.playlists) },
+                favorites: Result { try LibraryLocations.read(LibraryLocations.favorites) })
+            if case .failure(let error) = moved { lists.moveError = error }
+            return lists
+        }
+    }
+
+    private func loadPlaylistsAndFavorites() async {
+        let saved = await SavedLists.read()
+        if let error = saved.moveError {
             notice = "Harmony’s folders couldn’t be set up: \(error.localizedDescription)"
         }
-        playlistLibrary = try? PlaylistLibrary()
-        playlists = playlistLibrary?.collection.playlists ?? []
-        if let error = playlistLibrary?.loadError {
+        let playlistLibrary = PlaylistLibrary(saved.playlists)
+        self.playlistLibrary = playlistLibrary
+        playlists = playlistLibrary.collection.playlists
+        if let error = playlistLibrary.loadError {
             notice = "Your playlists couldn't be read: \(error.localizedDescription)"
         }
-        guard FileManager.default.fileExists(atPath: LibraryLocations.favorites.path) else { return }
-        do {
-            favorites = try JSONDecoder().decode(Favorites.self, from: Data(contentsOf: LibraryLocations.favorites))
-        } catch { notice = "Your favorites couldn't be read: \(error.localizedDescription)" }
+        do { favorites = try saved.favorites.get() ?? Favorites() } catch {
+            notice = "Your favorites couldn't be read: \(error.localizedDescription)"
+        }
     }
 
     /// Reads the library and sorts it for its pages off the main thread.
     private func loadLibrary() async {
         let order = songOrder, reversed = songSortReversed
         do {
-            let (stored, catalog) = try await Task.detached(priority: .userInitiated) {
+            let (stored, catalog, queue) = try await Task.detached(priority: .userInitiated) {
                 let stored = try LocalMusicLibrary.read()
-                return (stored, LibraryCatalog(index: stored.index, songOrder: order, reversed: reversed))
+                let catalog = LibraryCatalog(index: stored.index, songOrder: order, reversed: reversed)
+                return (stored, catalog, PlayerStore.savedQueue { catalog.songsByID[$0] })
             }.value
             let library = LocalMusicLibrary(stored)
             library.onSaveFailure = { [weak self] error in
@@ -170,7 +189,7 @@ final class AppStore {
             apply(catalog)
             // The order may have changed while the library was read.
             if songOrder != order || songSortReversed != reversed { Task { await refreshLibrary() } }
-            player.restoreSession { self.catalog.songsByID[$0] }
+            player.restoreSession(queue)
         } catch { notice = "Your library couldn't be opened: \(error.localizedDescription)" }
         isLibraryLoaded = true
     }
@@ -276,6 +295,7 @@ final class AppStore {
     }
     private func apply(_ catalog: LibraryCatalog) {
         self.catalog = catalog
+        playlistContents = [:]
         songs = catalog.songs
         artists = catalog.artists
         genres = catalog.genres
@@ -296,6 +316,8 @@ final class AppStore {
         Task {
             await player.waitForWrites()
             await library?.waitForWrites()
+            await playlistLibrary?.waitForWrites()
+            await favoritesWriter.finish()
             endBackgroundSave()
         }
     }
@@ -356,12 +378,12 @@ final class AppStore {
 
     func isFavorite(_ id: String, as kind: Favorites.Kind) -> Bool { favorites.contains(id, as: kind) }
     func toggleFavorite(_ id: String, as kind: Favorites.Kind) {
-        var updated = favorites
-        updated.toggle(id, as: kind)
-        do {
-            try JSONEncoder().encode(updated).write(to: LibraryLocations.favorites, options: .atomic)
-            favorites = updated
-        } catch { notice = "Your favorites couldn't be saved: \(error.localizedDescription)" }
+        favorites.toggle(id, as: kind)
+        favoritesWriter.write(priority: .userInitiated) {
+            self.favorites
+        } onFailure: {
+            self.notice = "Your favorites couldn't be saved: \($0.localizedDescription)"
+        }
     }
     /// Favorites still in the library, most recently starred first.
     var favoriteSongs: [Song] { favorites.songs.reversed().compactMap { catalog.songsByID[$0] } }
@@ -372,11 +394,25 @@ final class AppStore {
     // MARK: Playlists
 
     func playlist(_ id: String) -> Playlist? { playlists.first { $0.id == id } }
-    /// Entries whose songs are still in the library; songs removed elsewhere are hidden.
-    func entries(in playlist: Playlist) -> [PlaylistEntry] {
-        PlaylistCollection.entries(in: playlist, songs: catalog.songsByID)
+    /// Playlists' songs, looked up once per change: every row and page asks for them each time it's drawn.
+    @ObservationIgnored private var playlistContents: [String: PlaylistContents] = [:]
+    private struct PlaylistContents {
+        let playlist: Playlist
+        let entries: [PlaylistEntry]
+        let songs: [Song]
     }
-    func songs(in playlist: Playlist) -> [Song] { entries(in: playlist).map(\.song) }
+    private func contents(of playlist: Playlist) -> PlaylistContents {
+        // Read either way, so views asking for a known playlist still notice the library changing.
+        let songs = catalog.songsByID
+        if let known = playlistContents[playlist.id], known.playlist == playlist { return known }
+        let entries = PlaylistCollection.entries(in: playlist, songs: songs)
+        let contents = PlaylistContents(playlist: playlist, entries: entries, songs: entries.map(\.song))
+        playlistContents[playlist.id] = contents
+        return contents
+    }
+    /// Entries whose songs are still in the library; songs removed elsewhere are hidden.
+    func entries(in playlist: Playlist) -> [PlaylistEntry] { contents(of: playlist).entries }
+    func songs(in playlist: Playlist) -> [Song] { contents(of: playlist).songs }
     /// Up to four different covers from the most recently added songs, newest first, for a
     /// split cover. Songs sharing an album, or an identical picture, count as one cover.
     func playlistCovers(_ songs: [Song]) -> [String] {
@@ -438,14 +474,11 @@ final class AppStore {
             notice = "Playlists are unavailable. Restart Harmony to try again."
             return nil
         }
-        do {
-            let result = try playlistLibrary.update(change)
-            playlists = playlistLibrary.collection.playlists
-            return result
-        } catch {
-            notice = "Your playlists couldn't be saved: \(error.localizedDescription)"
-            return nil
+        let result = playlistLibrary.update(change) {
+            self.notice = "Your playlists couldn't be saved: \($0.localizedDescription)"
         }
+        playlists = playlistLibrary.collection.playlists
+        return result
     }
     /// Keeps playlists in step with library removals. Saves only when something changed, and never
     /// overwrites a playlist file that couldn't be read.
@@ -643,6 +676,7 @@ final class AppStore {
             summary.failures = result.failures
             // Songs iOS removed to free up space come back, so they play without waiting.
             notDownloaded[id] = await library.downloadMissing(inFolder: id)
+            downloadsChecked[id] = Date()
             watchDownloads()
         } catch {
             summary.failures = [error.localizedDescription]
@@ -654,6 +688,8 @@ final class AppStore {
     /// until they are.
     private(set) var notDownloaded: [String: Set<String>] = [:]
     private var downloadWatch: Task<Void, Never>?
+    /// When every song of a folder was last checked.
+    @ObservationIgnored private var downloadsChecked: [String: Date] = [:]
 
     /// Asks again for linked songs that aren't on the device, looking at every song or only at the
     /// ones known to be missing. Returns how many are left.
@@ -661,10 +697,13 @@ final class AppStore {
         guard let library else { return 0 }
         let folders = library.index.folders
         for folder in folders where library.isAvailable(folder.id) {
-            let known = all ? nil : notDownloaded[folder.id] ?? []
+            // Asking iCloud about thousands of songs takes seconds, so a rescan's own check a moment ago will do.
+            let recent = Date().timeIntervalSince(downloadsChecked[folder.id] ?? .distantPast) < 60
+            let known = all && !recent ? nil : notDownloaded[folder.id] ?? []
             if known?.isEmpty == true { continue }
             let left = await library.downloadMissing(inFolder: folder.id, only: known)
             guard !Task.isCancelled else { return 0 }
+            if known == nil { downloadsChecked[folder.id] = Date() }
             if notDownloaded[folder.id] ?? [] != left { notDownloaded[folder.id] = left }
         }
         let linked = Set(folders.map(\.id))

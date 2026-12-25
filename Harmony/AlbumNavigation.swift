@@ -45,6 +45,7 @@ struct AlbumNavigationStack<Root: View>: View {
         }
         .id(navigation.revisions[tab])
         .tint(theme.accent)
+        .measuresBottomBars()
         .floatingPlayer()
         .reportsTabBarPlacement(for: tab)
         .environment(\.openAlbum, OpenAlbum(navigation: navigation, tab: tab))

@@ -148,6 +148,10 @@ final class AppNavigation {
 extension EnvironmentValues {
     /// Whether pages have the width, or too little height, for a cover beside its heading.
     @Entry var wideLayout = false
+    /// Whether pages are laid out as on iPad, rather than on an iPhone on its side.
+    var roomyLayout: Bool { wideLayout && verticalSizeClass != .compact }
+    /// The space at both sides of an artwork page, which its shelves scroll across.
+    @Entry var pageMargin: CGFloat = 20
 }
 
 extension View {

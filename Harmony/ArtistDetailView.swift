@@ -5,7 +5,7 @@ struct ArtistDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(AppNavigation.self) private var navigation
+    @Environment(\.roomyLayout) private var roomy
     @AppStorage("artistDetailsEnabled") private var fetchesInfo = true
     let artist: Artist
     /// The height of a name on one line.
@@ -34,8 +34,8 @@ struct ArtistDetailView: View {
     }
     private var charts: ArtistCharts? { fetchesInfo ? store.artistProfiles.cachedCharts(artist) : nil }
 
-    /// Colours taken from the photo, as Apple Music does on iPhone. Beside the sidebar the page stays plain.
-    private var look: AppTheme? { navigation.hasSidebar ? nil : store.artistProfiles.look(artist) }
+    /// Colours taken from the photo, as Apple Music does.
+    private var look: AppTheme? { store.artistProfiles.look(artist) }
 
     var body: some View {
         let shelves = shelves, charts = charts
@@ -47,10 +47,17 @@ struct ArtistDetailView: View {
             header(alignment, topSongs: topSongs, shelves: shelves)
         } content: {
             VStack(alignment: .leading, spacing: 34) {
-                VStack(alignment: .leading, spacing: 24) {
-                    if let latest = shelves.latest, shelves.own.count > 1 { LatestRelease(album: latest) }
-                    if loading && !shelves.songs.isEmpty || !topSongs.isEmpty {
-                        TopSongs(songs: topSongs, loading: loading)
+                let latest = shelves.own.count > 1 ? shelves.latest : nil
+                let ranks = loading && !shelves.songs.isEmpty || !topSongs.isEmpty
+                if roomy, let latest, ranks {
+                    HStack(alignment: .top, spacing: 20) {
+                        LatestReleaseFeature(album: latest).frame(maxWidth: .infinity, alignment: .leading)
+                        TopSongs(songs: topSongs, loading: loading, columns: 1).frame(maxWidth: .infinity)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 24) {
+                        if let latest { LatestRelease(album: latest) }
+                        if ranks { TopSongs(songs: topSongs, loading: loading) }
                     }
                 }
                 if shelves.own.isEmpty && shelves.appearsOn.isEmpty {
@@ -135,9 +142,9 @@ struct ArtistDetailView: View {
         }
     }
 
-    /// The artist's own lettering, as in Apple Music, or else the name. Beside the sidebar it's always the name.
+    /// The artist's own lettering, as in Apple Music, or else the name.
     @ViewBuilder private var title: some View {
-        let profiles = store.artistProfiles, logo = navigation.hasSidebar ? nil : profiles.logo(artist)
+        let profiles = store.artistProfiles, logo = profiles.logo(artist)
         ZStack(alignment: .bottom) {
             if let logo {
                 let scale = min(294 / max(1, logo.size.width), 98 / max(1, logo.size.height))
@@ -148,7 +155,7 @@ struct ArtistDetailView: View {
                 Text(artist.name).font(.largeTitle.weight(.bold)).lineLimit(3).minimumScaleFactor(0.7)
                     .fixedSize(horizontal: false, vertical: true)
                     // Lettering that's on this device takes a moment, too short to show the name first.
-                    .opacity(!navigation.hasSidebar && !logoIsLate && profiles.awaitsLogo(artist) ? 0 : 1)
+                    .opacity(!logoIsLate && profiles.awaitsLogo(artist) ? 0 : 1)
                     .transition(.opacity)
             }
         }
@@ -166,7 +173,7 @@ struct ArtistDetailView: View {
         // The top songs, or everything by the artist when there's no ranking.
         let songs = topSongs.isEmpty ? shelves.own.flatMap(\.songs) : topSongs
         let playable = songs.contains { store.isDownloaded($0.id) }
-        let light = colorScheme == .light && (navigation.hasSidebar || !store.artistProfiles.hasPhoto(artist))
+        let light = colorScheme == .light && !store.artistProfiles.hasPhoto(artist)
         let fill = look?.accent ?? (light ? .black : .white), symbol = look?.background ?? (light ? .white : .black)
         let empty = !playable
         return Button {
