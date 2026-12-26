@@ -1,6 +1,6 @@
 # Harmony Privacy Policy
 
-*Last updated: 25 December 2026*
+*Last updated: 26 December 2026*
 
 Harmony is an offline music player. It does not collect, store or share personal data.
 
@@ -11,7 +11,7 @@ Harmony is an offline music player. It does not collect, store or share personal
 
 ## Artist information
 
-When **Fetch artist info** is on in Settings, Harmony sends the name of an artist to [Apple](https://www.apple.com/legal/privacy/) to load a photo and the artist’s own lettering, and to [Deezer](https://www.deezer.com/legal/privacy) to load a biography, popular songs, similar artists and a photo when Apple has none. Nothing else is sent. You can turn this off in Settings.
+When **Fetch artist info** is on in Settings, Harmony sends the name of an artist to [Apple](https://www.apple.com/legal/privacy/) to load their photo, lettering, biography, popular songs and similar artists. Nothing else is sent. You can turn this off in Settings.
 
 ## Animated covers
 

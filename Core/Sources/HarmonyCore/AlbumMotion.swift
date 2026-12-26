@@ -15,7 +15,7 @@ public struct AlbumMotion: Codable, Equatable, Sendable {
 
     /// Reads the clips from an album's page.
     static func inPage(_ data: Data) -> AlbumMotion? {
-        guard let top = ApplePage.top(of: data) else { return nil }
+        guard let top = ApplePage.items(of: ApplePage.sections(of: data).first).first else { return nil }
         func clip(_ artwork: String, _ name: String, _ size: String) -> Clip? {
             guard let clip = ApplePage.dictionary(top[artwork])?[name] as? [String: Any],
                 let sizes = ApplePage.url(clip["video"], on: ".itunes.apple.com"),
@@ -70,17 +70,12 @@ public struct AlbumMotion: Codable, Equatable, Sendable {
 
 /// Finds things in the data Apple Music's web pages are built from.
 enum ApplePage {
-    /// What the page shows at the top.
-    static func top(of data: Data) -> [String: Any]? {
-        (sections(of: data).first?["items"] as? [[String: Any]])?.first
-    }
-
     /// The albums a search page lists.
     static func albums(in data: Data) -> [ArtistProfileClient.AppleAlbum] {
         func names(_ links: Any?) -> [String] {
             (links as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
         }
-        return sections(of: data).flatMap { $0["items"] as? [[String: Any]] ?? [] }.compactMap { item in
+        return sections(of: data).flatMap(items).compactMap { item in
             guard let content = item["contentDescriptor"] as? [String: Any], content["kind"] as? String == "album",
                 let title = names(item["titleLinks"]).first, let page = url(content["url"], on: "music.apple.com")
             else { return nil }
@@ -91,7 +86,31 @@ enum ApplePage {
         }
     }
 
-    private static func sections(of data: Data) -> [[String: Any]] {
+    /// The artists a search page lists.
+    static func artists(in data: Data) -> [(name: String, page: URL)] {
+        sections(of: data).flatMap(items).compactMap { item in
+            guard let content = item["contentDescriptor"] as? [String: Any], content["kind"] as? String == "artist",
+                let name = item["title"] as? String, let page = url(content["url"], on: "music.apple.com")
+            else { return nil }
+            return (name, page)
+        }
+    }
+
+    /// The most played songs and the similar artists on an artist's page.
+    static func charts(in sections: [[String: Any]]) -> ArtistCharts {
+        func items(_ name: String) -> [[String: Any]] {
+            sections.filter { ($0["id"] as? String)?.contains(name) == true }.flatMap(Self.items)
+        }
+        // The songs share a section with the latest release.
+        let songs = items("TopSongs").flatMap { $0["tracks"] as? [[String: Any]] ?? [$0] }
+        return ArtistCharts(
+            songs: songs.compactMap { $0["title"] as? String },
+            similar: items("SimilarArtists").compactMap { $0["title"] as? String })
+    }
+
+    static func items(of section: [String: Any]?) -> [[String: Any]] { section?["items"] as? [[String: Any]] ?? [] }
+
+    static func sections(of data: Data) -> [[String: Any]] {
         guard let tag = data.range(of: Data(#"id="serialized-server-data""#.utf8)),
             let start = data[tag.upperBound...].firstIndex(of: UInt8(ascii: ">")),
             let end = data.range(of: Data("</script>".utf8), in: start..<data.endIndex),

@@ -55,4 +55,4 @@ Audio files stay on your device. Optional lookups send artist and album names to
 
 ## Credits
 
-Artist photos, lettering and animated covers come from Apple Music, some photos from Deezer, and other artist information from Deezer. Licensed under [MIT](LICENSE).
+Artist information, photos, lettering and animated covers come from Apple Music. Licensed under [MIT](LICENSE).

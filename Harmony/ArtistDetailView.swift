@@ -15,7 +15,6 @@ struct ArtistDetailView: View {
     @State private var showsAbout = false
     @State private var showingInfo = false
     @State private var infoLoading = true
-    @State private var chartsLoading = true
     @State private var catalog: Catalog?
 
     /// What the page lists, gathered off the main thread: albums the artist only appears on are found
@@ -32,7 +31,7 @@ struct ArtistDetailView: View {
     private var shelves: Discography {
         catalog?.shelves ?? Discography(of: artist, in: store.albums.filter { $0.artistId == artist.id })
     }
-    private var charts: ArtistCharts? { fetchesInfo ? store.artistProfiles.cachedCharts(artist) : nil }
+    private var charts: ArtistCharts? { fetchesInfo ? store.artistProfiles.cached(artist)?.charts : nil }
 
     /// Colours taken from the photo, as Apple Music does.
     private var look: AppTheme? { store.artistProfiles.look(artist) }
@@ -42,7 +41,7 @@ struct ArtistDetailView: View {
         let ranked = catalog.flatMap { $0.ranked == (charts != nil) ? $0 : nil }
         let topSongs = ranked?.topSongs ?? charts?.songs(in: shelves.songs) ?? []
         let related = ranked?.related ?? []
-        let loading = fetchesInfo && chartsLoading && charts == nil
+        let loading = fetchesInfo && infoLoading && charts == nil
         ArtworkPage(cover: .artist(artist)) { alignment in
             header(alignment, topSongs: topSongs, shelves: shelves)
         } content: {
@@ -99,10 +98,7 @@ struct ArtistDetailView: View {
             if !Task.isCancelled { catalog = value }
         }
         .task(id: "\(artist.id):\(fetchesInfo)") {
-            guard fetchesInfo else { return }
-            async let info: Void = loadInfo()
-            async let charts: Void = loadCharts()
-            _ = await (info, charts)
+            if fetchesInfo { await loadInfo() }
         }
     }
 
@@ -213,9 +209,7 @@ struct ArtistDetailView: View {
             Text("Turn on Fetch Artist Info in Settings for artist details.").foregroundStyle(theme.secondary)
         } else if let profile = store.artistProfiles.cached(artist), let biography = profile.biography {
             Text(verbatim: biography).font(.body).lineSpacing(5).textSelection(.enabled)
-            if let credit = profile.biographyCredit {
-                Text("From \(credit.name)").font(.footnote).foregroundStyle(theme.secondary)
-            }
+            Text("From Apple Music").font(.footnote).foregroundStyle(theme.secondary)
         } else if infoLoading {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
@@ -236,13 +230,7 @@ struct ArtistDetailView: View {
 
     private func loadInfo(force: Bool = false) async {
         infoLoading = true
-        _ = await store.artistProfiles.load(artist, force: force)
+        await store.artistProfiles.load(artist, force: force)
         infoLoading = false
-    }
-
-    private func loadCharts() async {
-        chartsLoading = true
-        await store.artistProfiles.loadCharts(artist)
-        chartsLoading = false
     }
 }

@@ -28,7 +28,6 @@ struct ArtistPhoto<Content: View>: View {
             .task(
                 id: Request(
                     artist: artist.id, revision: store.artistProfiles.revision(artist), enabled: enabled,
-                    // Deezer's photo shows until Apple Music's has been found.
                     photo: store.artistProfiles.cached(artist)?.photoURL)
             ) {
                 guard enabled else { loaded = nil; return }
@@ -36,7 +35,7 @@ struct ArtistPhoto<Content: View>: View {
                 if store.artistProfiles.cached(artist) == nil {
                     guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
                 }
-                let profile = await store.artistProfiles.load(artist)
+                let profile = await store.artistProfiles.profile(artist)
                 guard !Task.isCancelled else { return }
                 if let profile { loaded = await store.artistProfiles.photo(profile, size: size) } else { loaded = nil }
             }

@@ -10,29 +10,13 @@ final class ArtistProfileStore {
         var profile: ArtistProfile?
         let fetched: Date
         let providerVersion: Int?
-        /// When Apple Music was last asked for the pictures.
-        var picturesChecked: Date?
-
-        /// Apple's photo replaces Deezer's, which stays if there's none.
-        mutating func use(_ pictures: ArtistProfileClient.ApplePictures, name: String) {
-            guard pictures != .init() || profile != nil else { return }
-            var changed = profile ?? ArtistProfile(name: name)
-            if let photo = pictures.photo {
-                changed.photoURL = photo
-                changed.photoColor = pictures.photoColor
-                changed.photoCredit = .apple
-            }
-            changed.logoURL = pictures.logo
-            profile = changed
-        }
     }
-    private static let providerVersion = 9
+    private nonisolated static let providerVersion = 10
     /// What's known about one artist. Views only follow the artists they show, so a lookup that finishes
     /// doesn't update every photo on screen.
     @Observable
     final class Record {
         fileprivate var entry: Entry?
-        fileprivate var ranking: Ranking?
         fileprivate var error: String?
         /// The colour at the photo's edges if it came without one, and the photo that was taken from.
         fileprivate var edge: PageColor?
@@ -45,25 +29,20 @@ final class ArtistProfileStore {
         fileprivate var revision = 0
         /// When a lookup last failed, so scrolling without a connection doesn't try again and again.
         @ObservationIgnored fileprivate var failed: Date?
-        @ObservationIgnored fileprivate var photoFailed: Date?
     }
     private var records: [String: Record] = [:]
     /// When a photo last failed to download, by its URL.
     private var photoFailures: [URL: Date] = [:]
     private var photoKeys: [URL: String] = [:]
     private static let retryDelay: TimeInterval = 60
-    /// Rankings by artist, kept beside the profiles so they also show offline.
-    fileprivate struct Ranking: Codable, Sendable {
-        let charts: ArtistCharts?
-        let fetched: Date
-    }
     private let client: ArtistProfileClient
-    private var tasks: [String: Task<ArtistProfile?, Never>] = [:]
+    private var tasks: [String: Task<Void, Never>] = [:]
     private var photoTasks: [String: Task<UIImage?, Never>] = [:]
-    /// Artists waiting for their Apple Music photo, which can only be looked up a few at a time. The last
-    /// ones asked for are likely still on screen, so they go first.
-    private var waitingForPhoto: [String] = []
-    private var findingPhotos: Task<Void, Never>?
+    /// Artists in lists that haven't been looked up. The last ones asked for are likely still on screen, so they
+    /// go first.
+    private var waiting: [String] = []
+    private var lookups = 0
+    private static let lookupsAtOnce = 3
     private let images = NSCache<NSString, UIImage>()
     private let directory: URL?
     /// Reading saved profiles, which happens off the main thread after launch.
@@ -86,14 +65,13 @@ final class ArtistProfileStore {
             guard let self, let saved else { return }
             // What was fetched while the files were read is newer.
             for (key, entry) in saved.entries where record(key).entry == nil { record(key).entry = entry }
-            for (key, ranking) in saved.rankings where record(key).ranking == nil { record(key).ranking = ranking }
             if saved.changed { persist() }
         }
     }
-    /// Reads saved profiles, keeping only text and photos from music services. Photos that are
+    /// Reads saved profiles, keeping only Apple's pictures of those from an earlier version. Photos that are
     /// dropped are deleted; `changed` says the file needs writing again.
     private nonisolated static func restore(from directory: URL)
-        -> (entries: [String: Entry], rankings: [String: Ranking], changed: Bool)?
+        -> (entries: [String: Entry], changed: Bool)?
     {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let data = try? Data(contentsOf: directory.appendingPathComponent("Profiles.json")) else { return nil }
@@ -105,21 +83,18 @@ final class ArtistProfileStore {
         }
         var changed = false
         let entries = saved.mapValues { entry in
-            let allowed = entry.profile?.musicServiceSourcesOnly
-            if allowed?.biography != entry.profile?.biography { changed = true }
-            if let url = entry.profile?.photoURL, allowed?.photoURL != url {
-                changed = true
+            guard entry.providerVersion != providerVersion else { return entry }
+            changed = true
+            let kept = entry.profile?.applePicturesOnly
+            if let url = entry.profile?.photoURL, kept?.photoURL != url {
                 let key = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
                 try? FileManager.default.removeItem(at: directory.appendingPathComponent(key + ".image"))
             }
-            return Entry(
-                profile: allowed, fetched: entry.fetched, providerVersion: entry.providerVersion,
-                picturesChecked: entry.picturesChecked)
+            return Entry(profile: kept, fetched: entry.fetched, providerVersion: entry.providerVersion)
         }
-        let rankings = (try? Data(contentsOf: directory.appendingPathComponent("Charts.json"))).flatMap {
-            try? JSONDecoder().decode([String: Ranking].self, from: $0)
-        }
-        return (entries, rankings ?? [:], changed)
+        // Rankings used to be saved on their own.
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("Charts.json"))
+        return (entries, changed)
     }
     /// Writes shortly, since each write holds every artist and scrolling a list looks up many.
     private func persist() {
@@ -130,13 +105,10 @@ final class ArtistProfileStore {
             await previous?.value
             try? await Task.sleep(for: .seconds(2))
             persistScheduled = false
-            let entries = records.compactMapValues(\.entry), rankings = records.compactMapValues(\.ranking)
+            let entries = records.compactMapValues(\.entry)
             await Task.detached(priority: .utility) {
                 if let data = try? JSONEncoder().encode(entries) {
                     try? data.write(to: directory.appendingPathComponent("Profiles.json"), options: .atomic)
-                }
-                if let data = try? JSONEncoder().encode(rankings) {
-                    try? data.write(to: directory.appendingPathComponent("Charts.json"), options: .atomic)
                 }
             }.value
         }
@@ -157,7 +129,7 @@ final class ArtistProfileStore {
     /// Whether there's no photo to come, so far as is known.
     func lacksPhoto(_ artist: Artist) -> Bool {
         let record = record(for: artist)
-        return !hasPhoto(artist) && (record.entry != nil || record.error != nil || !Self.isEnabled)
+        return !hasPhoto(artist) && (Self.isFresh(record.entry, days: 30) || record.error != nil || !Self.isEnabled)
     }
     private static var isEnabled: Bool {
         UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false
@@ -180,119 +152,77 @@ final class ArtistProfileStore {
     func error(_ artist: Artist) -> String? { record(for: artist).error }
     func revision(_ artist: Artist) -> Int { record(for: artist).revision }
 
-    func load(_ artist: Artist, force: Bool = false) async -> ArtistProfile? {
-        await restoring?.value
-        let key = key(for: artist), record = record(key)
-        guard Self.isEnabled else { return nil }
-        if !force, let entry = record.entry, entry.providerVersion == Self.providerVersion,
-            Date().timeIntervalSince(entry.fetched) < Self.lifetime(of: entry)
-        {
-            if Self.needsPhoto(entry) { findPhotoLater(artist.name) }
-            return entry.profile
-        }
-        if let task = tasks[key] { return await task.value }
-        if !force, Self.isRecent(record.failed) { return record.entry?.profile }
-        if record.error != nil { record.error = nil }
-        let task = Task<ArtistProfile?, Never> { [weak self] in
-            guard let self else { return nil }
-            let asksApple = force || Self.needsPhoto(record.entry)
-            async let apple = asksApple ? applePictures(artist.name) : nil
-            do {
-                var profile = try await client.profile(name: artist.name)
-                let pictures = await apple, known = record.entry
-                if profile?.isPartial == true, let known = known?.profile {
-                    profile?.biography = known.biography
-                    profile?.biographyCredit = known.biographyCredit
-                }
-                var entry = Entry(
-                    profile: profile, fetched: Date(), providerVersion: Self.providerVersion,
-                    picturesChecked: pictures == nil ? known?.picturesChecked : Date())
-                if let pictures {
-                    entry.use(pictures, name: artist.name)
-                } else if let known = known?.profile {
-                    // Keeps the pictures found before, rather than going back to Deezer's until the next search.
-                    let isApple = known.photoCredit?.name == ArtistProfileCredit.apple.name
-                    entry.use(
-                        .init(
-                            photo: isApple ? known.photoURL : nil, photoColor: known.photoColor, logo: known.logoURL),
-                        name: artist.name)
-                }
-                record.entry = entry
-                record.failed = nil
-                persist()
-                if Self.needsPhoto(entry) { findPhotoLater(artist.name) }
-                return entry.profile
-            } catch {
-                record.error = "Artist details couldn’t load. Check your connection and try again."
-                record.failed = Date()
-                return record.entry?.profile
-            }
-        }
-        tasks[key] = task
-        let result = await task.value
-        tasks[key] = nil
-        if force {
-            if let url = result?.photoURL { photoFailures[url] = nil }
-            record.revision += 1
-        }
-        return result
-    }
-    private static func needsPhoto(_ entry: Entry?) -> Bool {
-        entry?.picturesChecked.map { Date().timeIntervalSince($0) > 30 * 86400 } ?? true
-    }
-
-    /// Looks the pictures up now, unless too many others were just looked up. Nil if that failed or has to wait.
-    private func applePictures(_ name: String, waits: Bool = false) async -> ArtistProfileClient.ApplePictures? {
-        try? await client.applePictures(name: name, waits: waits)
-    }
-
-    private func findPhotoLater(_ name: String) {
-        guard !waitingForPhoto.contains(name), !Self.isRecent(record(ArtistProfileClient.normalized(name)).photoFailed)
-        else { return }
-        waitingForPhoto.append(name)
-        guard findingPhotos == nil else { return }
-        findingPhotos = Task {
-            while let name = waitingForPhoto.popLast() {
-                guard Self.isEnabled else { continue }
-                let record = record(ArtistProfileClient.normalized(name))
-                guard let pictures = await applePictures(name, waits: true) else {
-                    record.photoFailed = Date()
-                    continue
-                }
-                record.entry?.use(pictures, name: name)
-                record.entry?.picturesChecked = Date()
-                persist()
-            }
-            findingPhotos = nil
-        }
-    }
-
-    /// A week, or a day when nothing was found. A profile whose biography failed to load is tried again
-    /// after an hour.
-    private static func lifetime(of entry: Entry) -> TimeInterval {
-        guard let profile = entry.profile else { return 86400 }
-        return profile.isPartial == true ? 3600 : 604800
-    }
-    private static func isRecent(_ failure: Date?) -> Bool {
-        failure.map { Date().timeIntervalSince($0) < retryDelay } ?? false
-    }
-
-    func cachedCharts(_ artist: Artist) -> ArtistCharts? { record(for: artist).ranking?.charts }
-
-    /// Fetches the artist's most played songs and similar artists, unless they're less than a week old.
-    /// They're extras, so a failed lookup leaves what's there.
-    func loadCharts(_ artist: Artist) async {
+    /// Looks up everything about an artist for their page, unless that was done in the last week.
+    func load(_ artist: Artist, force: Bool = false) async {
         await restoring?.value
         let record = record(for: artist)
         guard Self.isEnabled else { return }
-        if let saved = record.ranking, Date().timeIntervalSince(saved.fetched) < (saved.charts == nil ? 86400 : 604800)
-        {
-            return
+        if !force {
+            let isCurrent = record.entry?.providerVersion == Self.providerVersion
+            guard !(isCurrent && Self.isFresh(record.entry, days: 7)), !Self.isRecent(record.failed) else { return }
         }
-        do {
-            record.ranking = Ranking(charts: try await client.charts(name: artist.name), fetched: Date())
-            persist()
-        } catch {}
+        await lookUp(artist.name)
+        if force {
+            if let url = record.entry?.profile?.photoURL { photoFailures[url] = nil }
+            record.revision += 1
+        }
+    }
+
+    /// What's known about an artist in a list. Without a recent photo they're put in line to be looked up.
+    func profile(_ artist: Artist) async -> ArtistProfile? {
+        await restoring?.value
+        let record = record(for: artist)
+        guard Self.isEnabled else { return nil }
+        if !Self.isFresh(record.entry, days: 30), !Self.isRecent(record.failed), !waiting.contains(artist.name) {
+            waiting.append(artist.name)
+            lookUpWaiting()
+        }
+        return record.entry?.profile
+    }
+
+    private func lookUpWaiting() {
+        guard lookups < Self.lookupsAtOnce else { return }
+        lookups += 1
+        Task {
+            while let name = waiting.popLast() {
+                // Their page may have been opened in the meantime.
+                let entry = record(ArtistProfileClient.normalized(name)).entry
+                if Self.isEnabled, !Self.isFresh(entry, days: 30) { await lookUp(name) }
+            }
+            lookups -= 1
+        }
+    }
+
+    private func lookUp(_ name: String) async {
+        let key = ArtistProfileClient.normalized(name), record = record(key)
+        if let task = tasks[key] { return await task.value }
+        if record.error != nil { record.error = nil }
+        let task = Task {
+            do {
+                let profile = try await client.profile(name: name)
+                record.entry = Entry(profile: profile, fetched: Date(), providerVersion: Self.providerVersion)
+                record.failed = nil
+                persist()
+            } catch {
+                record.error = "Artist details couldn’t load. Check your connection and try again."
+                record.failed = Date()
+            }
+        }
+        tasks[key] = task
+        await task.value
+        tasks[key] = nil
+    }
+
+    /// Artists that weren't found are looked up again after a day, and those that an earlier version saved
+    /// without a photo right away.
+    private static func isFresh(_ entry: Entry?, days: Double) -> Bool {
+        guard let entry, entry.providerVersion == providerVersion || entry.profile?.photoURL != nil else {
+            return false
+        }
+        return Date().timeIntervalSince(entry.fetched) < (entry.profile == nil ? 1 : days) * 86400
+    }
+    private static func isRecent(_ failure: Date?) -> Bool {
+        failure.map { Date().timeIntervalSince($0) < retryDelay } ?? false
     }
 
     private func photoKey(_ url: URL) -> String {

@@ -3,138 +3,62 @@ import Foundation
     import FoundationNetworking
 #endif
 
-/// The service a biography or photo came from.
-public struct ArtistProfileCredit: Codable, Sendable {
-    public var name: String
-    public init(name: String) { self.name = name }
-    public static let apple = ArtistProfileCredit(name: "Apple Music")
-}
-
+/// What Apple Music's page says about an artist.
 public struct ArtistProfile: Codable, Sendable {
     public var name: String
     public var biography: String?
-    public var biographyCredit: ArtistProfileCredit?
+    public var charts: ArtistCharts?
     public var photoURL: URL?
-    public var photoCredit: ArtistProfileCredit?
-    /// The artist's name in their own lettering, as a transparent picture from Apple Music.
-    public var logoURL: URL?
     /// Apple Music's background colour for the photo, as six hexadecimal digits.
     public var photoColor: String?
-    /// Set when the biography couldn't be fetched, so it's worth asking again soon.
-    public var isPartial: Bool?
-    public init(
-        name: String, biography: String? = nil, biographyCredit: ArtistProfileCredit? = nil,
-        photoURL: URL? = nil, photoCredit: ArtistProfileCredit? = nil
-    ) {
-        self.name = name; self.biography = biography; self.biographyCredit = biographyCredit
-        self.photoURL = photoURL; self.photoCredit = photoCredit
-    }
-    /// Remove fields from providers that Harmony no longer uses when reading older caches.
-    public var musicServiceSourcesOnly: ArtistProfile? {
-        var result = self
-        if biographyCredit?.name != "Deezer" { result.biography = nil; result.biographyCredit = nil }
-        if !["Deezer", ArtistProfileCredit.apple.name].contains(photoCredit?.name) {
-            result.photoURL = nil
-            result.photoCredit = nil
-            result.photoColor = nil
+    /// The artist's name in their own lettering, as a transparent picture.
+    public var logoURL: URL?
+    public init(name: String) { self.name = name }
+
+    /// The pictures of a profile saved by an earlier version, whose texts and some photos came from elsewhere.
+    public var applePicturesOnly: ArtistProfile? {
+        var result = ArtistProfile(name: name)
+        if photoURL?.host?.hasSuffix(".mzstatic.com") == true {
+            result.photoURL = photoURL
+            result.photoColor = photoColor
         }
-        return result.hasContent ? result : nil
+        result.logoURL = logoURL
+        return result.photoURL == nil && result.logoURL == nil ? nil : result
     }
-    public var hasContent: Bool { biography != nil || photoURL != nil }
 }
 
-/// Artist photos and moving covers from Apple Music's public pages, and biographies, rankings and other photos from Deezer.
+/// Artists and moving covers from Apple Music's public pages.
 public actor ArtistProfileClient {
     private let session: URLSession
-    private var nextDeezerRequest = Date.distantPast
-    private var anonymousToken: String?
-    private var tokenExpiration = Date.distantPast
     /// When Apple was last searched, to stay under the 20 searches a minute it allows.
     private var appleSearches: [Date] = []
     private var clipFiles: [URL: URL] = [:]
     private static let appleSearchesPerMinute = 15
     public init(session: URLSession = .shared) { self.session = session }
 
+    /// What Apple Music has on an artist, or nil when it doesn't know the name.
     public func profile(name: String) async throws -> ArtistProfile? {
         guard !Self.normalized(name).isEmpty, Self.normalized(name) != "unknown artist" else { return nil }
-        var profile: ArtistProfile?
-        var lookupError: Error?
-        do {
-            if let artist = try await search(name) {
-                profile = artist.profile
-                do {
-                    let token = try await deezerToken()
-                    let body: [String: Any] = [
-                        "operationName": "ArtistBio", "variables": ["artistId": String(artist.id)],
-                        "query": "query ArtistBio($artistId: String!) { artist(artistId: $artistId) { bio { full } } }",
-                    ]
-                    let data = try await request(
-                        URL(string: "https://pipe.deezer.com/api")!,
-                        body: JSONSerialization.data(withJSONObject: body), token: token)
-                    if let biography = try Self.deezerBiography(data) {
-                        profile?.biography = biography
-                        profile?.biographyCredit = artist.credit
-                    }
-                } catch {
-                    try Task.checkCancellation()
-                    lookupError = error
-                    profile?.isPartial = true
-                }
-            }
-        } catch {
-            try Task.checkCancellation()
-            lookupError = error
+        var page: URL?
+        if let results = try await searchApple("musicArtist", for: name) {
+            page = try Self.applePage(results, name: name)
+        } else {
+            page = Self.applePage(inSearch: try await searchPage(for: name), name: name)
         }
-        if profile?.hasContent == true { return profile }
-        if let lookupError { throw lookupError }
-        return nil
+        guard let page else { return nil }
+        return try Self.profile(name: name, inPage: try await request(page))
     }
 
-    /// The artist's most played songs and the artists most like them, or nil when Deezer doesn't know the name.
-    public func charts(name: String) async throws -> ArtistCharts? {
-        guard !Self.normalized(name).isEmpty, Self.normalized(name) != "unknown artist" else { return nil }
-        guard let artist = try await search(name) else { return nil }
-        async let top = request(URL(string: "https://api.deezer.com/artist/\(artist.id)/top?limit=50")!)
-        async let related = request(URL(string: "https://api.deezer.com/artist/\(artist.id)/related?limit=50")!)
-        return try await ArtistCharts(songs: Self.deezerNames(top), similar: Self.deezerNames(related))
-    }
-
-    /// Too many artists were just looked up on Apple Music to ask about another one yet.
-    public struct Busy: Error {}
-
-    /// What Apple Music's page for an artist shows at the top.
-    public struct ApplePictures: Equatable, Sendable {
-        public var photo: URL?
-        public var photoColor: String?
-        public var logo: URL?
-        public init(photo: URL? = nil, photoColor: String? = nil, logo: URL? = nil) {
-            self.photo = photo
-            self.photoColor = photoColor
-            self.logo = logo
-        }
-    }
-
-    /// The artist's pictures on Apple Music. Throws `Busy` when there have been too many searches lately,
-    /// unless it `waits` for its turn.
-    public func applePictures(name: String, waits: Bool) async throws -> ApplePictures {
-        guard !Self.normalized(name).isEmpty, Self.normalized(name) != "unknown artist" else { return .init() }
-        let results = try await searchApple("musicArtist", for: name, waits: waits)
-        guard let page = try Self.applePage(results, name: name) else { return .init() }
-        return Self.applePictures(inPage: try await request(page))
-    }
-
-    /// The moving versions of an album's cover, or nil without any. Waits its turn after other searches.
+    /// The moving versions of an album's cover, or nil without any.
     public func motion(album: String, artist: String) async throws -> AlbumMotion? {
         guard !Self.normalized(album).isEmpty, !Self.normalized(artist).isEmpty else { return nil }
         let term = "\(artist) \(album)"
-        let results = try await searchApple("album", for: term, waits: true)
-        let pages = try Self.applePages(results, album: album, artist: artist).prefix(2)
+        let results = try await searchApple("album", for: term)
+        let pages = try results.map { try Self.applePages($0, album: album, artist: artist).prefix(2) } ?? []
         if let motion = try await motion(onOneOf: pages) { return motion }
         // That search leaves out some albums, and the explicit edition of many others, which is often the only
         // one with a moving cover. Apple Music's own search has them.
-        var search = URLComponents(string: "https://music.apple.com/us/search")!
-        search.queryItems = [URLQueryItem(name: "term", value: term)]
-        let others = Self.applePages(inSearch: try await request(search.url!), album: album, artist: artist)
+        let others = Self.applePages(inSearch: try await searchPage(for: term), album: album, artist: artist)
         let tried = Set(pages.map(\.lastPathComponent))
         return try await motion(onOneOf: others.filter { !tried.contains($0.lastPathComponent) }.prefix(2))
     }
@@ -157,13 +81,10 @@ public actor ArtistProfileClient {
         return file
     }
 
-    private func searchApple(_ entity: String, for term: String, waits: Bool) async throws -> Data {
-        while true {
-            appleSearches.removeAll { $0.timeIntervalSinceNow < -60 }
-            guard appleSearches.count >= Self.appleSearchesPerMinute, let first = appleSearches.first else { break }
-            guard waits else { throw Busy() }
-            try await Task.sleep(for: .seconds(max(0.1, first.timeIntervalSinceNow + 60)))
-        }
+    /// The quicker search, or nil after too many of them in the last minute. `searchPage` has no such limit.
+    private func searchApple(_ entity: String, for term: String) async throws -> Data? {
+        appleSearches.removeAll { $0.timeIntervalSinceNow < -60 }
+        guard appleSearches.count < Self.appleSearchesPerMinute else { return nil }
         appleSearches.append(Date())
         var parts = URLComponents(string: "https://itunes.apple.com/search")!
         parts.queryItems = [
@@ -171,6 +92,13 @@ public actor ArtistProfileClient {
             URLQueryItem(name: "limit", value: "10"),
         ]
         return try await request(parts.url!)
+    }
+
+    /// Apple Music's own search page.
+    private func searchPage(for term: String) async throws -> Data {
+        var search = URLComponents(string: "https://music.apple.com/us/search")!
+        search.queryItems = [URLQueryItem(name: "term", value: term)]
+        return try await request(search.url!)
     }
 
     /// The page of the best match with the artist's exact name; Apple lists the best known first.
@@ -182,6 +110,11 @@ public actor ArtistProfileClient {
         }
         guard let page = https(match?.artistLinkUrl), page.host == "music.apple.com" else { return nil }
         return page
+    }
+
+    /// The same on Apple Music's search page.
+    static func applePage(inSearch data: Data, name: String) -> URL? {
+        ApplePage.artists(in: data).first { normalized($0.name) == normalized(name) }?.page
     }
 
     /// An album as Apple lists it.
@@ -222,18 +155,24 @@ public actor ArtistProfileClient {
         return (exact + others).map(\.page)
     }
 
-    static func applePictures(inPage data: Data) -> ApplePictures {
-        let top = ApplePage.top(of: data)
-        var pictures = ApplePictures(photo: applePhoto(inPage: data))
-        pictures.logo = ApplePage.picture(ApplePage.dictionary(top?["artistLogo"]), as: "900x450bb.png")
+    /// Throws when nothing in the page can be read, so what was known before is kept.
+    static func profile(name: String, inPage data: Data) throws -> ArtistProfile {
+        let sections = ApplePage.sections(of: data), top = ApplePage.items(of: sections.first).first
+        var profile = ArtistProfile(name: name)
+        profile.photoURL = applePhoto(inPage: data)
+        guard top != nil || profile.photoURL != nil else { throw URLError(.badServerResponse) }
+        profile.biography = plain(top?["bio"] as? String)
+        let charts = ApplePage.charts(in: sections)
+        if !charts.songs.isEmpty || !charts.similar.isEmpty { profile.charts = charts }
+        profile.logoURL = ApplePage.picture(ApplePage.dictionary(top?["artistLogo"]), as: "900x450bb.png")
         // The page describes several pictures of the artist, among them this one.
-        if let photo = pictures.photo?.deletingLastPathComponent().path {
+        if let photo = profile.photoURL?.deletingLastPathComponent().path {
             let match = top?.values.lazy.compactMap(ApplePage.dictionary).first {
                 ApplePage.address($0).flatMap { URL(string: $0)?.path } == photo
             }
-            pictures.photoColor = match?["bgColor"] as? String
+            profile.photoColor = match?["bgColor"] as? String
         }
-        return pictures
+        return profile
     }
 
     /// The photo a page offers for link previews. Artists without one get an album cover or Apple Music's
@@ -252,28 +191,11 @@ public actor ArtistProfileClient {
         return url.deletingLastPathComponent().appendingPathComponent("1200x1200cc.jpg")
     }
 
-    private func search(_ name: String) async throws -> DeezerArtist? {
-        let scheduled = max(Date(), nextDeezerRequest)
-        nextDeezerRequest = scheduled.addingTimeInterval(0.25)
-        if scheduled > Date() { try await Task.sleep(for: .seconds(scheduled.timeIntervalSinceNow)) }
-        try Task.checkCancellation()
-        var parts = URLComponents(string: "https://api.deezer.com/search/artist")!
-        parts.queryItems = [URLQueryItem(name: "q", value: name), URLQueryItem(name: "limit", value: "25")]
-        return try Self.deezerArtist(try await request(parts.url!), name: name)
-    }
-
-    private func request(_ url: URL, body: Data? = nil, token: String? = nil) async throws -> Data {
+    private func request(_ url: URL) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         request.setValue("Harmony/1.0 (https://github.com/DjangoCustard225)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let body {
-            request.httpMethod = "POST"
-            request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue("en", forHTTPHeaderField: "Accept-Language")
-        }
-        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if response.statusCode == 404 { return Data("{}".utf8) }
@@ -281,71 +203,6 @@ public actor ArtistProfileClient {
             throw URLError(.badServerResponse)
         }
         return data
-    }
-
-    private func deezerToken() async throws -> String {
-        if let anonymousToken, tokenExpiration > Date() { return anonymousToken }
-        struct Response: Decodable { let jwt: String }
-        let data = try await request(URL(string: "https://auth.deezer.com/login/anonymous?jo=p&rto=c")!)
-        let response = try JSONDecoder().decode(Response.self, from: data)
-        let parts = response.jwt.split(separator: ".")
-        guard parts.count == 3 else { throw URLError(.badServerResponse) }
-        var encoded = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
-        guard let payload = Data(base64Encoded: encoded),
-            let claims = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
-            let expiration = claims["exp"] as? Double
-        else { throw URLError(.badServerResponse) }
-        let expiry = Date(timeIntervalSince1970: expiration - 60)
-        guard expiry > Date() else { throw URLError(.badServerResponse) }
-        anonymousToken = response.jwt
-        tokenExpiration = expiry
-        return response.jwt
-    }
-
-    public struct DeezerArtist: Decodable, Sendable {
-        public let id: Int
-        public let name: String
-        let nb_fan: Int?
-        let picture_xl: String?
-        let picture_big: String?
-        let picture_medium: String?
-        var credit: ArtistProfileCredit { ArtistProfileCredit(name: "Deezer") }
-        var profile: ArtistProfile {
-            let photo = [picture_xl, picture_big, picture_medium].compactMap { ArtistProfileClient.https($0) }
-                .first { !$0.absoluteString.contains("/images/artist//") }
-            return ArtistProfile(name: name, photoURL: photo, photoCredit: photo == nil ? nil : credit)
-        }
-    }
-
-    public static func deezerArtist(_ data: Data, name: String) throws -> DeezerArtist? {
-        struct Response: Decodable { let data: [DeezerArtist]?; let error: APIError? }
-        struct APIError: Decodable { let code: Int? }
-        let response = try JSONDecoder().decode(Response.self, from: data)
-        if response.error != nil { throw URLError(.badServerResponse) }
-        return response.data?.filter { normalized($0.name) == normalized(name) && $0.id > 0 }
-            .sorted { a, b in a.nb_fan == b.nb_fan ? a.id < b.id : (a.nb_fan ?? 0) > (b.nb_fan ?? 0) }.first
-    }
-
-    /// The titles or names in a list of songs or artists.
-    static func deezerNames(_ data: Data) throws -> [String] {
-        struct Item: Decodable { let title: String?; let name: String? }
-        struct Response: Decodable { let data: [Item]?; let error: APIError? }
-        struct APIError: Decodable { let code: Int? }
-        let response = try JSONDecoder().decode(Response.self, from: data)
-        if response.error != nil { throw URLError(.badServerResponse) }
-        return (response.data ?? []).compactMap { $0.title ?? $0.name }
-    }
-
-    public static func deezerBiography(_ data: Data) throws -> String? {
-        struct Bio: Decodable { let full: String? }
-        struct Artist: Decodable { let bio: Bio? }
-        struct Content: Decodable { let artist: Artist? }
-        struct Response: Decodable { let data: Content?; let errors: [APIError]? }
-        struct APIError: Decodable { let message: String? }
-        let response = try JSONDecoder().decode(Response.self, from: data)
-        if response.errors?.isEmpty == false { throw URLError(.badServerResponse) }
-        return plain(response.data?.artist?.bio?.full)
     }
 
     public static func normalized(_ name: String) -> String {
@@ -365,7 +222,7 @@ public actor ArtistProfileClient {
         )
         .replacingOccurrences(of: #"(?i)<br\s*/?>|</(?:p|div)>"#, with: "\n\n", options: .regularExpression)
         .replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
-        text = decodeEntities(text)
+        text = decodeEntities(text).replacingOccurrences(of: "\r\n", with: "\n")
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
     }

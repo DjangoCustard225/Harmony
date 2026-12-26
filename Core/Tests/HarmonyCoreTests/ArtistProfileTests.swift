@@ -5,61 +5,66 @@ import XCTest
 #endif
 
 final class ArtistProfileTests: XCTestCase {
+    /// An artist's page with these fields at the top, and maybe more sections.
+    private func page(_ top: String, more: String = "") -> Data {
+        Data(
+            #"""
+            <script type="application/json" id="serialized-server-data">{"data":[{"data":{"sections":[{"items":[{\#
+            \#(top)}]}\#(more)]}}]}</script>
+            """#.utf8)
+    }
     func testBiographyEntitiesDecodeOnceIncludingNumericForms() throws {
-        let data = Data(
-            #"{"data":{"artist":{"bio":{"full":"&lt;3 &amp;lt;b&amp;gt; &#233;&#x41; &#39;x&apos; &bogus; & end&amp;"}}}}"#
-                .utf8)
-        XCTAssertEqual(try ArtistProfileClient.deezerBiography(data), "<3 &lt;b&gt; éA 'x' &bogus; & end&")
+        func biography(_ text: String) throws -> String? {
+            try ArtistProfileClient.profile(name: "Test", inPage: page(#""bio":"\#(text)""#)).biography
+        }
+        XCTAssertEqual(
+            try biography("&lt;3 &amp;lt;b&amp;gt; &#233;&#x41; &#39;x&apos; &bogus; & end&amp;"),
+            "<3 &lt;b&gt; éA 'x' &bogus; & end&")
+        XCTAssertEqual(
+            try biography(#"Their <i>debut</I> &amp; more.\n\r\n∙ One\r\n∙ Two  "#),
+            "Their debut & more.\n\n∙ One\n∙ Two")
+        XCTAssertNil(try biography(" "))
     }
-    func testDeezerMatchesNamesAndPrefersTheMostPopularNamesake() throws {
-        let data = Data(
-            #"{"data":[{"id":1,"name":"Benny Blanco","nb_fan":2},{"id":2,"name":"Benny Blanco","nb_fan":200},{"id":3,"name":"Benny Blanco & Other","nb_fan":1000}]}"#
-                .utf8)
-        XCTAssertEqual(try ArtistProfileClient.deezerArtist(data, name: "benny blanco")?.id, 2)
-        XCTAssertNil(try ArtistProfileClient.deezerArtist(data, name: "Unrelated"))
-        XCTAssertThrowsError(try ArtistProfileClient.deezerArtist(Data(#"{"error":{"code":4}}"#.utf8), name: "Test"))
+    func testChartsComeFromThePage() throws {
+        let found = try ArtistProfileClient.profile(
+            name: "Test",
+            inPage: page(
+                #""bio":null"#,
+                more: #"""
+                    ,{"id":"artists_1.marker.shelfgroup.FeaturedContent.TopSongs-Tracks","items":[{"title":"Latest",\#
+                    "tracks":[{"title":"One"},{"title":"Two"}]}]},\#
+                    {"id":"artists_1.marker.Albums-Square","items":[{"title":"Album"}]},\#
+                    {"id":"artists_1.marker.SimilarArtists-Circle","items":[{"title":"Friend"}]}
+                    """#))
+        XCTAssertNil(found.biography)
+        XCTAssertEqual(found.charts?.songs, ["One", "Two"])
+        XCTAssertEqual(found.charts?.similar, ["Friend"])
+        XCTAssertNil(try ArtistProfileClient.profile(name: "Test", inPage: page(#""bio":"Text""#)).charts)
     }
-    func testDeezerBiographyAndErrors() throws {
-        let data = Data(
-            #"{"data":{"artist":{"bio":{"full":"<p>Producer &amp; songwriter.</p><p>Another paragraph.</p>"}}}}"#.utf8)
-        XCTAssertEqual(try ArtistProfileClient.deezerBiography(data), "Producer & songwriter.\n\nAnother paragraph.")
-        XCTAssertNil(try ArtistProfileClient.deezerBiography(Data(#"{"data":{"artist":{"bio":null}}}"#.utf8)))
-        XCTAssertThrowsError(
-            try ArtistProfileClient.deezerBiography(Data(#"{"errors":[{"message":"Unavailable"}]}"#.utf8)))
+    func testPagesThatCannotBeReadAreFailures() {
+        XCTAssertThrowsError(try ArtistProfileClient.profile(name: "Test", inPage: Data("<html></html>".utf8)))
     }
-    func testCachedProfilesKeepOnlyDeezerFields() throws {
-        let old = ArtistProfile(
-            name: "Test", biography: "Old biography",
-            biographyCredit: ArtistProfileCredit(name: "TheAudioDB"),
-            photoURL: URL(string: "https://cdn-images.dzcdn.net/photo.jpg")!,
-            photoCredit: ArtistProfileCredit(name: "Deezer"))
-        let retained = try XCTUnwrap(old.musicServiceSourcesOnly)
-        XCTAssertNil(retained.biography)
-        XCTAssertEqual(retained.photoURL, old.photoURL)
-        let unsupported = ArtistProfile(name: "Test", biography: "Old", biographyCredit: old.biographyCredit)
-        XCTAssertNil(unsupported.musicServiceSourcesOnly)
-    }
-    func testCompleteDeezerProfile() async throws {
-        let client = mockClient(biography: "Biography", primaryPhoto: true)
-        let profile = try await client.profile(name: "Test")
-        XCTAssertEqual(profile?.biography, "Biography")
-        XCTAssertEqual(profile?.photoCredit?.name, "Deezer")
-        XCTAssertEqual(ProfileProtocol.requests.first?.url?.host, "api.deezer.com")
-    }
-    func testPartialProfilesAndFailures() async throws {
-        var profile = try await mockClient(biography: nil, primaryPhoto: true).profile(name: "Test")
-        XCTAssertNil(profile?.biography)
-        XCTAssertEqual(profile?.photoURL?.host, "cdn-images.dzcdn.net")
-        profile = try await mockClient(biography: "Biography", primaryPhoto: false).profile(name: "Test")
-        XCTAssertEqual(profile?.biographyCredit?.name, "Deezer")
-        XCTAssertNil(profile?.photoURL)
-        profile = try await mockClient(biography: "Biography", primaryPhoto: true, placeholder: true)
-            .profile(name: "Test")
-        XCTAssertNil(profile?.photoURL)
-        do {
-            _ = try await mockClient(biography: nil, primaryPhoto: false, failPrimary: true).profile(name: "Test")
-            XCTFail("Expected the lookup to fail")
-        } catch {}
+    func testProfilesFromEarlierVersionsKeepOnlyApplePictures() throws {
+        func saved(photo: String, logo: String) throws -> ArtistProfile? {
+            try JSONDecoder().decode(
+                ArtistProfile.self,
+                from: Data(
+                    #"""
+                    {"name":"Test","biography":"Old","biographyCredit":{"name":"Other"},"photoColor":"ffffff",\#
+                    "photoURL":"\#(photo)"\#(logo)}
+                    """#.utf8)
+            ).applePicturesOnly
+        }
+        let apple = "https://is1-ssl.mzstatic.com/a.jpg", logo = #","logoURL":"https://is1-ssl.mzstatic.com/b.png""#
+        let kept = try XCTUnwrap(saved(photo: apple, logo: ""))
+        XCTAssertEqual(kept.photoURL?.absoluteString, apple)
+        XCTAssertEqual(kept.photoColor, "ffffff")
+        XCTAssertNil(kept.biography)
+        let lettering = try XCTUnwrap(saved(photo: "https://example.com/a.jpg", logo: logo))
+        XCTAssertNil(lettering.photoURL)
+        XCTAssertNil(lettering.photoColor)
+        XCTAssertNotNil(lettering.logoURL)
+        XCTAssertNil(try saved(photo: "https://example.com/a.jpg", logo: ""))
     }
     func testApplePicksTheFirstArtistWithTheExactName() throws {
         func page(_ name: String) throws -> URL? {
@@ -88,98 +93,74 @@ final class ArtistProfileTests: XCTestCase {
             "https://example.com/AMCArtistImages211/a.png/1200x630cw.png", "",
         ] { XCTAssertNil(photo(other), other) }
     }
-    func testApplePicturesComeFromThePageData() {
+    func testApplePicturesComeFromThePageData() throws {
         let images = "https://is1-ssl.mzstatic.com/image/thumb/", photo = images + "AMCArtistImages221/v4/63/a.png"
-        func pictures(_ top: String) -> ArtistProfileClient.ApplePictures {
-            ArtistProfileClient.applePictures(
-                inPage: Data(
-                    #"""
-                    <meta property="og:image" content="\#(photo)/1200x630cw.png"><script type="application/json" \#
-                    id="serialized-server-data">{"data":[{"data":{"sections":[{"items":[{\#(top)}]}]}}]}</script>
-                    """#.utf8))
+        func pictures(_ top: String) throws -> ArtistProfile {
+            let tag = #"<meta property="og:image" content="\#(photo)/1200x630cw.png">"#
+            return try ArtistProfileClient.profile(name: "Test", inPage: Data(tag.utf8) + page(top))
         }
-        let found = pictures(
+        let found = try pictures(
             #"""
             "artistLogo":{"dictionary":{"bgColor":"7332b4","url":"\#(images)bvq/{w}x{h}{c}.{f}"},"cropStyle":"bb"},
             "artwork":{"dictionary":{"bgColor":"ffffff","url":"\#(images)Features/b.png/{w}x{h}{c}.{f}"}},
             "colorBackdropArtwork":{"dictionary":{"bgColor":"0090d5","url":"\#(photo)/{w}x{h}{c}.{f}"}}
             """#)
-        XCTAssertEqual(found.photo?.absoluteString, photo + "/1200x1200cc.jpg")
+        XCTAssertEqual(found.photoURL?.absoluteString, photo + "/1200x1200cc.jpg")
         XCTAssertEqual(found.photoColor, "0090d5")
-        XCTAssertEqual(found.logo?.absoluteString, images + "bvq/900x450bb.png")
-        let bare = pictures(#""artistLogo":null,"artwork":{"dictionary":{"url":"https://example.com/{w}x{h}.png"}}"#)
-        XCTAssertNotNil(bare.photo)
+        XCTAssertEqual(found.logoURL?.absoluteString, images + "bvq/900x450bb.png")
+        let bare = try pictures(
+            #""artistLogo":null,"artwork":{"dictionary":{"url":"https://example.com/{w}x{h}.png"}}"#)
+        XCTAssertNotNil(bare.photoURL)
         XCTAssertNil(bare.photoColor)
-        XCTAssertNil(bare.logo)
-        XCTAssertNil(pictures(#""artistLogo":{"dictionary":{"url":"https://example.com/a/{w}x{h}{c}.{f}"}}"#).logo)
+        XCTAssertNil(bare.logoURL)
+        XCTAssertNil(
+            try pictures(#""artistLogo":{"dictionary":{"url":"https://example.com/a/{w}x{h}{c}.{f}"}}"#).logoURL)
     }
-    func testAppleSearchesStayUnderItsLimit() async throws {
-        ProfileProtocol.configure { _ in (200, Data(#"{"results":[]}"#.utf8)) }
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [ProfileProtocol.self]
-        let client = ArtistProfileClient(session: URLSession(configuration: config))
-        for index in 0..<15 {
-            let pictures = try await client.applePictures(name: "Artist \(index)", waits: false)
-            XCTAssertEqual(pictures, .init())
-        }
-        do {
-            _ = try await client.applePictures(name: "One more", waits: false)
-            XCTFail("Expected it to be too busy")
-        } catch is ArtistProfileClient.Busy {}
-        XCTAssertEqual(ProfileProtocol.requests.count, 15)
-        XCTAssertEqual(ProfileProtocol.requests.first?.url?.host, "itunes.apple.com")
-    }
-    func testLiveDeezerFixtures() throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let search = env["HARMONY_DEEZER_FIXTURE"], let biography = env["HARMONY_DEEZER_BIO_FIXTURE"] else {
-            throw XCTSkip("Set saved Deezer search and biography fixtures")
-        }
-        let artist = try XCTUnwrap(
-            ArtistProfileClient.deezerArtist(Data(contentsOf: URL(fileURLWithPath: search)), name: "benny blanco"))
-        XCTAssertEqual(artist.id, 1547598)
-        XCTAssertTrue(
-            try XCTUnwrap(ArtistProfileClient.deezerBiography(Data(contentsOf: URL(fileURLWithPath: biography)))).count
-                > 100)
-    }
-
-    private func mockClient(
-        biography: String?, primaryPhoto: Bool, failPrimary: Bool = false, placeholder: Bool = false
-    ) -> ArtistProfileClient {
+    func testArtistsAreFoundOnTheSearchPageOnceAppleSearchesRunOut() async throws {
+        let address = "https://music.apple.com/us/artist/test/1"
+        let search = page(
+            #"""
+            "title":"Someone Else","contentDescriptor":{"kind":"artist","url":"https://music.apple.com/2"}},
+            {"title":"Test","contentDescriptor":{"kind":"album","url":"https://music.apple.com/3"}},
+            {"title":"TEST","contentDescriptor":{"kind":"artist","url":"\#(address)"}
+            """#)
+        let artist = page(#""bio":"Biography""#)
         ProfileProtocol.configure { request in
-            switch request.url?.host {
-            case "api.deezer.com":
-                if failPrimary { return (503, Data("{}".utf8)) }
-                let photo =
-                    placeholder
-                    ? "https://cdn-images.dzcdn.net/images/artist//1000x1000.jpg"
-                    : "https://cdn-images.dzcdn.net/artist.jpg"
-                let record: [String: Any] = [
-                    "id": 12, "name": "Test", "nb_fan": 100, "picture_xl": primaryPhoto ? photo : "",
-                ]
-                return (200, try! JSONSerialization.data(withJSONObject: ["data": [record]]))
-            case "auth.deezer.com":
-                let claims = try! JSONSerialization.data(withJSONObject: [
-                    "exp": Date().addingTimeInterval(3600).timeIntervalSince1970
-                ])
-                let token =
-                    "header." + claims.base64EncodedString().replacingOccurrences(of: "=", with: "") + ".signature"
-                return (200, try! JSONSerialization.data(withJSONObject: ["jwt": token]))
-            case "pipe.deezer.com":
-                XCTAssertEqual(request.httpMethod, "POST")
-                XCTAssertTrue(request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true)
-                return (
-                    200,
-                    try! JSONSerialization.data(withJSONObject: ["data": ["artist": ["bio": ["full": biography ?? ""]]]]
-                    )
-                )
-            default:
-                XCTFail("Unexpected provider host")
-                return (500, Data("{}".utf8))
+            switch request.url?.path {
+            case "/search": (200, Data(#"{"results":[]}"#.utf8))
+            case "/us/search": (200, search)
+            case "/us/artist/test/1": (200, artist)
+            default: (500, Data())
             }
         }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ProfileProtocol.self]
-        return ArtistProfileClient(session: URLSession(configuration: config))
+        let client = ArtistProfileClient(session: URLSession(configuration: config))
+        for _ in 0..<15 {
+            let profile = try await client.profile(name: "Test")
+            XCTAssertNil(profile)
+        }
+        XCTAssertEqual(Set(ProfileProtocol.requests.map { $0.url?.host }), ["itunes.apple.com"])
+        let profile = try await client.profile(name: "Test")
+        XCTAssertEqual(profile?.biography, "Biography")
+        XCTAssertEqual(
+            ProfileProtocol.requests.dropFirst(15).map { $0.url?.path }, ["/us/search", "/us/artist/test/1"])
+        let missing = try await client.profile(name: "Nobody")
+        XCTAssertNil(missing)
+    }
+    func testSavedApplePages() throws {
+        guard let folder = ProcessInfo.processInfo.environment["HARMONY_APPLE_PAGES"] else {
+            throw XCTSkip("Set a folder of saved artist pages")
+        }
+        for file in try FileManager.default.contentsOfDirectory(atPath: folder) where file.hasSuffix(".html") {
+            let data = try Data(contentsOf: URL(fileURLWithPath: folder + "/" + file))
+            let profile = try ArtistProfileClient.profile(name: file, inPage: data)
+            XCTAssertGreaterThan(profile.biography?.count ?? 0, 100, file)
+            XCTAssertFalse(profile.biography?.contains("<") ?? true, file)
+            XCTAssertNotNil(profile.photoURL, file)
+            XCTAssertGreaterThan(profile.charts?.songs.count ?? 0, 10, file)
+            XCTAssertGreaterThan(profile.charts?.similar.count ?? 0, 5, file)
+        }
     }
     func testUnknownArtistDoesNotContactProviders() async throws {
         let client = ArtistProfileClient()
