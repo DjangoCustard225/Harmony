@@ -35,7 +35,7 @@ struct AlbumLink<Label: View>: View {
     @ViewBuilder var label: Label
     var body: some View {
         NavigationLink(value: LibraryPage.album(album)) { label }
-            .buttonStyle(.plain).hoverEffect(.lift)
+            .buttonStyle(CardButtonStyle(dims: false)).hoverEffect(.lift)
             .contextMenu {
                 // Tapping a custom preview only closes the menu, so this opens the album instead.
                 if let openAlbum {

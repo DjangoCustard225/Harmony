@@ -198,10 +198,19 @@ struct RootView: View {
                 navigation.tab = .section(.playlists)
             }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .modifier(BarFolding())
         .tabViewBottomAccessory(isEnabled: interface.hasSong && !navigation.hasSidebar) {
             MiniPlayer()
         }
+    }
+}
+
+/// The bars at the bottom fold together as a page scrolls down. iOS holds the page still for a few frames while it
+/// folds them, which shows on an artist's page, where the photo moves too, so there they stay as they are.
+private struct BarFolding: ViewModifier {
+    @Environment(AppNavigation.self) private var navigation
+    func body(content: Content) -> some View {
+        content.tabBarMinimizeBehavior(navigation.showsArtist ? .never : .onScrollDown)
     }
 }
 

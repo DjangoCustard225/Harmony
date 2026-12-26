@@ -99,7 +99,7 @@ struct SimilarArtists: View {
                         Text(artist.name).font(.subheadline).foregroundStyle(.primary)
                             .multilineTextAlignment(.center).lineLimit(2)
                     }.frame(width: 107).contentShape(Rectangle())
-                }.buttonStyle(.plain).hoverEffect(.lift)
+                }.buttonStyle(.card).hoverEffect(.lift)
             }
         }
     }
@@ -300,7 +300,7 @@ private struct TopSongRow: View {
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     PlayingMark(songID: song.id) {}
                 }.padding(.vertical, Self.margin).contentShape(Rectangle())
-            }.buttonStyle(.plain).fadedWhileDownloading(downloading)
+            }.buttonStyle(.card).fadedWhileDownloading(downloading)
             SongMenu(song: song)
         }
     }

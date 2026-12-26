@@ -93,7 +93,7 @@ struct PlaylistDetailView: View {
     }
 
     private func actions(_ playlist: Playlist, songs: [Song]) -> some View {
-        Menu {
+        Menu("Playlist actions", systemImage: "ellipsis") {
             SongCollectionActions(songs: songs)
             Section {
                 Button("Playlist Info", systemImage: "info.circle") { showingInfo = true }
@@ -103,10 +103,7 @@ struct PlaylistDetailView: View {
                 Button("Rename", systemImage: "pencil") { renaming = playlist }
                 Button("Delete Playlist", systemImage: "trash", role: .destructive) { confirmingDelete = true }
             }
-        } label: {
-            Image(systemName: "ellipsis").foregroundStyle(.primary)
         }
-        .accessibilityLabel("Playlist actions")
     }
 
     private var emptyPlaylist: some View {

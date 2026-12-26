@@ -73,14 +73,12 @@ struct ArtistDetailView: View {
         .environment(\.appTheme, look ?? theme)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+                Menu("Artist actions", systemImage: "ellipsis") {
                     let songs = shelves.own.flatMap(\.songs)
                     SongCollectionActions(songs: songs)
                     FavoriteButton(id: artist.id, kind: .artist)
                     Button("Artist Info", systemImage: "info.circle") { showingInfo = true }.disabled(songs.isEmpty)
-                } label: {
-                    Image(systemName: "ellipsis").foregroundStyle(.primary)
-                }.accessibilityLabel("Artist actions")
+                }
             }
         }
         .sheet(isPresented: $showsAbout) {

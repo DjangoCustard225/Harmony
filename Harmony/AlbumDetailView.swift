@@ -41,13 +41,11 @@ struct AlbumDetailView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+                Menu("Album actions", systemImage: "ellipsis") {
                     SongCollectionActions(songs: songs)
                     Button("Album Info", systemImage: "info.circle") { showingInfo = true }
-                } label: {
-                    Image(systemName: "ellipsis").foregroundStyle(.primary)
                 }
-                .disabled(songs.isEmpty).accessibilityLabel("Album actions")
+                .disabled(songs.isEmpty)
             }
         }
     }
@@ -138,7 +136,7 @@ struct AlbumTrackRow: View {
                         .foregroundStyle(theme.secondary)
                     // 54-point rows, as in Apple Music.
                 }.frame(minHeight: 46).contentShape(Rectangle()).padding(.vertical, 4)
-            }.buttonStyle(.plain).fadedWhileDownloading(downloading)
+            }.buttonStyle(.card).fadedWhileDownloading(downloading)
             SongMenu(song: song, removal: removal, showsAlbum: showsAlbum)
         }
     }

@@ -327,9 +327,47 @@ private struct DarkScheme: ViewModifier {
 
     func body(content: Content) -> some View {
         // No branches: an artist's photo can arrive while the page is open, which mustn't start it over.
-        content.toolbarColorScheme(enabled ? .dark : nil, for: .navigationBar)
+        content.background { DarkNavigationBar(enabled: enabled).frame(width: 0, height: 0) }
             .environment(\.colorScheme, enabled ? .dark : appearance)
             .toolbarColorScheme(enabled && appearance == .light ? .light : nil, for: .tabBar)
+    }
+}
+
+/// Keeps the navigation bar dark while its page is in view. With `toolbarColorScheme` the bar would be laid out
+/// again whenever the page starts to scroll, which holds up the first few frames.
+private struct DarkNavigationBar: UIViewControllerRepresentable {
+    let enabled: Bool
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.enabled = enabled }
+
+    final class Controller: UIViewController {
+        var enabled = false {
+            didSet { if enabled != oldValue, inView { apply(enabled) } }
+        }
+        private var inView = false
+
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            inView = true
+            apply(enabled)
+        }
+
+        // Comes before the next page appears, which may be a dark one too.
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            inView = false
+            apply(false)
+        }
+
+        private func apply(_ dark: Bool) {
+            navigationController?.navigationBar.overrideUserInterfaceStyle = dark ? .dark : .unspecified
+        }
     }
 }
 

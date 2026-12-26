@@ -168,7 +168,7 @@ struct SongRow: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     PlayingMark(songID: song.id) {}
                 }.frame(minHeight: 44).contentShape(Rectangle()).padding(.vertical, 4)
-            }.buttonStyle(.plain).fadedWhileDownloading(downloading)
+            }.buttonStyle(.card).fadedWhileDownloading(downloading)
             SongMenu(song: song)
         }
     }
@@ -247,7 +247,7 @@ struct ArtistList: View {
                         }
                         .frame(maxWidth: .infinity).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).hoverEffect(.lift)
+                    .buttonStyle(.card).hoverEffect(.lift)
                 }
             }
         } else {
@@ -255,7 +255,7 @@ struct ArtistList: View {
                 ForEach(artists) { artist in
                     VStack(spacing: 0) {
                         NavigationLink(value: LibraryPage.artist(artist)) { ArtistRow(artist: artist) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.card)
                         if divided { RowDivider(inset: ArtistRow.dividerInset) }
                     }
                 }

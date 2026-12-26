@@ -76,6 +76,9 @@ final class AppNavigation {
     /// Whether tabs are in the bar at the top of the screen, with the sidebar closed.
     var topBarShown = false
 
+    /// Whether the page in view is an artist's.
+    var showsArtist: Bool { if case .artist? = paths[tab]?.last { true } else { false } }
+
     func path(_ tab: AppTab) -> Binding<[LibraryPage]> {
         Binding(get: { self.paths[tab] ?? [] }, set: { self.paths[tab] = $0 })
     }
