@@ -50,7 +50,9 @@ private struct AppearanceSettings: View {
         } header: {
             Text("Appearance")
         } footer: {
-            Text("Shows an album’s moving cover from Apple Music in the player and on the Lock Screen, if it has one.")
+            Text(
+                "Shows an album’s moving cover from Apple Music on its page, in the player and on the Lock Screen, if it has one."
+            )
         }
         .listRowBackground(theme.surface)
     }
@@ -147,7 +149,8 @@ private struct LibrarySettings: View {
             }
             .disabled(store.libraryBusy)
             LibraryProgressRow()
-            Toggle("Fetch Artist Info", systemImage: "person.crop.circle", isOn: $artistDetails).tint(theme.switchTint)
+            Toggle("Fetch Artist & Album Info", systemImage: "person.crop.circle", isOn: $artistDetails)
+                .tint(theme.switchTint)
         }
         .listRowBackground(theme.surface)
     }

@@ -143,9 +143,64 @@ private final class GradientView: UIView {
     }
 }
 
+/// The moving cover of the album whose page this is.
+struct PageMotion {
+    /// Plays on the cover's card.
+    var square: MotionArtworkStore.Clip?
+    /// Goes across the top of the page in place of the card.
+    var tall: MotionArtworkStore.Clip?
+    /// Whether a tall one is about to show, so the card doesn't flash up before it.
+    var awaitsTall = false
+}
+
 extension EnvironmentValues {
-    /// The moving cover of the album whose page this is.
-    @Entry var coverMotion: MotionArtworkStore.Clip? = nil
+    @Entry var pageMotion = PageMotion()
+}
+
+/// An album's tall cover across the top of its page on iPhone, as in Apple Music. It fades into the page behind
+/// the album's title. Its first frame shows until the clip plays.
+struct TallPageCover: View {
+    @Environment(\.displayScale) private var displayScale
+    let clip: MotionArtworkStore.Clip
+    private var page: Color { clip.page ?? .black }
+
+    var body: some View {
+        Color.clear.aspectRatio(3 / 4, contentMode: .fit)
+            // As tall as it needs to be, past the card's place.
+            .fixedSize(horizontal: false, vertical: true)
+            .overlay {
+                Image(uiImage: clip.still).resizable().scaledToFill()
+                    .overlay { MotionCoverView(clip: clip) }
+                    // Scrolling up, the cover falls behind the page.
+                    .visualEffect { content, proxy in
+                        content.offset(y: max(0, -proxy.frame(in: .scrollView(axis: .vertical)).minY) * 0.6)
+                    }
+            }
+            .overlay {
+                LinearGradient(
+                    stops: [
+                        .init(color: page.opacity(0), location: 0.48), .init(color: page.opacity(0.3), location: 0.68),
+                        .init(color: page.opacity(0.65), location: 0.82), .init(color: page, location: 0.98),
+                    ], startPoint: .top, endPoint: .bottom)
+            }
+            .overlay(alignment: .top) {
+                // Keeps the time and battery readable.
+                LinearGradient(colors: [.black.opacity(0.25), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 140)
+            }
+            .clipped()
+            // Pulled down, it grows up to the top of the screen.
+            .visualEffect { content, proxy in
+                let pull = max(0, proxy.frame(in: .scrollView(axis: .vertical)).minY)
+                let height = max(1, proxy.size.height)
+                return content.scaleEffect((height + pull) / height, anchor: .bottom)
+            }
+            // Covers fractional-pixel gaps while the scroll view restores its top inset.
+            .padding([.top, .horizontal], -1 / max(1, displayScale))
+            // Its layers fade in as one.
+            .compositingGroup()
+            .accessibilityHidden(true)
+    }
 }
 
 /// Plays a moving cover over the still one on an album's page, while it's in view.
@@ -156,10 +211,14 @@ struct MotionCoverView: View {
     let clip: MotionArtworkStore.Clip
     @State private var video: URL?
     @State private var visible = true
+    /// Whether no other page is on top.
+    @State private var onScreen = true
 
     var body: some View {
-        Clip(url: video, plays: visible && !interface.expanded)
+        Clip(url: video, plays: visible && onScreen && !interface.expanded)
             .onScrollVisibilityChange(threshold: 0.1) { visible = $0 }
+            .onAppear { onScreen = true }
+            .onDisappear { onScreen = false }
             .task(id: clip.source) {
                 guard !reduceMotion, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
                 // A page that's only passed through doesn't need it, and mobile data is left for the music.

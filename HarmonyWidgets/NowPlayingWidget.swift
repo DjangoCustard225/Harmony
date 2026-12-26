@@ -39,7 +39,7 @@ struct NowPlayingView: View {
             default:
                 if mode == .accented {
                     GlassSmall(cover: cover, title: song.title, subtitle: song.artist) {
-                        PlayButton(isPlaying: song.isPlaying, size: 40)
+                        PlayButton(song: song, size: 46)
                     }
                 } else {
                     small(song, cover)
@@ -81,7 +81,7 @@ struct NowPlayingView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
-                    PlayButton(isPlaying: song.isPlaying, size: 36)
+                    PlayButton(song: song, size: 42)
                 }
                 .padding(14)
             }
@@ -93,10 +93,8 @@ struct NowPlayingView: View {
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
             VStack(alignment: .leading, spacing: 0) {
                 heading(song)
-                Spacer(minLength: 6)
-                PlaybackBar(song: song)
-                Spacer(minLength: 6)
-                Controls(isPlaying: song.isPlaying, size: 40)
+                Spacer(minLength: 8)
+                Controls(song: song, size: 62)
             }
         }
         .padding(16)
@@ -109,8 +107,7 @@ struct NowPlayingView: View {
                 cover.aspectRatio(1, contentMode: .fit).coverShape(16)
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
                 heading(song).multilineTextAlignment(.center)
-                PlaybackBar(song: song)
-                Controls(isPlaying: song.isPlaying, size: 44).frame(maxWidth: 220)
+                Controls(song: song, size: 66).frame(maxWidth: 230)
             }
             .padding(20)
         } else {
@@ -121,11 +118,10 @@ struct NowPlayingView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         heading(song)
                         Spacer(minLength: 8)
-                        Controls(isPlaying: song.isPlaying, size: 42)
+                        Controls(song: song, size: 62)
                     }
                 }
                 .frame(height: 128)
-                PlaybackBar(song: song).padding(.top, 14)
                 Text("Up Next").font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
                     .padding(.top, 14).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
                 // The widget is over 40 points shorter on the smallest iPhones.
@@ -190,7 +186,7 @@ struct NowPlayingView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(song.title).font(.headline).lineLimit(1).widgetAccentable()
             Text(song.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-            PlaybackBar(song: song).padding(.top, 3)
+            PlaybackProgress(song: song).progressViewStyle(.linear).padding(.top, 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -198,7 +194,7 @@ struct NowPlayingView: View {
 }
 
 /// How far the song has played. It moves by itself while the song plays.
-private struct PlaybackBar: View {
+private struct PlaybackProgress: View {
     let song: WidgetContent.NowPlaying
 
     var body: some View {
@@ -211,40 +207,44 @@ private struct PlaybackBar: View {
                 ProgressView(value: song.progress)
             }
         }
-        .progressViewStyle(.linear).tint(.white).labelsHidden()
+        .tint(.white).labelsHidden()
         .accessibilityHidden(true)
     }
 }
 
+/// Plays or pauses, inside a ring that fills as the song plays.
 private struct PlayButton: View {
     @Environment(\.widgetRenderingMode) private var mode
-    let isPlaying: Bool
+    let song: WidgetContent.NowPlaying
+    /// The ring's width.
     let size: CGFloat
 
     var body: some View {
         // Black turns white on clear and tinted Home Screens, so there the symbol sits on a faint circle.
-        let glass = mode == .accented
+        let glass = mode == .accented, side = size * 0.74
         Button(intent: TogglePlaybackIntent()) {
-            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(glass ? .white : .black)
-                .offset(x: isPlaying ? 0 : size * 0.03)
-                .frame(width: size, height: size).background(.white.opacity(glass ? 0.22 : 1), in: Circle())
-                .contentShape(Circle())
+            Image(systemName: song.isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: side * 0.42, weight: .bold)).foregroundStyle(glass ? .white : .black)
+                .offset(x: song.isPlaying ? 0 : side * 0.03)
+                .frame(width: side, height: side).background(.white.opacity(glass ? 0.12 : 1), in: Circle())
+                .frame(width: size, height: size).contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isPlaying ? "Pause" : "Play")
+        .background { PlaybackProgress(song: song).progressViewStyle(.circular) }
+        .accessibilityLabel(song.isPlaying ? "Pause" : "Play")
     }
 }
 
 private struct Controls: View {
-    let isPlaying: Bool
+    let song: WidgetContent.NowPlaying
+    /// The play button's width.
     let size: CGFloat
 
     var body: some View {
         HStack(spacing: 0) {
             skip(PreviousSongIntent(), "backward.fill", "Previous song")
             Spacer(minLength: 0)
-            PlayButton(isPlaying: isPlaying, size: size)
+            PlayButton(song: song, size: size)
             Spacer(minLength: 0)
             skip(NextSongIntent(), "forward.fill", "Next song")
         }
@@ -252,8 +252,8 @@ private struct Controls: View {
 
     private func skip(_ intent: some AppIntent, _ symbol: String, _ label: String) -> some View {
         Button(intent: intent) {
-            Image(systemName: symbol).font(.system(size: size * 0.45, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: size, height: size).contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: size * 0.36, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: size * 0.8, height: size).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

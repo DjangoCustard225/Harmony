@@ -13,9 +13,8 @@ public struct AlbumMotion: Codable, Equatable, Sendable {
     /// Four units tall for every three across, to fill the top of a phone's screen.
     public var tall: Clip?
 
-    /// Reads the clips from an album's page.
-    static func inPage(_ data: Data) -> AlbumMotion? {
-        guard let top = ApplePage.items(of: ApplePage.sections(of: data).first).first else { return nil }
+    /// Reads the clips from the top of an album's page.
+    init?(_ top: [String: Any]) {
         func clip(_ artwork: String, _ name: String, _ size: String) -> Clip? {
             guard let clip = ApplePage.dictionary(top[artwork])?[name] as? [String: Any],
                 let sizes = ApplePage.url(clip["video"], on: ".itunes.apple.com"),
@@ -23,10 +22,9 @@ public struct AlbumMotion: Codable, Equatable, Sendable {
             else { return nil }
             return Clip(sizes: sizes, still: still)
         }
-        let motion = AlbumMotion(
-            square: clip("videoArtwork", "motionDetailSquare", "1080x1080bb.jpg"),
-            tall: clip("tallVideoArtwork", "motionDetailTall", "1080x1440bb.jpg"))
-        return motion == AlbumMotion() ? nil : motion
+        square = clip("videoArtwork", "motionDetailSquare", "1080x1080bb.jpg")
+        tall = clip("tallVideoArtwork", "motionDetailTall", "1080x1440bb.jpg")
+        if square == nil, tall == nil { return nil }
     }
 
     /// The smallest download that's still sharp on a phone, or else the sharpest there is.

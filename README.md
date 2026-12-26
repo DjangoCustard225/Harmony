@@ -38,7 +38,7 @@ Harmony keeps your music on your device. Import audio files, browse your library
 - Browse, search, queue and add to playlists from CarPlay.
 - Ask Siri to play, queue or like music, or add it to a playlist. This needs the App Store version.
 - Use it on iPhone and iPad, with a sidebar, a two-pane player and keyboard shortcuts on larger screens.
-- See artist photos and biographies, and albums' animated covers, when online.
+- See artist photos and biographies, and albums' animated covers and descriptions, when online.
 - Play MP3, AAC/M4A, ALAC, FLAC, WAV and AIFF files supported by iOS.
 
 ## Get started
@@ -55,4 +55,4 @@ Audio files stay on your device. Optional lookups send artist and album names to
 
 ## Credits
 
-Artist information, photos, lettering and animated covers come from Apple Music. Licensed under [MIT](LICENSE).
+Artist information, photos, lettering, album descriptions and animated covers come from Apple Music. Licensed under [MIT](LICENSE).

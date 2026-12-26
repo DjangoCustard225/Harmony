@@ -5,9 +5,12 @@ struct AlbumDetailView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     let album: Album
-    @Environment(\.roomyLayout) private var roomy
+    @Environment(\.wideLayout) private var wide
     @State private var showingInfo = false
-    @State private var motion: MotionArtworkStore.Clip?
+    @State private var motion: MotionArtworkStore.Cover?
+    @State private var searched = false
+    @AppStorage("artistDetailsEnabled") private var fetchesInfo = true
+    @State private var notes: String?
 
     var body: some View {
         // Read from the library each time, so edits and removals show while the page is open.
@@ -15,10 +18,15 @@ struct AlbumDetailView: View {
         let shown = current ?? album
         let songs = current?.songs ?? []
         ArtworkPage(cover: .album(shown.coverArt)) { alignment in
+            let notes = fetchesInfo ? notes ?? store.motionArtwork.knownNotes(songs.first) : nil
+            // Beside the cover, Apple Music has the description above the buttons.
+            let beside = alignment == .leading
             heading(shown, alignment: alignment)
+            if beside, let notes { AlbumNotes(album: shown, html: notes, beside: true) }
             if current != nil {
                 PlaybackButtons(songs: songs, alignment: alignment) { FavoriteCircle(id: album.id, kind: .album) }
             }
+            if !beside, let notes { AlbumNotes(album: shown, html: notes, beside: false) }
         } content: {
             if current == nil {
                 ContentUnavailableView("Album removed", systemImage: "square.stack")
@@ -27,11 +35,23 @@ struct AlbumDetailView: View {
             }
         }
         .task {
-            let found = await store.motionArtwork.expect(songs.first)
-            // Apple Music shows the square clip here on iPad.
-            if roomy { motion = found?.square }
+            let covers = store.motionArtwork, known = covers.hasTall(songs.first)
+            let found = await covers.expect(songs.first)
+            // Only one that comes as a surprise fades in over the card.
+            var change = Transaction()
+            change.disablesAnimations = known
+            withTransaction(change) {
+                motion = found
+                searched = true
+            }
         }
-        .environment(\.coverMotion, motion)
+        .task(id: fetchesInfo) {
+            guard fetchesInfo, notes == nil else { return }
+            let known = store.motionArtwork.knownNotes(songs.first) != nil
+            let found = await store.motionArtwork.notes(songs.first)
+            withAnimation(known ? nil : .smooth(duration: 0.35)) { notes = found }
+        }
+        .environment(\.pageMotion, pageMotion(songs.first))
         .sheet(isPresented: $showingInfo) {
             CollectionInfoView(
                 title: shown.name, songs: songs,
@@ -48,6 +68,14 @@ struct AlbumDetailView: View {
                 .disabled(songs.isEmpty)
             }
         }
+    }
+
+    /// Apple Music shows the tall cover on iPhone, and the square one on iPad.
+    private func pageMotion(_ song: Song?) -> PageMotion {
+        let covers = store.motionArtwork, found = motion ?? covers.cached(song)
+        guard !wide, UIDevice.current.userInterfaceIdiom == .phone else { return PageMotion(square: found?.square) }
+        return PageMotion(
+            square: found?.square, tall: found?.tall, awaitsTall: found == nil && !searched && covers.hasTall(song))
     }
 
     private func heading(_ album: Album, alignment: HorizontalAlignment) -> some View {

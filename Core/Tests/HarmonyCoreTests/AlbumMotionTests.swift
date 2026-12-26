@@ -6,10 +6,12 @@ final class AlbumMotionTests: XCTestCase {
 
     func testClipsComeFromTheTopOfThePage() {
         func motion(_ top: String) -> AlbumMotion? {
-            AlbumMotion.inPage(
-                Data(
-                    #"<script id="serialized-server-data">{"data":[{"data":{"sections":[{"items":[{\#(top)}]}]}}]}</script>"#
-                        .utf8))
+            AlbumPage(
+                inPage:
+                    Data(
+                        #"<script id="serialized-server-data">{"data":[{"data":{"sections":[{"items":[{\#(top)}]}]}}]}</script>"#
+                            .utf8)
+            ).motion
         }
         let still = "https://is1-ssl.mzstatic.com/image/thumb/Video211/a.png"
         func clip(_ name: String, video: String) -> String {
@@ -23,7 +25,27 @@ final class AlbumMotionTests: XCTestCase {
         XCTAssertNil(motion(#""videoArtwork":null"#))
         XCTAssertNil(
             motion(#""videoArtwork":\#(clip("motionDetailSquare", video: "https://example.com/a.m3u8"))"#))
-        XCTAssertNil(AlbumMotion.inPage(Data("<html></html>".utf8)))
+        XCTAssertEqual(AlbumPage(inPage: Data("<html></html>".utf8)), AlbumPage())
+    }
+
+    func testAlbumPageHasStyledDescription() {
+        func notes(_ text: String) -> String? {
+            AlbumPage(
+                inPage: Data(
+                    (#"<script id="serialized-server-data">{"data":[{"data":{"sections":[{"items":[{"#
+                        + #""modalPresentationDescriptor":{"headerTitle":"Fallen","paragraphText":"\#(text)"}}]}]}}]}</script>"#)
+                        .utf8)
+            ).notes
+        }
+        let found = notes("Riffs &amp; ballads made <i>Fallen</i> a hit.<br>It’s <b>big</b>. ")
+        XCTAssertEqual(
+            found.map { StyledText(html: $0).runs },
+            [
+                .init(text: "Riffs & ballads made "), .init(text: "Fallen", italic: true),
+                .init(text: " a hit.\n\nIt’s "), .init(text: "big", bold: true), .init(text: "."),
+            ])
+        XCTAssertNil(notes(" <i></i>"))
+        XCTAssertEqual(StyledText(html: "</i>a &lt;b&gt; <i>b").plain, "a <b> b")
     }
 
     func testSearchPageListsAlbumsWithTheirArtists() {

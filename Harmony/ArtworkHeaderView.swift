@@ -432,19 +432,23 @@ struct ArtworkMosaic: View {
 }
 
 /// The top of an album or playlist page, laid out like Apple Music: the cover as a card below the
-/// navigation bar. The page behind it takes the cover's colour (see `CoverPageBackground`).
+/// navigation bar, or a tall moving cover from edge to edge. The page behind it takes the cover's colour (see
+/// `CoverPageBackground`).
 struct CoverHeaderView: View {
     /// A cover, or several for a split one.
     let ids: [String]
     /// Only the cover, for the wide layout, which places it itself.
     var card = false
-    @Environment(\.coverMotion) private var motion
+    @Environment(\.pageMotion) private var motion
 
     @ViewBuilder var body: some View {
         if card {
             framed
         } else {
             framed
+                // It keeps its place under a tall cover, so the title stays where it is when that shows up.
+                .opacity(motion.tall != nil || motion.awaitsTall ? 0 : 1)
+                .animation(.easeOut(duration: 0.2), value: motion.tall?.source)
                 // About 65% of an iPhone's width, at most 280 points.
                 .frame(maxWidth: 280)
                 .padding(.horizontal, 68)
@@ -452,13 +456,19 @@ struct CoverHeaderView: View {
                 .padding(.top, 127)
                 .padding(.bottom, 18)
                 .frame(maxWidth: .infinity)
+                .background(alignment: .top) {
+                    if let tall = motion.tall { TallPageCover(clip: tall).id(tall.source.still) }
+                }
+                .animation(.easeOut(duration: 0.4), value: motion.tall?.source)
         }
     }
 
     private var framed: some View {
         ArtworkMosaic(ids: ids)
             .aspectRatio(1, contentMode: .fit)
-            .overlay { if let motion { MotionCoverView(clip: motion) } }
+            .overlay {
+                if let square = motion.square, card || motion.tall == nil { MotionCoverView(clip: square) }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
                 // A faint light outline, so the cover stands out on dark pages.
@@ -473,23 +483,27 @@ struct CoverHeaderView: View {
 struct CoverPageBackground: ViewModifier {
     @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
+    @Environment(\.pageMotion) private var motion
     let id: String?
     @State private var color: Color?
 
     func body(content: Content) -> some View {
+        // A tall cover fades into its own colour.
+        let color = motion.tall.map { $0.page ?? .black } ?? color ?? .black
         content
             .environment(\.appTheme, theme.onCoverColor)
-            .background { (color ?? .black).ignoresSafeArea() }
-            .task(id: "\(store.sessionID):\(id ?? "")") {
+            .background { color.ignoresSafeArea().animation(.easeOut(duration: 0.4), value: motion.tall?.source) }
+            .task(id: "\(store.sessionID):\(id ?? ""):\(motion.awaitsTall)") {
+                guard !motion.awaitsTall else { return }
                 guard let id, let library = store.library,
                     let image = await store.artwork.image(id: id, library: library, size: 600)
                 else {
-                    color = nil
+                    self.color = nil
                     return
                 }
                 let value = await Task.detached(priority: .userInitiated) { CoverColor.page(from: image) }.value
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.25)) { color = value }
+                withAnimation(.easeOut(duration: 0.25)) { self.color = value }
             }
     }
 }
@@ -520,12 +534,13 @@ enum CoverColor {
     /// The cover's background colour: the average of its outer edge, which is usually the backdrop
     /// the artwork sits on, darkened the way Apple Music does. Vivid edges keep more of their
     /// colour (a navy stays navy); pale or white edges become a dark slate; a black edge stays black.
-    static func page(from image: UIImage) -> Color? {
+    /// Only the lower half's edges count for a cover that fades into the page there.
+    static func page(from image: UIImage, lowerHalf: Bool = false) -> Color? {
         let side = 24
         guard let pixels = image.pixels(side: side) else { return nil }
         var total: (r: Double, g: Double, b: Double) = (0, 0, 0)
         var count = 0.0
-        for y in 0..<side {
+        for y in (lowerHalf ? side / 2 : 0)..<side {
             for x in 0..<side where x < 2 || y < 2 || x >= side - 2 || y >= side - 2 {
                 let offset = (y * side + x) * 4
                 total.r += Double(pixels[offset])

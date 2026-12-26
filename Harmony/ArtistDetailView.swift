@@ -206,7 +206,7 @@ struct ArtistDetailView: View {
 
     @ViewBuilder private var aboutText: some View {
         if !fetchesInfo {
-            Text("Turn on Fetch Artist Info in Settings for artist details.").foregroundStyle(theme.secondary)
+            Text("Turn on Fetch Artist & Album Info in Settings for artist details.").foregroundStyle(theme.secondary)
         } else if let profile = store.artistProfiles.cached(artist), let biography = profile.biography {
             Text(verbatim: biography).font(.body).lineSpacing(5).textSelection(.enabled)
             Text("From Apple Music").font(.footnote).foregroundStyle(theme.secondary)

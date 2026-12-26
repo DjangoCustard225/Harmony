@@ -49,26 +49,29 @@ public actor ArtistProfileClient {
         return try Self.profile(name: name, inPage: try await request(page))
     }
 
-    /// The moving versions of an album's cover, or nil without any.
-    public func motion(album: String, artist: String) async throws -> AlbumMotion? {
-        guard !Self.normalized(album).isEmpty, !Self.normalized(artist).isEmpty else { return nil }
-        let term = "\(artist) \(album)"
+    /// The album's moving cover and description, as far as it has them.
+    public func album(_ title: String, artist: String) async throws -> AlbumPage {
+        guard !Self.normalized(title).isEmpty, !Self.normalized(artist).isEmpty else { return AlbumPage() }
+        let term = "\(artist) \(title)"
         let results = try await searchApple("album", for: term)
-        let pages = try results.map { try Self.applePages($0, album: album, artist: artist).prefix(2) } ?? []
-        if let motion = try await motion(onOneOf: pages) { return motion }
+        let pages = try results.map { try Self.applePages($0, album: title, artist: artist).prefix(2) } ?? []
+        let found = try await read(pages)
+        if found.motion != nil { return found }
         // That search leaves out some albums, and the explicit edition of many others, which is often the only
         // one with a moving cover. Apple Music's own search has them.
-        let others = Self.applePages(inSearch: try await searchPage(for: term), album: album, artist: artist)
+        let others = Self.applePages(inSearch: try await searchPage(for: term), album: title, artist: artist)
         let tried = Set(pages.map(\.lastPathComponent))
-        return try await motion(onOneOf: others.filter { !tried.contains($0.lastPathComponent) }.prefix(2))
+        let other = try await read(others.filter { !tried.contains($0.lastPathComponent) }.prefix(2))
+        return AlbumPage(motion: other.motion, notes: found.notes ?? other.notes)
     }
 
-    /// Reads the pages at the same time, since each takes over a second. The first one's cover goes first.
-    private func motion(onOneOf pages: ArraySlice<URL>) async throws -> AlbumMotion? {
-        guard let page = pages.first else { return nil }
-        async let other = pages.count > 1 ? request(pages[pages.startIndex + 1]) : nil
-        if let motion = AlbumMotion.inPage(try await request(page)) { return motion }
-        return try await other.flatMap(AlbumMotion.inPage)
+    /// Reads the pages at the same time, since each takes over a second. The first one goes first.
+    private func read(_ pages: ArraySlice<URL>) async throws -> AlbumPage {
+        guard let page = pages.first else { return AlbumPage() }
+        async let second = pages.count > 1 ? request(pages[pages.startIndex + 1]) : nil
+        let found = AlbumPage(inPage: try await request(page))
+        guard found.motion == nil, let other = try await second.map(AlbumPage.init(inPage:)) else { return found }
+        return AlbumPage(motion: other.motion, notes: found.notes ?? other.notes)
     }
 
     /// Where to download a clip from, as one file.
@@ -216,18 +219,20 @@ public actor ArtistProfileClient {
         return url
     }
     private static func plain(_ value: String?) -> String? {
-        guard var text = value else { return nil }
-        text = text.replacingOccurrences(
+        guard let value else { return nil }
+        let text = StyledText(html: value).plain.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+    /// HTML with only the tags inside its paragraphs left.
+    static func withoutBlocks(_ html: String) -> String {
+        html.replacingOccurrences(
             of: #"(?is)<(script|style)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression
         )
         .replacingOccurrences(of: #"(?i)<br\s*/?>|</(?:p|div)>"#, with: "\n\n", options: .regularExpression)
-        .replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
-        text = decodeEntities(text).replacingOccurrences(of: "\r\n", with: "\n")
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
+        .replacingOccurrences(of: "\r\n", with: "\n")
     }
     /// Decodes each entity once, so "&amp;lt;" becomes the literal text "&lt;".
-    private static func decodeEntities(_ text: String) -> String {
+    static func decodeEntities(_ text: String) -> String {
         let named: [String: String] = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " "]
         var result = ""
         var rest = text[...]
