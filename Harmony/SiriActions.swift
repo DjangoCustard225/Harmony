@@ -21,9 +21,14 @@
 
         var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
 
-        struct ArtistQuery: EntityQuery {
+        struct ArtistQuery: EntityStringQuery {
             func entities(for identifiers: [String]) async throws -> [ArtistEntity] {
                 await SiriEntities.find(identifiers) { if case .artist(let artist) = $0 { artist } else { nil } }
+            }
+            func entities(matching string: String) async throws -> [ArtistEntity] {
+                await SiriEntities.search(string, for: .artist) {
+                    if case .artist(let artist) = $0 { artist } else { nil }
+                }
             }
         }
     }
@@ -48,9 +53,12 @@
             DisplayRepresentation(title: "\(title)", subtitle: "\(artistName)")
         }
 
-        struct AlbumQuery: EntityQuery {
+        struct AlbumQuery: EntityStringQuery {
             func entities(for identifiers: [String]) async throws -> [AlbumEntity] {
                 await SiriEntities.find(identifiers) { if case .album(let album) = $0 { album } else { nil } }
+            }
+            func entities(matching string: String) async throws -> [AlbumEntity] {
+                await SiriEntities.search(string, for: .album) { if case .album(let album) = $0 { album } else { nil } }
             }
         }
     }
@@ -81,9 +89,12 @@
             DisplayRepresentation(title: "\(title)", subtitle: "\(artistName)")
         }
 
-        struct SongQuery: EntityQuery {
+        struct SongQuery: EntityStringQuery {
             func entities(for identifiers: [String]) async throws -> [SongEntity] {
                 await SiriEntities.find(identifiers) { if case .song(let song) = $0 { song } else { nil } }
+            }
+            func entities(matching string: String) async throws -> [SongEntity] {
+                await SiriEntities.search(string, for: .song) { if case .song(let song) = $0 { song } else { nil } }
             }
         }
     }
@@ -106,9 +117,14 @@
 
         var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)") }
 
-        struct PlaylistQuery: EntityQuery {
+        struct PlaylistQuery: EntityStringQuery {
             func entities(for identifiers: [String]) async throws -> [PlaylistEntity] {
                 await SiriEntities.find(identifiers) { if case .playlist(let playlist) = $0 { playlist } else { nil } }
+            }
+            func entities(matching string: String) async throws -> [PlaylistEntity] {
+                await SiriEntities.search(string, for: .playlist) {
+                    if case .playlist(let playlist) = $0 { playlist } else { nil }
+                }
             }
             func suggestedEntities() async throws -> [PlaylistEntity] {
                 await AppStore.shared.waitUntilLoaded()
@@ -132,8 +148,9 @@
         var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "Queue") }
 
         /// Harmony has nothing to warm up.
-        struct WarmupQuery: EntityQuery {
+        struct WarmupQuery: EntityStringQuery {
             func entities(for identifiers: [String]) async throws -> [WarmupAudioQueueResult] { [] }
+            func entities(matching string: String) async throws -> [WarmupAudioQueueResult] { [] }
         }
     }
 
@@ -237,6 +254,13 @@
                 }
             }
             return entities
+        }
+
+        /// What a name means where only one kind of thing fits, such as the playlist to add a song to.
+        static func search<Entity>(
+            _ name: String, for kind: MusicRequest.Kind, as entity: (AudioItem) -> Entity?
+        ) async -> [Entity] {
+            await AppStore.shared.matches(for: MusicRequest(kind: kind, name: name)).compactMap { entity(item($0)) }
         }
 
         /// What "this song", "this album" and "this artist" mean while a song plays.
