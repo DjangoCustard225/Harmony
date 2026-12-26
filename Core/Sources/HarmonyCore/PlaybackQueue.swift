@@ -1,6 +1,17 @@
 import Foundation
 
-public enum RepeatMode: String, CaseIterable, Codable, Sendable { case off, all, one }
+public enum RepeatMode: String, CaseIterable, Codable, Sendable {
+    case off, all, one
+
+    /// What the repeat button turns on next.
+    public var next: Self {
+        switch self {
+        case .off: .all
+        case .all: .one
+        case .one: .off
+        }
+    }
+}
 
 public struct PlaybackQueue: Sendable {
     public private(set) var songs: [Song] = []

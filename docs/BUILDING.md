@@ -29,7 +29,7 @@ Xcode uses the Icon Composer source `HarmonyIcon.icon`, which provides the dark 
 
 ## TestFlight
 
-`Scripts/UploadToTestFlight.sh` tests, archives with automatic signing through an App Store Connect API key, checks the CarPlay and App Group entitlements and uploads the build. It needs a Mac, so it runs by hand from either:
+`Scripts/UploadToTestFlight.sh` tests, archives with automatic signing through an App Store Connect API key, checks the CarPlay, Siri and App Group entitlements and uploads the build. It needs a Mac, so it runs by hand from either:
 
 - **GitHub:** the **Upload to TestFlight** workflow in the Actions tab, with the repository secrets below.
 - **Codemagic:** the `testflight` workflow in `codemagic.yaml`, with the secrets in a variable group named `app_store_connect`.

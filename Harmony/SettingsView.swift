@@ -21,6 +21,9 @@ struct SettingsView: View {
             }
             .listRowBackground(theme.surface)
             AppearanceSettings()
+            #if SIRI
+                SiriSettings()
+            #endif
             LibrarySettings()
         }
         .scrollIndicators(.never).steadyBottom()

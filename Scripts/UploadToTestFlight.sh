@@ -81,6 +81,10 @@ grep -q "com.apple.developer.carplay-audio" build/logs/entitlements.plist || {
   echo "error: The signed app is missing the CarPlay entitlement."
   exit 1
 }
+grep -q "com.apple.developer.siri" build/logs/entitlements.plist || {
+  echo "error: The signed app is missing the Siri entitlement, without which it stops when it asks to use Siri. Turn on Siri for app.harmony.music in the Apple Developer portal."
+  exit 1
+}
 codesign -d --entitlements - --xml build/check/unpacked/Payload/Harmony.app/PlugIns/HarmonyWidgets.appex \
   > build/logs/widget-entitlements.plist
 for file in entitlements widget-entitlements; do

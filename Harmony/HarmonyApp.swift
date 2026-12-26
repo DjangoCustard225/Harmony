@@ -1,8 +1,10 @@
 import SwiftUI
 import HarmonyCore
+import Intents
 
 @main
 struct HarmonyApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var store = AppStore.shared
     @State private var navigation = AppNavigation()
     @AppStorage("appearance") private var appearance = AppearanceMode.dark
@@ -12,6 +14,9 @@ struct HarmonyApp: App {
     init() {
         // A widget's button can start the app without its window.
         WidgetPublisher.shared.start()
+        #if SIRI
+            SiriSetup.shared.start()
+        #endif
         let bar = UITabBarAppearance()
         for layout in [
             bar.stackedLayoutAppearance, bar.inlineLayoutAppearance, bar.compactInlineLayoutAppearance,
@@ -37,6 +42,11 @@ struct HarmonyApp: App {
         }
         .commands { PlaybackCommands(player: store.player, navigation: navigation) }
     }
+}
+
+/// Takes requests from Siri, which can start Harmony without its window.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handlerFor intent: INIntent) -> Any? { SiriRequestHandler() }
 }
 
 /// The iPad menu bar's Controls menu, and shortcuts for a hardware keyboard.

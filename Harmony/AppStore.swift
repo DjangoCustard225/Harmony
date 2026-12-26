@@ -295,6 +295,7 @@ final class AppStore {
     }
     private func apply(_ catalog: LibraryCatalog) {
         self.catalog = catalog
+        catalogRevision += 1
         playlistContents = [:]
         songs = catalog.songs
         artists = catalog.artists
@@ -356,6 +357,19 @@ final class AppStore {
             SearchResults.matching(query, albums: albums, artists: artists, songs: songs)
         }.value
     }
+
+    /// The library's names, ready to compare with what Siri heard. Prepared for the first request after a change.
+    var musicFinder: Task<MusicFinder, Never> {
+        if let finder, finder.revision == catalogRevision, finder.playlists == playlists { return finder.task }
+        let songs = songs, albums = catalog.albums, artists = artists, genres = genres, playlists = playlists
+        let task = Task.detached(priority: .userInitiated) {
+            MusicFinder(songs: songs, albums: albums, artists: artists, genres: genres, playlists: playlists)
+        }
+        finder = (catalogRevision, playlists, task)
+        return task
+    }
+    @ObservationIgnored private var finder: (revision: Int, playlists: [Playlist], task: Task<MusicFinder, Never>)?
+    @ObservationIgnored private var catalogRevision = 0
 
     /// Opens the page a widget was tapped for. One that's gone just opens Harmony.
     func open(_ link: WidgetLink) async {
@@ -444,7 +458,7 @@ final class AppStore {
     }
 
     @discardableResult
-    func createPlaylist(name: String, songs: [Song] = []) -> Playlist? {
+    func createPlaylist(name: String = PlaylistCollection.defaultName, songs: [Song] = []) -> Playlist? {
         changePlaylists { $0.create(name: name, songIDs: songs.map(\.id)) }
     }
     func renamePlaylist(_ playlist: Playlist, to name: String) {

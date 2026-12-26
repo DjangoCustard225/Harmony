@@ -434,6 +434,8 @@ final class PlayerStore {
     var isPlayable: (String) -> Bool = { _ in true }
     /// Called when the song, its position or playing changes, for the widgets.
     var onNowPlayingChange: () -> Void = {}
+    /// Called when someone picks something to play, for Siri to learn what they like.
+    var onPlay: ([Song], Song) -> Void = { _, _ in }
     /// Whether playback was asked for and hasn't started yet.
     var isOpening: Bool { wantsPlayback && !isPlaying && error == nil }
 
@@ -446,6 +448,7 @@ final class PlayerStore {
         let position = songs[..<start].filter { isPlayable($0.id) }.count
         queue.replace(playable, startingAt: position, shuffle: shuffle)
         loadCurrent()
+        if let current { onPlay(playable, current) }
     }
 
     /// Plays the songs in random order, starting from a random one.
@@ -472,6 +475,8 @@ final class PlayerStore {
     func moveInUpNext(from source: Int, to destination: Int) { queue.moveUpcoming(from: source, to: destination) }
     func clearUpNext() { queue.clearUpcoming() }
     func toggleShuffle() { queue.toggleShuffle() }
+    func setShuffled(_ shuffled: Bool) { if queue.shuffled != shuffled { queue.toggleShuffle() } }
+    func setRepeat(_ mode: RepeatMode) { if queue.repeatMode != mode { queue.repeatMode = mode } }
 
     func select(_ index: Int) {
         guard queue.songs.indices.contains(index) else { return }
@@ -616,13 +621,7 @@ final class PlayerStore {
         }
     }
 
-    func cycleRepeat() {
-        switch queue.repeatMode {
-        case .off: queue.repeatMode = .all
-        case .all: queue.repeatMode = .one
-        case .one: queue.repeatMode = .off
-        }
-    }
+    func cycleRepeat() { queue.repeatMode = queue.repeatMode.next }
 
     func stop() {
         playbackID = UUID()
@@ -900,6 +899,9 @@ final class PlayerStore {
         ]
         if let mediaArtwork { info[MPMediaItemPropertyArtwork] = mediaArtwork }
         info.merge(motionArtwork.nowPlayingInfo) { $1 }
+        #if SIRI
+            info[MPNowPlayingInfoPropertyAppEntityIdentifiers] = SiriEntities.playing(song)
+        #endif
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         onNowPlayingChange()
     }

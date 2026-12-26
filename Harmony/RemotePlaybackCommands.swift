@@ -1,9 +1,12 @@
+import Combine
+import HarmonyCore
 import MediaPlayer
 
 /// Owns lock-screen command registrations for the lifetime of the player.
 @MainActor
 final class RemotePlaybackCommands {
     private var targets: [(MPRemoteCommand, Any)] = []
+    private var queueChanges: AnyCancellable?
 
     init(player: PlayerStore) {
         let center = MPRemoteCommandCenter.shared()
@@ -19,6 +22,36 @@ final class RemotePlaybackCommands {
             return .success
         }
         targets.append((center.changePlaybackPositionCommand, target))
+        // "Hey Siri, turn on shuffle."
+        let shuffle = center.changeShuffleModeCommand.addTarget { [weak player] event in
+            guard let event = event as? MPChangeShuffleModeCommandEvent else { return .commandFailed }
+            let shuffled = event.shuffleType != .off
+            Task { @MainActor in player?.setShuffled(shuffled) }
+            return .success
+        }
+        targets.append((center.changeShuffleModeCommand, shuffle))
+        let repeating = center.changeRepeatModeCommand.addTarget { [weak player] event in
+            guard let event = event as? MPChangeRepeatModeCommandEvent else { return .commandFailed }
+            let mode: RepeatMode =
+                switch event.repeatType {
+                case .one: .one
+                case .all: .all
+                default: .off
+                }
+            Task { @MainActor in player?.setRepeat(mode) }
+            return .success
+        }
+        targets.append((center.changeRepeatModeCommand, repeating))
+        // Siri and the car's buttons show this, whichever screen changed it.
+        queueChanges = player.$queue.sink { queue in
+            center.changeShuffleModeCommand.currentShuffleType = queue.shuffled ? .items : .off
+            center.changeRepeatModeCommand.currentRepeatType =
+                switch queue.repeatMode {
+                case .off: .off
+                case .one: .one
+                case .all: .all
+                }
+        }
     }
 
     private func bind(_ command: MPRemoteCommand, player: PlayerStore, action: @escaping (PlayerStore) -> Void) {

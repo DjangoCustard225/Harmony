@@ -40,6 +40,15 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         disconnect()
     }
 
+    /// A widget on the car's screen was tapped, which can also be what opens Harmony there.
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        self.scene(scene, openURLContexts: options.urlContexts)
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        for link in contexts.compactMap({ WidgetLink($0.url) }) { Task { await open(link) } }
+    }
+
     func connect(_ interface: CPInterfaceController) {
         self.interface = interface
         images = CarPlayImages(traits: interface.carTraitCollection)
@@ -61,6 +70,13 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 ) { self.row($1) }
             },
         ]
+        #if SIRI
+            // While the car keeps the keyboard closed, a row at the top asks Siri instead.
+            for tab in tabs {
+                tab.template.assistantCellConfiguration = CPAssistantCellConfiguration(
+                    position: .top, visibility: .whileLimitedUIActive, assistantAction: .playMedia)
+            }
+        #endif
         refresh()
         let root = CPTabBarTemplate(templates: tabs.prefix(CPTabBarTemplate.maximumTabCount).map(\.template))
         interface.setRootTemplate(root, animated: false) { _, _ in }
@@ -127,6 +143,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         var buttons = [
             CarPlayRow(id: "songs", title: "Songs", symbol: "music.note") { [weak self] in await self?.openSongs() }
         ]
+        if !store.genres.isEmpty {
+            buttons.append(
+                CarPlayRow(id: "genres", title: "Genres", symbol: "guitars") { [weak self] in
+                    await self?.openGenres()
+                })
+        }
         if !favorites.isEmpty {
             buttons.append(
                 CarPlayRow(id: "favorites", title: "Favorites", symbol: "star") { [weak self] in
@@ -171,25 +193,26 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             + store.favoriteArtists.map(row)
     }
 
-    /// `items` as rows after the `first` ones. More than the car allows become rows that each open
+    /// `items` as rows between the `first` and `last` ones. More than the car allows become rows that each open
     /// a part of the list, so everything can be reached. `items` is read again as the library changes.
     private func list<Item>(
         _ items: @escaping () -> [Item], in part: Range<Int>? = nil, first: [CarPlayRow] = [],
+        last: [CarPlayRow] = [],
         name: @escaping (Item) -> String, letter: ((Item) -> String)?, row: @escaping (Int, Item) -> CarPlayRow
     ) -> [CarPlaySection] {
         let all = items()
         let range = part?.clamped(to: all.indices) ?? all.indices
-        let top = CarPlaySection(rows: first)
-        let room = CPListTemplate.maximumItemCount - first.count
+        let top = CarPlaySection(rows: first), bottom = CarPlaySection(rows: last)
+        let room = CPListTemplate.maximumItemCount - first.count - last.count
         guard range.count > room else {
             let rows = range.map { row($0, all[$0]) }
             // Letters only help in a list that scrolls for a while.
-            guard let letter, range.count > 20 else { return [top, CarPlaySection(rows: rows)] }
+            guard let letter, range.count > 20 else { return [top, CarPlaySection(rows: rows), bottom] }
             let sections = ListSections.byLetter(all[range].map(letter))
-            guard sections.count < CPListTemplate.maximumSectionCount else {
-                return [top, CarPlaySection(rows: rows)]
+            guard sections.count + 2 <= CPListTemplate.maximumSectionCount else {
+                return [top, CarPlaySection(rows: rows), bottom]
             }
-            return [top] + sections.map { CarPlaySection(letter: $0.letter, rows: Array(rows[$0.range])) }
+            return [top] + sections.map { CarPlaySection(letter: $0.letter, rows: Array(rows[$0.range])) } + [bottom]
         }
         let parts = ListSections.pieces(of: range, limit: room).map { part in
             let start = name(all[part.lowerBound]), end = name(all[part.upperBound - 1])
@@ -203,17 +226,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                     })
             }
         }
-        return [top, CarPlaySection(rows: parts)]
+        return [top, CarPlaySection(rows: parts), bottom]
     }
 
     /// Pages with a header have its Shuffle button. `artist` is the one the page already names, and an album's
     /// own page shows its cover once instead of beside every song.
     private func songList(
         _ songs: @escaping () -> [Song], letter: ((Song) -> String)? = nil, hasHeader: Bool = false,
-        artist: String? = nil, showsCovers: Bool = true
+        artist: String? = nil, showsCovers: Bool = true, last: [CarPlayRow] = []
     ) -> [CarPlaySection] {
         let first = hasHeader || songs().count < 2 ? [] : [shuffleRow("Shuffle", songs)]
-        return list(songs, first: first, name: \.title, letter: letter) { [weak self] index, song in
+        return list(songs, first: first, last: last, name: \.title, letter: letter) { [weak self] index, song in
             guard let self else { return CarPlayRow(id: song.id, title: song.title) {} }
             var row = row(song) { [weak self] in await self?.play(songs(), at: index, expecting: song) }
             if song.artistName == artist, store.isDownloaded(song.id) { row.detail = nil }
@@ -330,6 +353,35 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             })
     }
 
+    private func openGenres() async {
+        await open(
+            CarPlayPage(title: "Genres", empty: "No genres yet") { [weak self] in
+                guard let self else { return [] }
+                let genres = {
+                    self.store.genres.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                }
+                return list(genres, name: \.name, letter: \.name) { [weak self] _, genre in
+                    CarPlayRow(
+                        id: "genre:\(genre.name)", title: genre.name, detail: counted(genre.albumIDs.count, "album"),
+                        symbol: "guitars", accessory: .disclosureIndicator
+                    ) { await self?.openGenre(genre.name) }
+                }
+            })
+    }
+
+    private func openGenre(_ name: String) async {
+        let albums = { [weak self] () -> [Album] in
+            guard let self, let genre = store.genres.first(where: { $0.name == name }) else { return [] }
+            return genre.albumIDs.compactMap { self.store.album($0) }
+        }
+        await open(
+            CarPlayPage(title: name, empty: "No albums") { [weak self] in
+                guard let self, !albums().isEmpty else { return [] }
+                let shuffle = shuffleRow("Shuffle") { albums().flatMap(\.songs) }
+                return list(albums, first: [shuffle], name: \.name, letter: nil) { self.row($1) }
+            })
+    }
+
     private func openRecentlyAdded() async {
         await open(
             CarPlayPage(title: "Recently Added", empty: "No albums yet") { [weak self] in
@@ -374,14 +426,24 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     private func open(_ album: Album) async {
         let songs = { [weak self] in self?.store.album(album.id)?.songs ?? [] }
+        // Leads to the artist's other albums, as in Apple Music.
+        let more = { [weak self] () -> [CarPlayRow] in
+            guard let self, let artist = store.artist(album.artistId), artist.albums.count > 1 else { return [] }
+            return [
+                CarPlayRow(
+                    id: "more", title: "More by \(artist.name)", symbol: "music.microphone",
+                    accessory: .disclosureIndicator
+                ) { [weak self] in await self?.open(artist) }
+            ]
+        }
         await open(
-            CarPlayPage(title: album.name) { [weak self] in
+            CarPlayPage(title: album.name, bar: bar(album.name, songs: songs)) { [weak self] in
                 guard let self else { return nil }
                 return CarPlayHeader(
                     title: album.name, subtitle: album.artistName, symbol: "square.stack", cover: cover(album.coverArt),
                     buttons: buttons(album.id, .album, songs: songs))
             } content: { [weak self] in
-                self?.songList(songs, hasHeader: true, artist: album.artistName, showsCovers: false) ?? []
+                self?.songList(songs, hasHeader: true, artist: album.artistName, showsCovers: false, last: more()) ?? []
             })
     }
 
@@ -391,7 +453,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             return store.songs(in: playlist)
         }
         await open(
-            CarPlayPage(title: playlist.name) { [weak self] in
+            CarPlayPage(title: playlist.name, bar: bar(playlist.name, songs: songs)) { [weak self] in
                 guard let self else { return nil }
                 let songs = songs()
                 return CarPlayHeader(
@@ -409,7 +471,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let albums = { [weak self] in self?.store.albums.filter { $0.artistId == artist.id } ?? [] }
         let songs = { albums().flatMap(\.songs) }
         await open(
-            CarPlayPage(title: artist.name, empty: "No albums") { [weak self] in
+            CarPlayPage(title: artist.name, empty: "No albums", bar: bar(artist.name, songs: songs)) {
+                [weak self] in
                 guard let self else { return nil }
                 let albums = albums()
                 // An artist with one album shows its songs, so the album is named here.
@@ -443,11 +506,16 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         await push(page.template)
     }
 
-    /// Opens a template, starting over from the tabs when the stack is full.
+    /// Opens a template. When the stack is full, Now Playing makes room, as the car always has a button for it,
+    /// or else it starts over from the tabs.
     private func push(_ template: CPTemplate) async {
         guard let interface else { return }
         if interface.templates.count >= Self.maximumDepth {
-            _ = try? await interface.popToRootTemplate(animated: false)
+            if interface.topTemplate === CPNowPlayingTemplate.shared {
+                _ = try? await interface.popTemplate(animated: false)
+            } else {
+                _ = try? await interface.popToRootTemplate(animated: false)
+            }
         }
         // A refused push, such as while the car disconnects, leaves the screen as it was.
         _ = try? await interface.pushTemplate(template, animated: true)
@@ -508,11 +576,16 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             withConfiguration: UIImage.SymbolConfiguration(
                 pointSize: CPNowPlayingButtonMaximumImageSize.height * 0.8, weight: .medium))
         CPNowPlayingTemplate.shared.updateNowPlayingButtons([
+            // The car may also send these as remote commands, so they set the new state instead of flipping it later.
             CPNowPlayingShuffleButton { [weak self] _ in
-                Task { @MainActor in self?.player.toggleShuffle() }
+                guard let player = self?.player else { return }
+                let shuffled = !player.queue.shuffled
+                Task { @MainActor in player.setShuffled(shuffled) }
             },
             CPNowPlayingRepeatButton { [weak self] _ in
-                Task { @MainActor in self?.player.cycleRepeat() }
+                guard let player = self?.player else { return }
+                let mode = player.queue.repeatMode.next
+                Task { @MainActor in player.setRepeat(mode) }
             },
             CPNowPlayingImageButton(image: star ?? UIImage()) { [weak self] _ in
                 Task { @MainActor in
@@ -526,51 +599,204 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         ])
     }
 
-    /// Where the playing song can lead, as a menu.
+    /// What can be done with the playing song, and where it can lead. Tapping its album's name opens the album.
     private func openMore() async {
-        guard let interface, interface.presentedTemplate == nil, let song = player.current else { return }
-        var actions: [CPAlertAction] = []
-        func add(_ title: String, _ style: CPAlertAction.Style = .default, _ action: @escaping () async -> Void) {
-            actions.append(
-                CPAlertAction(title: title, style: style) { [weak self] _ in
-                    Task { @MainActor in
-                        _ = try? await self?.interface?.dismissTemplate(animated: true)
-                        await action()
-                    }
-                })
-        }
-        if let album = store.album(song.albumId) {
-            add("Go to Album") { [weak self] in await self?.open(album) }
-        }
+        guard let song = player.current else { return }
+        var choices = [
+            Choice("Add to Playlist") { [weak self] in await self?.openPlaylistPicker { [song] } }
+        ]
         if let artist = store.artistPage(for: song) {
-            add("Go to Artist") { [weak self] in await self?.open(artist) }
+            choices.append(Choice("Go to Artist") { [weak self] in await self?.open(artist) })
         }
-        guard !actions.isEmpty else { return }
-        add("Cancel", .cancel) {}
-        let sheet = CPActionSheetTemplate(title: song.title, message: song.artistName, actions: actions)
-        _ = try? await interface.presentTemplate(sheet, animated: true)
+        await choose(song.title, message: song.artistName, from: choices)
     }
 
     private func playerChanged() {
         guard interface != nil else { return }
         let queue = player.queue
-        // The buttons show their state from the remote commands, whichever screen changed it.
-        let center = MPRemoteCommandCenter.shared()
-        center.changeShuffleModeCommand.currentShuffleType = queue.shuffled ? .items : .off
-        center.changeRepeatModeCommand.currentRepeatType =
-            switch queue.repeatMode {
-            case .off: .off
-            case .one: .one
-            case .all: .all
-            }
         let nowPlaying = CPNowPlayingTemplate.shared
         nowPlaying.isUpNextButtonEnabled = !queue.upcoming.isEmpty
         nowPlaying.isAlbumArtistButtonEnabled = store.album(queue.current?.albumId) != nil
         refresh()
-        if let error = player.error {
-            show(error, short: "This song can’t be played", retry: true)
+        if player.error != nil {
+            // The phone says how to fix it. The car may not ask anyone to pick up their phone.
+            let title = player.current.map { "“\($0.title)”" } ?? "This song"
+            show("\(title) can’t be played.", short: "Can’t play this song", retry: true)
         } else if alert?.isError == true {
             closeAlert()
+        }
+    }
+
+    // MARK: Menus
+
+    private struct Choice {
+        let title: String
+        let style: CPAlertAction.Style
+        let action: @MainActor () async -> Void
+
+        init(
+            _ title: String, _ style: CPAlertAction.Style = .default,
+            action: @escaping @MainActor () async -> Void
+        ) {
+            self.title = title
+            self.style = style
+            self.action = action
+        }
+    }
+
+    /// Asks with a menu, which holds two choices at most: the car drops any after the third, and one is Cancel.
+    private func choose(_ title: String, message: String? = nil, from choices: [Choice]) async {
+        guard let interface, interface.presentedTemplate == nil else { return }
+        let actions = (choices + [Choice("Cancel", .cancel) {}]).map { choice in
+            CPAlertAction(title: choice.title, style: choice.style) { [weak self] _ in
+                Task { @MainActor in
+                    _ = try? await self?.interface?.dismissTemplate(animated: true)
+                    await choice.action()
+                }
+            }
+        }
+        let sheet = CPActionSheetTemplate(title: title, message: message, actions: actions)
+        _ = try? await interface.presentTemplate(sheet, animated: true)
+    }
+
+    /// The buttons at the top of an album, artist or playlist, for what its header has no room for.
+    private func bar(_ title: String, songs: @escaping () -> [Song]) -> () -> [CarPlayBarButton] {
+        { [weak self] in
+            guard self != nil, !songs().isEmpty else { return [] }
+            return [
+                CarPlayBarButton(title: "Add to Playlist", symbol: "music.note.list") { [weak self] in
+                    await self?.openPlaylistPicker(songs)
+                },
+                CarPlayBarButton(title: "Queue", symbol: "text.line.first.and.arrowtriangle.forward") { [weak self] in
+                    await self?.choose(
+                        title,
+                        from: [
+                            Choice("Play Next") { [weak self] in self?.queue(songs(), next: true) },
+                            Choice("Add to Queue") { [weak self] in self?.queue(songs(), next: false) },
+                        ])
+                },
+            ]
+        }
+    }
+
+    private func queue(_ songs: [Song], next: Bool) {
+        guard songs.contains(where: { store.isDownloaded($0.id) }) else {
+            return show("These songs are still downloading from iCloud.", short: "Still downloading")
+        }
+        if next { player.playNext(songs) } else { player.addToQueue(songs) }
+    }
+
+    /// The playlists, newest first, to add songs to. The row says "Added" for a moment before the page closes.
+    private func openPlaylistPicker(_ songs: @escaping () -> [Song]) async {
+        var added: String?
+        weak var picker: CarPlayPage?
+        let finish = { [weak self] (id: String) in
+            added = id
+            self?.refresh()
+            try? await Task.sleep(for: .seconds(0.8))
+            guard let self, let interface, interface.topTemplate === picker?.template else { return }
+            _ = try? await interface.popTemplate(animated: true)
+        }
+        let page = CarPlayPage(title: "Add to Playlist") { [weak self] in
+            guard let self else { return [] }
+            let new = CarPlayRow(id: "new", title: "New Playlist", symbol: "plus") { [weak self] in
+                guard added == nil, let playlist = self?.store.createPlaylist(songs: songs()) else { return }
+                await finish(playlist.id)
+            }
+            let rows = store.playlists.reversed().map { playlist in
+                var row = CarPlayRow(
+                    id: playlist.id, title: playlist.name, symbol: "music.note.list",
+                    cover: self.row(playlist).cover
+                ) { [weak self] in
+                    guard let self, added == nil, let playlist = store.playlist(playlist.id) else { return }
+                    // Songs it already has aren't added twice.
+                    let known = Set(playlist.songIDs)
+                    store.addToPlaylist(songs().filter { !known.contains($0.id) }, playlist)
+                    await finish(playlist.id)
+                }
+                row.detail = added == playlist.id ? "Added" : counted(self.store.songs(in: playlist).count, "song")
+                return row
+            }
+            return [CarPlaySection(rows: added == nil ? [new] : []), CarPlaySection(rows: rows)]
+        }
+        picker = page
+        await open(page)
+    }
+
+    // MARK: Up Next
+
+    private func openUpNext() async {
+        var editing = false
+        let page = CarPlayPage(title: "Up Next", empty: "Nothing up next") { [weak self] in
+            guard let self, !player.queue.upcoming.isEmpty else {
+                editing = false
+                return []
+            }
+            let edit = CarPlayBarButton(title: editing ? "Done" : "Edit") { [weak self] in
+                editing.toggle()
+                self?.refresh()
+            }
+            guard editing else { return [edit] }
+            let clear = CarPlayBarButton(title: "Clear") { [weak self] in
+                await self?.choose(
+                    "Clear Up Next?",
+                    from: [Choice("Clear", .destructive) { [weak self] in self?.player.clearUpNext() }])
+            }
+            return [edit, clear]
+        } content: { [weak self] in
+            guard let self else { return [] }
+            let upcoming = player.queue.upcoming
+            let rows = zip(upcoming.indices, upcoming).prefix(100).map { index, song in
+                var row = self.row(song) { [weak self] in
+                    guard let self, let position = upcomingPosition(of: song, near: index) else { return }
+                    if editing { return await editUpNext(song, at: position) }
+                    player.select(position)
+                    await openNowPlaying()
+                }
+                row.songID = nil
+                if editing { row.accessory = .disclosureIndicator }
+                return row
+            }
+            return [CarPlaySection(rows: rows)]
+        }
+        await open(page)
+    }
+
+    /// Where a song that's still to come is now, as the queue may have moved on since its row was drawn.
+    private func upcomingPosition(of song: Song, near index: Int) -> Int? {
+        let queue = player.queue
+        if queue.upcoming.indices.contains(index), queue.songs[index].id == song.id { return index }
+        return queue.upcoming.firstIndex { $0.id == song.id }
+    }
+
+    private func editUpNext(_ song: Song, at index: Int) async {
+        let upcoming = player.queue.upcoming
+        /// The queue may move on while the menu is open.
+        func change(_ change: @escaping (PlayerStore, Int) -> Void) -> @MainActor () async -> Void {
+            { [weak self] in
+                guard let self, let position = upcomingPosition(of: song, near: index) else { return }
+                change(player, position)
+            }
+        }
+        let move =
+            index == upcoming.startIndex
+            ? Choice("Play Last", action: change { $0.moveInUpNext(from: $1, to: $0.queue.upcoming.endIndex - 1) })
+            : Choice("Play Next", action: change { $0.moveInUpNext(from: $1, to: $0.queue.upcoming.startIndex) })
+        let remove = Choice("Remove", .destructive, action: change { $0.removeFromUpNext(at: $1) })
+        await choose(song.title, message: song.artistName, from: upcoming.count > 1 ? [move, remove] : [remove])
+    }
+
+    // MARK: Links
+
+    private func open(_ link: WidgetLink) async {
+        await store.waitUntilLoaded()
+        // Tapping a widget opens Harmony before its screen has connected.
+        for _ in 0..<20 where interface == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        switch link {
+        case .player: if player.current != nil { await openNowPlaying() }
+        case .album(let id): if let album = store.album(id) { await open(album) }
+        case .artist(let id): if let artist = store.artist(id) { await open(artist) }
+        case .playlist(let id): if let playlist = store.playlist(id) { await open(playlist) }
         }
     }
 
@@ -613,27 +839,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
 extension CarPlaySceneDelegate: @preconcurrency CPNowPlayingTemplateObserver {
     func nowPlayingTemplateUpNextButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate) {
-        let page = CarPlayPage(title: "Up Next", empty: "Nothing up next") { [weak self] in
-            guard let self else { return [] }
-            let upcoming = player.queue.upcoming
-            let rows = zip(upcoming.indices, upcoming).prefix(100).map { index, song in
-                var row = self.row(song) { [weak self] in
-                    guard let self else { return }
-                    // The queue may have moved on since the row was drawn.
-                    let songs = player.queue.songs
-                    let position =
-                        songs.indices.contains(index) && songs[index].id == song.id
-                        ? index : player.queue.upcoming.firstIndex { $0.id == song.id }
-                    guard let position else { return }
-                    player.select(position)
-                    await openNowPlaying()
-                }
-                row.songID = nil
-                return row
-            }
-            return [CarPlaySection(rows: rows)]
-        }
-        Task { await open(page) }
+        Task { await openUpNext() }
     }
 
     func nowPlayingTemplateAlbumArtistButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate) {

@@ -61,6 +61,13 @@ struct CarPlayHeader {
     let buttons: [Button]
 }
 
+/// A button at the top of a page. Buttons with a symbol show only that.
+struct CarPlayBarButton {
+    let title: String
+    var symbol: String?
+    let action: @MainActor () async -> Void
+}
+
 /// A list on the car's screen that follows the library. Changes update rows in place, since
 /// replacing the list's rows scrolls it back to the top while someone is driving.
 @MainActor
@@ -68,6 +75,9 @@ final class CarPlayPage {
     let template: CPListTemplate
     private let content: () -> [CarPlaySection]
     private let header: () -> CarPlayHeader?
+    private let bar: () -> [CarPlayBarButton]
+    /// The titles of the buttons at the top now.
+    private var barShown: [String] = []
     private var items: [String: CPListItem] = [:]
     private var rows: [String: CarPlayRow] = [:]
     private var layout: [Layout] = []
@@ -106,9 +116,10 @@ final class CarPlayPage {
     }
 
     init(
-        title: String, empty: String = "No songs", header: @escaping () -> CarPlayHeader? = { nil },
-        content: @escaping () -> [CarPlaySection]
+        title: String, empty: String = "No songs", bar: @escaping () -> [CarPlayBarButton] = { [] },
+        header: @escaping () -> CarPlayHeader? = { nil }, content: @escaping () -> [CarPlaySection]
     ) {
+        self.bar = bar
         self.header = header
         template = CPListTemplate(title: title, sections: [])
         template.emptyViewTitleVariants = [empty]
@@ -118,6 +129,7 @@ final class CarPlayPage {
     deinit { loadingCovers?.cancel() }
 
     func refresh(playing: String?, images: CarPlayImages) {
+        update(bar())
         let header = header()
         update(header, images: images)
         let sections = Self.fitted(content())
@@ -152,6 +164,19 @@ final class CarPlayPage {
             shelves = shelves.filter { shelfIDs.contains($0.key) }
         }
         load(header: header, shelves: sections.filter { $0.shelf != nil }, rows: shown, images: images)
+    }
+
+    /// The buttons look up what they need when tapped, so they're only made again when their titles change.
+    private func update(_ bar: [CarPlayBarButton]) {
+        guard bar.map(\.title) != barShown else { return }
+        barShown = bar.map(\.title)
+        template.trailingNavigationBarButtons = bar.map { button in
+            let handler: CPBarButtonHandler = { _ in Task { @MainActor in await button.action() } }
+            guard let image = button.symbol.flatMap({ UIImage(systemName: $0) }) else {
+                return CPBarButton(title: button.title, handler: handler)
+            }
+            return CPBarButton(image: image, handler: handler)
+        }
     }
 
     private func update(_ header: CarPlayHeader?, images: CarPlayImages) {
