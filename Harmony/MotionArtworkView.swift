@@ -151,6 +151,8 @@ struct PageMotion {
     var tall: MotionArtworkStore.Clip?
     /// Whether a tall one is about to show, so the card doesn't flash up before it.
     var awaitsTall = false
+    /// Whether the tall one shows up after the card, instead of with the page.
+    var fadesIn = false
 }
 
 extension EnvironmentValues {
@@ -162,15 +164,33 @@ extension EnvironmentValues {
 struct TallPageCover: View {
     @Environment(\.displayScale) private var displayScale
     let clip: MotionArtworkStore.Clip
+    /// Whether it fades in over the card. Its layers have to be made into one picture for that, which would hold up
+    /// scrolling if it went on, above all while the clip plays.
+    @State var fadesIn: Bool
     private var page: Color { clip.page ?? .black }
 
     var body: some View {
+        Group {
+            if fadesIn {
+                layers(playing: false).compositingGroup()
+                    .task {
+                        guard (try? await Task.sleep(for: .seconds(0.5))) != nil else { return }
+                        fadesIn = false
+                    }
+            } else {
+                layers(playing: true)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func layers(playing: Bool) -> some View {
         Color.clear.aspectRatio(3 / 4, contentMode: .fit)
             // As tall as it needs to be, past the card's place.
             .fixedSize(horizontal: false, vertical: true)
             .overlay {
                 Image(uiImage: clip.still).resizable().scaledToFill()
-                    .overlay { MotionCoverView(clip: clip) }
+                    .overlay { if playing { MotionCoverView(clip: clip) } }
                     // Scrolling up, the cover falls behind the page.
                     .visualEffect { content, proxy in
                         content.offset(y: max(0, -proxy.frame(in: .scrollView(axis: .vertical)).minY) * 0.6)
@@ -197,9 +217,6 @@ struct TallPageCover: View {
             }
             // Covers fractional-pixel gaps while the scroll view restores its top inset.
             .padding([.top, .horizontal], -1 / max(1, displayScale))
-            // Its layers fade in as one.
-            .compositingGroup()
-            .accessibilityHidden(true)
     }
 }
 

@@ -5,7 +5,7 @@ import SwiftUI
 /// shuffle button, a wide white Play button and a round `trailing` button, all Liquid Glass.
 struct PlaybackButtons<Trailing: View>: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @Environment(\.roomyLayout) private var roomy
     let songs: [Song]
     var alignment = HorizontalAlignment.center
@@ -14,52 +14,76 @@ struct PlaybackButtons<Trailing: View>: View {
 
     var body: some View {
         let playable = songs.contains { store.isDownloaded($0.id) }
-        GlassEffectContainer {
-            HStack(spacing: 14) {
-                Group {
-                    Button {
-                        store.player.shuffle(songs)
-                    } label: {
-                        GlassCircle(symbol: "shuffle")
-                    }
-                    .accessibilityLabel("Shuffle")
-                    Button {
-                        store.player.play(songs)
-                    } label: {
-                        // White on dark pages, black on light ones.
-                        let light = colorScheme == .light
-                        Label("Play", systemImage: "play.fill")
-                            .font(.headline).foregroundStyle((light ? Color.white : .black).opacity(playable ? 1 : 0.6))
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(width: 160, height: GlassCircle.side(roomy: roomy))
-                            .contentShape(.capsule)
-                            .glassEffect(
-                                .regular.tint((light ? Color.black : .white).opacity(playable ? 1 : 0.35))
-                                    .interactive(playable), in: .capsule)
-                    }
+        HStack(spacing: 14) {
+            Group {
+                Button {
+                    store.player.shuffle(songs)
+                } label: {
+                    FlatCircle(symbol: "shuffle")
                 }
-                // Nothing to play yet; the trailing button stays available, for example on an empty playlist.
-                .disabled(!playable)
-                trailing
+                .accessibilityLabel("Shuffle")
+                Button {
+                    store.player.play(songs)
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "play.fill")
+                        Text("Play")
+                    }
+                    // Cut out of the white, down to the page.
+                    .font(.headline).foregroundStyle((theme.cover ?? .black).opacity(playable ? 1 : 0.6))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(width: 160, height: FlatCircle.side(roomy: roomy))
+                    .background(.white.opacity(playable ? 1 : 0.35), in: .capsule)
+                    .contentShape(.capsule)
+                }
             }
-            .buttonStyle(.plain)
+            // Nothing to play yet; the trailing button stays available, for example on an empty playlist.
+            .disabled(!playable)
+            trailing
         }
+        .buttonStyle(FlatButtonStyle())
         .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
     }
 }
 
-/// A round Liquid Glass button face with a symbol, used beside the Play button. Glass ignores
-/// `opacity`, so a disabled button dims its symbol.
-struct GlassCircle: View {
+/// A round button face with a symbol, beside the Play button of an album or playlist. It's flat and only a little
+/// lighter than the page, as in Apple Music.
+struct FlatCircle: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.roomyLayout) private var roomy
     let symbol: String
-    /// Otherwise the size of the buttons beside Play.
-    var side: CGFloat?
-    var faint = false
     static func side(roomy: Bool) -> CGFloat { roomy ? 48 : 52 }
     var body: some View {
-        let side = side ?? Self.side(roomy: roomy)
+        let side = Self.side(roomy: roomy)
+        Image(systemName: symbol).font(.title3.weight(.semibold)).imageScale(.medium)
+            .foregroundStyle(.primary.opacity(isEnabled ? 1 : 0.35))
+            .frame(width: side, height: side)
+            .background(.primary.opacity(0.08), in: .circle)
+            .overlay { Circle().strokeBorder(.primary.opacity(0.025)) }
+            .contentShape(.circle)
+    }
+}
+
+/// Dims a flat button and lets it give way a little while it's pressed.
+private struct FlatButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        configuration.label.opacity(pressed ? 0.7 : 1).scaleEffect(pressed && !reduceMotion ? 0.96 : 1)
+            .animation(
+                pressed ? .easeOut(duration: 0.1) : .spring(response: 0.35, dampingFraction: 0.7), value: pressed)
+    }
+}
+
+/// A round Liquid Glass button face with a symbol, beside the Play button of an artist. Glass ignores
+/// `opacity`, so a disabled button dims its symbol.
+struct GlassCircle: View {
+    @Environment(\.isEnabled) private var isEnabled
+    let symbol: String
+    let side: CGFloat
+    var faint = false
+    var body: some View {
         Image(systemName: symbol).font(.title3.weight(.semibold))
             .foregroundStyle(.primary.opacity(!isEnabled ? 0.35 : faint ? 0.45 : 1))
             .frame(width: side, height: side)
@@ -122,6 +146,15 @@ enum SongSummary {
         guard !songs.isEmpty else { return "Empty" }
         let duration = TimeLabel.duration(songs.reduce(0) { $0 + ($1.duration ?? 0) })
         return "\(counted(songs.count, "song")) · \(duration)"
+    }
+
+    /// The same in full: "12 songs, 1 hour 8 minutes".
+    static func long(_ songs: [Song]) -> String {
+        guard !songs.isEmpty else { return "Empty" }
+        let seconds = Double(songs.reduce(0) { $0 + ($1.duration ?? 0) })
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        let parts = [(minutes / 60, "hour"), (minutes % 60, "minute")].filter { $0.0 > 0 }.map { counted($0.0, $0.1) }
+        return "\(counted(songs.count, "song")), \(parts.joined(separator: " "))"
     }
 }
 

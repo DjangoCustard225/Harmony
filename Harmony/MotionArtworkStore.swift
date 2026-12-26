@@ -7,7 +7,7 @@ import UIKit
 
 /// The moving cover of the album that's playing, for the player and the Lock Screen. Most albums have none, so
 /// everything that shows one falls back to the album's own cover. Apple Music's page for an album also has its
-/// description, so both are looked up and kept together.
+/// description and release date, so they're looked up and kept together.
 @MainActor
 @Observable
 final class MotionArtworkStore {
@@ -32,8 +32,8 @@ final class MotionArtworkStore {
     private struct Entry: Codable, Sendable {
         let page: AlbumPage
         /// Renamed whenever more can be found, so every album is looked up again.
-        let read: Date
-        var isFresh: Bool { Date().timeIntervalSince(read) < (page.motion == nil ? 7 : 60) * 86400 }
+        let saved: Date
+        var isFresh: Bool { Date().timeIntervalSince(saved) < (page.motion == nil ? 7 : 60) * 86400 }
     }
     @ObservationIgnored private var entries: [String: Entry] = [:]
     @ObservationIgnored private var restoring: Task<Void, Never>?
@@ -45,6 +45,8 @@ final class MotionArtworkStore {
     @ObservationIgnored private var preparing: Task<Void, Never>?
     /// The last few covers looked up ahead of time, to show without a delay.
     @ObservationIgnored private var known: [Cover] = []
+    /// The last one made.
+    @ObservationIgnored private var preview: Clip?
     @ObservationIgnored private var lookups: [String: Task<AlbumPage?, Never>] = [:]
     @ObservationIgnored private var downloads: [URL: Task<URL?, Never>] = [:]
     private let client: ArtistProfileClient
@@ -126,18 +128,28 @@ final class MotionArtworkStore {
         Self.withCover(song).flatMap { entries[$0.key]?.page.motion?.tall } != nil
     }
 
-    // MARK: Descriptions
-
-    /// What Apple Music says about the song's album.
-    func notes(_ song: Song?) async -> String? {
-        guard let album = song.flatMap(Album.init) else { return nil }
-        await restoring?.value
-        return await page(of: album)?.notes
+    /// A small picture of the album's tall cover, to show from a page's first frame until the sharp one is read.
+    func preview(_ song: Song?) -> Clip? {
+        guard let source = Self.withCover(song).flatMap({ entries[$0.key]?.page.motion?.tall }) else { return nil }
+        if let preview, preview.source == source { return preview }
+        guard let still = UIImage(contentsOfFile: file(for: source.still, type: "small.jpg").path) else { return nil }
+        let found = Clip(source: source, still: still, page: CoverColor.page(from: still, lowerHalf: true))
+        preview = found
+        return found
     }
 
-    /// A description that's ready to show right away.
-    func knownNotes(_ song: Song?) -> String? {
-        song.flatMap(Album.init).flatMap { entries[$0.key]?.page.notes }
+    // MARK: Album pages
+
+    /// What Apple Music says about the song's album.
+    func page(for song: Song?) async -> AlbumPage? {
+        guard let album = song.flatMap(Album.init) else { return nil }
+        await restoring?.value
+        return await page(of: album)
+    }
+
+    /// The same, if it's ready to show right away.
+    func knownPage(for song: Song?) -> AlbumPage? {
+        song.flatMap(Album.init).flatMap { entries[$0.key]?.page }
     }
 
     // MARK: Looking up
@@ -186,7 +198,7 @@ final class MotionArtworkStore {
     private func find(_ album: Album) async -> Cover? {
         guard let motion = await page(of: album)?.motion, !Task.isCancelled else { return nil }
         async let square = clip(motion.square)
-        async let tall = clip(motion.tall)
+        async let tall = clip(motion.tall, keepsPreview: true)
         let found = await Cover(album: album.key, square: square, tall: tall)
         return found.square != nil || found.tall != nil ? found : nil
     }
@@ -202,7 +214,7 @@ final class MotionArtworkStore {
             defer { lookups[key] = nil }
             do {
                 let page = try await client.album(album.name, artist: album.artist)
-                entries[key] = Entry(page: page, read: Date())
+                entries[key] = Entry(page: page, saved: Date())
                 writer.write { self.entries }
                 return page
             } catch {
@@ -216,10 +228,11 @@ final class MotionArtworkStore {
 
     // MARK: Files
 
-    private func clip(_ source: AlbumMotion.Clip?) async -> Clip? {
+    private func clip(_ source: AlbumMotion.Clip?, keepsPreview: Bool = false) async -> Clip? {
         guard let source else { return nil }
         let file = file(for: source.still, type: "jpg")
         guard let still = await Self.still(source.still, saved: file) else { return nil }
+        if keepsPreview { await Self.savePreview(of: still, to: self.file(for: source.still, type: "small.jpg")) }
         return Clip(source: source, still: still, page: await Self.page(from: still))
     }
 
@@ -246,6 +259,12 @@ final class MotionArtworkStore {
 
     @concurrent private static func page(from still: UIImage) async -> Color? {
         CoverColor.page(from: still, lowerHalf: true)
+    }
+
+    @concurrent private static func savePreview(of still: UIImage, to file: URL) async {
+        guard !FileManager.default.fileExists(atPath: file.path) else { return }
+        let size = CGSize(width: 240, height: 320)
+        try? still.preparingThumbnail(of: size)?.jpegData(compressionQuality: 0.8)?.write(to: file, options: .atomic)
     }
 
     @concurrent private static func still(_ address: URL, saved file: URL) async -> UIImage? {

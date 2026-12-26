@@ -3,42 +3,43 @@ import SwiftUI
 
 /// The first lines of Apple Music's description of an album, fading into a MORE that opens all of it.
 struct AlbumNotes: View {
+    @Environment(\.appTheme) private var theme
     @Environment(\.roomyLayout) private var roomy
     let album: Album
     let html: String
-    /// Whether it's next to the cover, where it's smaller, instead of below the play buttons.
+    /// Whether it's next to the cover, above the play buttons, instead of below them.
     let beside: Bool
     @State private var showsAll = false
     @State private var height: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
 
     private var lines: Int { beside && roomy ? 3 : 2 }
+    private var page: Color { theme.cover ?? theme.background }
 
     var body: some View {
         let notes = StyledText(html: html)
-        let text = Text(notes, onOneLine: true).font(beside ? .subheadline : .body)
+        let text = Text(notes, onOneLine: true).font(.subheadline)
         let isCut = fullHeight > height + 1
         Button {
             showsAll = true
         } label: {
-            text.foregroundStyle(.primary.opacity(0.68)).lineLimit(lines)
+            text.foregroundStyle(theme.secondary).lineLimit(lines)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
                 .background(alignment: .top) {
                     text.fixedSize(horizontal: false, vertical: true).hidden()
                         .onGeometryChange(for: CGFloat.self, of: \.size.height) { fullHeight = $0 }
                 }
-                .mask {
-                    VStack(spacing: 0) {
-                        Color.black
-                        if isCut {
-                            HStack(spacing: 0) {
-                                Color.black
-                                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 30)
-                                more.hidden()
-                            }.frame(height: height / CGFloat(lines))
+                .overlay(alignment: .bottomTrailing) {
+                    // The page's colour covers the end of the last line. Masking the text would hold up scrolling.
+                    if isCut {
+                        HStack(spacing: 0) {
+                            LinearGradient(colors: [page.opacity(0), page], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 30)
+                            more.hidden().frame(maxHeight: .infinity).background(page)
                         }
+                        .frame(height: height / CGFloat(lines))
+                        .animation(.easeOut(duration: 0.4), value: page)
                     }
                 }
                 .overlay(alignment: Alignment(horizontal: .trailing, vertical: .lastTextBaseline)) {
@@ -46,7 +47,8 @@ struct AlbumNotes: View {
                 }
                 .multilineTextAlignment(.leading).contentShape(.rect)
         }
-        .buttonStyle(.plain).disabled(!isCut)
+        // Disabling the button would dim the text.
+        .buttonStyle(.plain).allowsHitTesting(isCut).accessibilityRemoveTraits(isCut ? [] : .isButton)
         .accessibilityLabel(notes.plain).accessibilityHint(isCut ? "Shows the whole description" : "")
         // Spaced like Apple Music's.
         .padding(beside ? .init() : EdgeInsets(top: 2, leading: 0, bottom: -5, trailing: 0))
@@ -59,7 +61,7 @@ struct AlbumNotes: View {
     }
 
     private var more: some View {
-        Text("MORE").font((beside ? Font.footnote : .subheadline).weight(.semibold)).foregroundStyle(.primary)
+        Text("MORE").font(.footnote.weight(.semibold)).foregroundStyle(.primary)
             .fixedSize()
     }
 }

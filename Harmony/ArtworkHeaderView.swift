@@ -443,11 +443,12 @@ struct CoverHeaderView: View {
 
     @ViewBuilder var body: some View {
         if card {
-            framed
+            framed()
         } else {
-            framed
+            let hidden = motion.tall != nil || motion.awaitsTall
+            framed(hidden: hidden)
                 // It keeps its place under a tall cover, so the title stays where it is when that shows up.
-                .opacity(motion.tall != nil || motion.awaitsTall ? 0 : 1)
+                .opacity(hidden ? 0 : 1)
                 .animation(.easeOut(duration: 0.2), value: motion.tall?.source)
                 // About 65% of an iPhone's width, at most 280 points.
                 .frame(maxWidth: 280)
@@ -457,13 +458,15 @@ struct CoverHeaderView: View {
                 .padding(.bottom, 18)
                 .frame(maxWidth: .infinity)
                 .background(alignment: .top) {
-                    if let tall = motion.tall { TallPageCover(clip: tall).id(tall.source.still) }
+                    if let tall = motion.tall {
+                        TallPageCover(clip: tall, fadesIn: motion.fadesIn).id(tall.source.still)
+                    }
                 }
                 .animation(.easeOut(duration: 0.4), value: motion.tall?.source)
         }
     }
 
-    private var framed: some View {
+    private func framed(hidden: Bool = false) -> some View {
         ArtworkMosaic(ids: ids)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
@@ -474,7 +477,13 @@ struct CoverHeaderView: View {
                 // A faint light outline, so the cover stands out on dark pages.
                 RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.1))
             }
-            .shadow(color: .black.opacity(0.2), radius: 14, y: 8)
+            .background {
+                // From a plain shape. The cover's own shadow would be worked out again for each frame while scrolling.
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.black)
+                    .shadow(color: .black.opacity(0.2), radius: 14, y: 8).padding(1)
+                    // It would show through the cover while that fades out.
+                    .opacity(hidden ? 0 : 1).animation(nil, value: hidden)
+            }
             .accessibilityHidden(true)
     }
 }
@@ -491,7 +500,7 @@ struct CoverPageBackground: ViewModifier {
         // A tall cover fades into its own colour.
         let color = motion.tall.map { $0.page ?? .black } ?? color ?? .black
         content
-            .environment(\.appTheme, theme.onCoverColor)
+            .environment(\.appTheme, theme.on(cover: color))
             .background { color.ignoresSafeArea().animation(.easeOut(duration: 0.4), value: motion.tall?.source) }
             .task(id: "\(store.sessionID):\(id ?? ""):\(motion.awaitsTall)") {
                 guard !motion.awaitsTall else { return }

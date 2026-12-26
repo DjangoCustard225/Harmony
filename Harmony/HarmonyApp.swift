@@ -216,11 +216,11 @@ struct RootView: View {
 }
 
 /// The bars at the bottom fold together as a page scrolls down. iOS holds the page still for a few frames while it
-/// folds them, which shows on an artist's page, where the photo moves too, so there they stay as they are.
+/// folds them, which shows on artist and album pages, where the picture moves too, so there they stay as they are.
 private struct BarFolding: ViewModifier {
     @Environment(AppNavigation.self) private var navigation
     func body(content: Content) -> some View {
-        content.tabBarMinimizeBehavior(navigation.showsArtist ? .never : .onScrollDown)
+        content.tabBarMinimizeBehavior(navigation.showsPicture ? .never : .onScrollDown)
     }
 }
 

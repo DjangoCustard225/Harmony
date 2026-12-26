@@ -50,9 +50,25 @@ extension View {
             .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
     }
 
+    /// Styles the small line below a page's title, such as an album's genre and year.
+    func collectionDetails() -> some View { modifier(CollectionDetails()) }
+
     /// Lines a page's heading up with its play buttons.
     func collectionHeading(_ alignment: HorizontalAlignment) -> some View {
         multilineTextAlignment(alignment == .leading ? .leading : .center)
             .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
     }
+}
+
+private struct CollectionDetails: ViewModifier {
+    @Environment(\.roomyLayout) private var roomy
+    func body(content: Content) -> some View {
+        content.font((roomy ? Font.footnote : .caption2).weight(.semibold)).modifier(SecondaryText())
+    }
+}
+
+/// The page's secondary colour. A page that tints itself can't read its own from its environment.
+struct SecondaryText: ViewModifier {
+    @Environment(\.appTheme) private var theme
+    func body(content: Content) -> some View { content.foregroundStyle(theme.secondary) }
 }

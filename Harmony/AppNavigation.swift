@@ -76,8 +76,13 @@ final class AppNavigation {
     /// Whether tabs are in the bar at the top of the screen, with the sidebar closed.
     var topBarShown = false
 
-    /// Whether the page in view is an artist's.
-    var showsArtist: Bool { if case .artist? = paths[tab]?.last { true } else { false } }
+    /// Whether the page in view is an artist's or an album's, with a picture at the top that moves as it scrolls.
+    var showsPicture: Bool {
+        switch paths[tab]?.last {
+        case .artist, .album: true
+        default: false
+        }
+    }
 
     func path(_ tab: AppTab) -> Binding<[LibraryPage]> {
         Binding(get: { self.paths[tab] ?? [] }, set: { self.paths[tab] = $0 })

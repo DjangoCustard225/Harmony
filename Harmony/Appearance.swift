@@ -11,6 +11,8 @@ struct AppTheme: Equatable {
     let playerPrimary: Color
     let playerSecondary: Color
     let usesOLEDBackground: Bool
+    /// The colour of the cover that fills the page.
+    var cover: Color?
 
     // Native switch thumbs stay light, so their tracks need a darker accent.
     var switchTint: Color { accent.mix(with: .black, by: 0.45) }
@@ -32,13 +34,22 @@ struct AppTheme: Equatable {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .light ? light : dark })
     }
 
-    /// For pages filled with a cover's colour: separators and secondary text are translucent white,
-    /// so they stay visible and take on the colour beneath, as in Apple Music.
-    var onCoverColor: AppTheme {
-        AppTheme(
+    /// For pages filled with a cover's colour. Secondary text is a pale version of it, as in Apple Music, and
+    /// separators are translucent.
+    func on(cover: Color) -> AppTheme {
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        UIColor(cover).getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+        // Nearly black pages have a hue too, but none to see.
+        let tint = min(saturation, saturation * brightness * 4)
+        var theme = AppTheme(
             background: background, surface: surface, elevated: elevated, accent: accent,
-            secondary: .white.opacity(0.6), border: .white.opacity(0.2), playerPrimary: playerPrimary,
-            playerSecondary: playerSecondary, usesOLEDBackground: usesOLEDBackground)
+            secondary: Self.color(hue: hue, saturation: tint * 0.33, brightness: min(0.8, 0.67 + brightness * 0.42)),
+            border: .white.opacity(0.2), playerPrimary: playerPrimary, playerSecondary: playerSecondary,
+            usesOLEDBackground: usesOLEDBackground)
+        theme.cover = cover
+        return theme
     }
 
     static let fallback = AppTheme(

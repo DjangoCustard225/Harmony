@@ -45,6 +45,14 @@ final class AlbumMotionTests: XCTestCase {
                 .init(text: " a hit.\n\nIt’s "), .init(text: "big", bold: true), .init(text: "."),
             ])
         XCTAssertNil(notes(" <i></i>"))
+        let footer = AlbumPage(
+            inPage: Data(
+                (#"<script id="serialized-server-data">{"data":[{"data":{"sections":[{"items":[{"title":"Fallen"}]},"#
+                    + #"{"items":[{"id":"tracklist-footer - 1","description":"#
+                    + #""March 4, 2003\n12 songs, 48 minutes\nA Wind-up release; ℗ 2003 The Bicycle Music Company"}]}]}}]}</script>"#)
+                    .utf8))
+        XCTAssertEqual(footer.released, Date(timeIntervalSince1970: 1_046_736_000))
+        XCTAssertEqual(footer.copyright, "A Wind-up release; ℗ 2003 The Bicycle Music Company")
         XCTAssertEqual(StyledText(html: "</i>a &lt;b&gt; <i>b").plain, "a <b> b")
     }
 
@@ -69,7 +77,10 @@ final class AlbumMotionTests: XCTestCase {
         }
         XCTAssertEqual(pages("Octane", "Don Toliver"), ["1", "3"])
         XCTAssertEqual(pages("Trio", "A, B & C"), ["5"])
-        XCTAssertEqual(pages("Trio", "A"), [])
+        XCTAssertEqual(pages("Trio", "A"), ["5"])
+        XCTAssertEqual(pages("Trio", "A feat. D"), ["5"])
+        XCTAssertEqual(pages("Trio", "B"), [])
+        XCTAssertEqual(pages("Trio (Deluxe)", "A"), [])
         XCTAssertEqual(ArtistProfileClient.applePages(inSearch: Data(), album: "Trio", artist: "A"), [])
     }
 

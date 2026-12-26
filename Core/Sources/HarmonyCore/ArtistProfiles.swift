@@ -61,8 +61,7 @@ public actor ArtistProfileClient {
         // one with a moving cover. Apple Music's own search has them.
         let others = Self.applePages(inSearch: try await searchPage(for: term), album: title, artist: artist)
         let tried = Set(pages.map(\.lastPathComponent))
-        let other = try await read(others.filter { !tried.contains($0.lastPathComponent) }.prefix(2))
-        return AlbumPage(motion: other.motion, notes: found.notes ?? other.notes)
+        return found.filled(from: try await read(others.filter { !tried.contains($0.lastPathComponent) }.prefix(2)))
     }
 
     /// Reads the pages at the same time, since each takes over a second. The first one goes first.
@@ -71,7 +70,7 @@ public actor ArtistProfileClient {
         async let second = pages.count > 1 ? request(pages[pages.startIndex + 1]) : nil
         let found = AlbumPage(inPage: try await request(page))
         guard found.motion == nil, let other = try await second.map(AlbumPage.init(inPage:)) else { return found }
-        return AlbumPage(motion: other.motion, notes: found.notes ?? other.notes)
+        return found.filled(from: other)
     }
 
     /// Where to download a clip from, as one file.
@@ -142,6 +141,15 @@ public actor ArtistProfileClient {
         return editions(of: album, by: artist, in: found)
     }
 
+    /// The first of the artists something is credited to, such as "Elton John" for "Elton John & Dua Lipa".
+    private static func leadArtist(_ credit: String) -> String {
+        let credit = normalized(credit)
+        let others = #"\s*[,;&+]|\s+(feat\.?|ft\.?|featuring|with|and|x)\s"#
+        guard let end = credit.range(of: others, options: .regularExpression), end.lowerBound > credit.startIndex
+        else { return credit }
+        return String(credit[..<end.lowerBound])
+    }
+
     /// The pages of an album on Apple Music's search page.
     static func applePages(inSearch data: Data, album: String, artist: String) -> [URL] {
         editions(of: album, by: artist, in: ApplePage.albums(in: data))
@@ -150,12 +158,16 @@ public actor ArtistProfileClient {
     /// First the albums with this exact title, then its other editions.
     private static func editions(of album: String, by artist: String, in found: [AppleAlbum]) -> [URL] {
         let title = normalized(album), plain = AlbumMotion.plainTitle(album)
-        let found = found.filter {
-            $0.page.host == "music.apple.com" && normalized($0.artist) == normalized(artist)
+        let found = found.filter { $0.page.host == "music.apple.com" }
+        let own = found.filter { normalized($0.artist) == normalized(artist) }
+        let exact = own.filter { normalized($0.title) == title }
+        let others = own.filter { normalized($0.title) != title && AlbumMotion.plainTitle($0.title) == plain }
+        // Songs are often tagged with only the first of several artists, or list them differently.
+        let joint = found.filter {
+            normalized($0.title) == title && normalized($0.artist) != normalized(artist)
+                && leadArtist($0.artist) == leadArtist(artist)
         }
-        let exact = found.filter { normalized($0.title) == title }
-        let others = found.filter { normalized($0.title) != title && AlbumMotion.plainTitle($0.title) == plain }
-        return (exact + others).map(\.page)
+        return (exact + others + joint).map(\.page)
     }
 
     /// Throws when nothing in the page can be read, so what was known before is kept.

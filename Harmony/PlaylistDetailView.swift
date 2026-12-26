@@ -3,7 +3,6 @@ import HarmonyCore
 
 /// Laid out like `AlbumDetailView`: cover card, heading, play buttons, numbered tracks.
 struct PlaylistDetailView: View {
-    @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let playlistID: String
@@ -67,7 +66,7 @@ struct PlaylistDetailView: View {
         VStack(alignment: alignment, spacing: 10) {
             Text(playlist.name).collectionTitle()
             Text("Updated \(playlist.modified.formatted(date: .abbreviated, time: .omitted))")
-                .font(.footnote.weight(.semibold)).foregroundStyle(.primary.opacity(0.6))
+                .collectionDetails()
         }.collectionHeading(alignment)
     }
 
@@ -85,10 +84,10 @@ struct PlaylistDetailView: View {
                     ) {
                         store.player.play(songs, at: index)
                     }
-                    RowDivider(inset: AlbumTrackRow.dividerInset)
+                    RowDivider(inset: index == entries.count - 1 ? 0 : AlbumTrackRow.dividerInset)
                 }
             }
-            Text(SongSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).padding(.top, 20)
+            TrackListFooter(songs: songs)
         }
     }
 

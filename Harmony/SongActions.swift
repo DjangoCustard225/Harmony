@@ -94,7 +94,7 @@ struct FavoriteButton: View {
 struct FavoriteCircle: View {
     let id: String
     let kind: Favorites.Kind
-    var body: some View { FavoriteToggle(id: id, kind: kind) { GlassCircle(symbol: $0) } }
+    var body: some View { FavoriteToggle(id: id, kind: kind) { FlatCircle(symbol: $0) } }
 }
 
 /// A star that's filled while something is a favourite. `label` draws the symbol it's given.
@@ -111,7 +111,6 @@ struct FavoriteToggle<Label: View>: View {
             label(favorite ? "star.fill" : "star")
                 .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.plain)
         .sensoryFeedback(.selection, trigger: favorite)
         .accessibilityLabel(favorite ? "Remove from Favorites" : "Add to Favorites")
     }
