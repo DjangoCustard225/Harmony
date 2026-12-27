@@ -34,6 +34,7 @@ Harmony keeps your music on your device. Import audio files, browse your library
 - Read embedded tags and synced or plain lyrics.
 - Crossfade between songs, with an adjustable length.
 - Even out the volume between songs or albums with ReplayGain, with or without tags.
+- Shape the sound with a parametric equalizer of up to ten bands, or correct it for your headphones with AutoEq.
 - Add Home Screen and Lock Screen widgets.
 - Browse, search, queue and add to playlists from CarPlay.
 - Ask Siri to play, queue or like music, or add it to a playlist. This needs the App Store version.
@@ -55,4 +56,4 @@ Audio files stay on your device. Optional lookups send artist and album names to
 
 ## Credits
 
-Artist information, photos, lettering, album descriptions and animated covers come from Apple Music. Licensed under [MIT](LICENSE).
+Artist information, photos, lettering, album descriptions and animated covers come from Apple Music. Headphone corrections come from [AutoEq](https://github.com/jaakkopasanen/AutoEq). Licensed under [MIT](LICENSE).

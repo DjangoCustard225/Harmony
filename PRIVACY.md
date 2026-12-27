@@ -1,6 +1,6 @@
 # Harmony Privacy Policy
 
-*Last updated: 26 December 2026*
+*Last updated: 27 December 2026*
 
 Harmony is an offline music player. It does not collect, store or share personal data.
 
@@ -15,7 +15,11 @@ When **Fetch Artist & Album Info** is on in Settings, Harmony sends the name of 
 
 ## Animated covers
 
-When **Animated Covers** is on in Settings, Harmony sends the name and artist of the album that’s playing, the one that plays next and any album whose page you open to [Apple](https://www.apple.com/legal/privacy/) to find their moving covers. Nothing else is sent. Turn off both this and **Fetch Artist & Album Info** to keep Harmony fully offline.
+When **Animated Covers** is on in Settings, Harmony sends the name and artist of the album that’s playing, the one that plays next and any album whose page you open to [Apple](https://www.apple.com/legal/privacy/) to find their moving covers. Nothing else is sent. Turn off both this and **Fetch Artist & Album Info** to keep Harmony offline.
+
+## Headphone corrections
+
+When you open **Find Your Headphones** in the equalizer, Harmony downloads the list of headphones, and then the correction you pick, from [AutoEq](https://github.com/jaakkopasanen/AutoEq) on [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Your search stays on your device. Nothing is downloaded unless you open that page.
 
 ## Your files
 

@@ -13,6 +13,11 @@ struct SettingsView: View {
                 } label: {
                     Label("Crossfade", systemImage: "play.circle")
                 }
+                NavigationLink {
+                    EqualizerView()
+                } label: {
+                    EqualizerLabel()
+                }
                 ReplayGainPicker()
             } header: {
                 Text("Playback")
@@ -28,6 +33,18 @@ struct SettingsView: View {
         }
         .scrollIndicators(.never).steadyBottom()
         .listSectionSpacing(.compact).navigationTitle("Settings").pageBackground()
+    }
+}
+
+private struct EqualizerLabel: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        LabeledContent {
+            if store.player.equalizer.isOn { Text(store.player.equalizer.preset?.name ?? "Custom").lineLimit(1) }
+        } label: {
+            Label("Equalizer", systemImage: "slider.vertical.3")
+        }
     }
 }
 

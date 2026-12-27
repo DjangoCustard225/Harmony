@@ -173,6 +173,7 @@ final class CrossfadePlayer: @unchecked Sendable {
     /// How often `poller` runs now; nil before it has been set.
     private var pollsOften: Bool?
     private let meter: AudioLevelMeter
+    private let equalizer: EqualizerUnit
     private let onEvent: @MainActor (Event) -> Void
 
     /// What `timing` and `isPlaying` report, kept up to date by `publishStatus()`.
@@ -212,8 +213,9 @@ final class CrossfadePlayer: @unchecked Sendable {
     /// Whether the next chunk replaces everything `output` holds.
     private var replacing = false
 
-    init(meter: AudioLevelMeter, onEvent: @escaping @MainActor (Event) -> Void) {
+    init(meter: AudioLevelMeter, equalizer: EqualizerUnit, onEvent: @escaping @MainActor (Event) -> Void) {
         self.meter = meter
+        self.equalizer = equalizer
         self.onEvent = onEvent
     }
 
@@ -428,8 +430,10 @@ final class CrossfadePlayer: @unchecked Sendable {
         engine.stop()
         if let node { engine.detach(node) }
         let output = output
-        let node = AVAudioSourceNode(format: wanted) { _, _, frames, list in
+        equalizer.prepare(rate: wanted.sampleRate)
+        let node = AVAudioSourceNode(format: wanted) { [equalizer] _, _, frames, list in
             output.render(into: list, frames: Int(frames))
+            equalizer.process(list, frames: Int(frames))
             return noErr
         }
         engine.attach(node)

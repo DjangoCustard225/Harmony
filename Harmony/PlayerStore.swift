@@ -127,6 +127,7 @@ final class PlayerStore {
     private var replayGains: [String: ReplayGain] = [:]
     /// Measures the songs that have no tags at all.
     let loudness = LoudnessStore()
+    let equalizer = EqualizerStore()
 
     private var replayGainMode: ReplayGainMode {
         UserDefaults.standard.string(forKey: Self.replayGainKey).flatMap(ReplayGainMode.init) ?? .off
@@ -203,7 +204,9 @@ final class PlayerStore {
         self.artwork = artwork
         self.motionArtwork = motionArtwork
         interface.playbackID = playbackID
-        player = CrossfadePlayer(meter: interface.levels) { [weak self] event in self?.handle(event) }
+        player = CrossfadePlayer(meter: interface.levels, equalizer: equalizer.unit) { [weak self] event in
+            self?.handle(event)
+        }
         configurePlayerObservation()
         configureAudioObservation()
         remoteCommands = RemotePlaybackCommands(player: self)
