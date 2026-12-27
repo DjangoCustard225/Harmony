@@ -22,8 +22,8 @@ Harmony keeps your music on your device. Import audio files, browse your library
 ## Screenshots
 
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/screenshots/harmony-phone.png">
-  <img src="docs/screenshots/harmony-wide.png" width="100%" alt="Harmony library, album, playlist, now playing, lyrics and queue screens">
+  <source media="(max-width: 600px)" srcset="docs/screenshots/harmony-screens-phone.webp">
+  <img src="docs/screenshots/harmony-screens-wide.webp" width="100%" alt="Harmony on iPhone, showing albums, an album, now playing, lyrics, the queue and the equalizer, and on iPad, showing recently added albums and the player with lyrics">
 </picture>
 
 ## What you can do
@@ -56,4 +56,4 @@ Audio files stay on your device. Optional lookups send artist and album names to
 
 ## Credits
 
-Artist information, photos, lettering, album descriptions and animated covers come from Apple Music. Headphone corrections come from [AutoEq](https://github.com/jaakkopasanen/AutoEq). Licensed under [MIT](LICENSE).
+Artist information, photos, lettering, album descriptions and animated covers come from Apple Music. Headphone corrections come from [AutoEq](https://github.com/jaakkopasanen/AutoEq). The albums in the screenshots are made up; their covers use public domain photos, with the nebula by NASA, ESA, CSA and STScI and the moon by NASA/Joel Kowsky. Licensed under [MIT](LICENSE).
