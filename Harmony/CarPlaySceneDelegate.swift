@@ -1,7 +1,6 @@
 import CarPlay
 import Combine
 import HarmonyCore
-import MediaPlayer
 import Observation
 
 /// The car's screen: the library as lists, and the system's Now Playing screen. It can open without the

@@ -33,9 +33,8 @@ private struct PageBackground: ViewModifier {
         content.background(AppBackground()).scrollContentBackground(.hidden).scrollEdgeEffectStyle(.soft, for: .all)
             .scrollIndicators(.never)
             .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
-            // Bars still shrink on scroll, but the page's insets stay put. Otherwise a swipe back that starts
-            // with shrunk bars loops forever (iOS 27): new insets move the scroll offset, which resizes the bars.
+            // The top bar shrinks on scroll, but the page's insets stay put. Otherwise a swipe back that starts
+            // with a shrunk bar loops forever (iOS 27): new insets move the scroll offset, which resizes the bar.
             .toolbarMinimizationSafeAreaAdjustment(.disabled, for: .navigationBar)
-            .toolbarMinimizationSafeAreaAdjustment(.disabled, for: .tabBar)
     }
 }

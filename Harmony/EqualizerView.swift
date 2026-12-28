@@ -123,7 +123,6 @@ private struct PresetChips: View {
                 .animation(.snappy, value: used)
             }
             .scrollIndicators(.never)
-            .onAppear { reader.scrollTo(used, anchor: .center) }
             .onChange(of: used) { _, used in
                 withAnimation(.smooth) {
                     if let used { reader.scrollTo(used, anchor: .center) } else { reader.scrollTo(Self.start) }

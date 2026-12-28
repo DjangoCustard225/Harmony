@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests Harmony, then archives, signs and uploads it to TestFlight. CircleCI, GitHub Actions and Codemagic can all run this.
+# Tests Harmony, then archives, signs and uploads it to TestFlight. CircleCI and GitHub Actions can both run this.
 # Needs KEY_ID, ISSUER_ID and APP_STORE_CONNECT_PRIVATE_KEY from an App Store Connect API key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
