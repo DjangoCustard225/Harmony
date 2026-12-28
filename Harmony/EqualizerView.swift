@@ -11,6 +11,7 @@ struct EqualizerView: View {
 
     var body: some View {
         @Bindable var equalizer = store.player.equalizer
+        let height: CGFloat = sizeClass == .regular ? 370 : 300
         ScrollView {
             VStack(spacing: 20) {
                 PresetChips {
@@ -18,7 +19,7 @@ struct EqualizerView: View {
                     naming = EqualizerPreset(name: "", bands: equalizer.bands)
                 }
                 VStack(spacing: 20) {
-                    EqualizerGraph().frame(height: sizeClass == .regular ? 370 : 300).padding(.horizontal, 16)
+                    EqualizerGraph().frame(height: height).padding(.horizontal, 16)
                     BandPicker().padding(.horizontal, 16)
                     SelectedBand()
                     HeadroomNote()
@@ -26,11 +27,18 @@ struct EqualizerView: View {
                 // Disabling alone doesn't stop the handles, which follow the finger with a recognizer of their own.
                 .disabled(!equalizer.isOn).allowsHitTesting(equalizer.isOn)
                 .saturation(equalizer.isOn ? 1 : 0).opacity(equalizer.isOn ? 1 : 0.4)
+                .overlay(alignment: .top) {
+                    if !equalizer.isOn {
+                        Button("Turn On") { equalizer.isOn = true }
+                            .font(.headline).buttonStyle(.glass).controlSize(.large).frame(height: height)
+                            .transition(.opacity)
+                    }
+                }
             }
             .padding(.vertical, 12)
             .animation(.smooth(duration: 0.3), value: equalizer.isOn)
         }
-        .scrollDismissesKeyboard(.interactively).steadyBottom()
+        .steadyBottom()
         .navigationTitle("Equalizer").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -57,15 +65,13 @@ private struct SelectedBand: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        let equalizer = store.player.equalizer
+        let equalizer = store.player.equalizer, layout = equalizer.layout
         // Holds its place, so the card has something to fade in and out of.
         ZStack {
-            if let slot = equalizer.layout.selected {
-                let number = (equalizer.layout.slots.firstIndex(of: slot) ?? 0) + 1
-                BandCard(band: equalizer.binding(for: slot), number: number) {
-                    withAnimation(.snappy) { equalizer.removeBand(slot.id) }
-                }
-                .frame(maxWidth: 640).padding(.horizontal, 16)
+            if let slot = layout.selected {
+                let number = (layout.slots.firstIndex(of: slot) ?? 0) + 1
+                BandCard(equalizer: equalizer, slot: slot, number: number, canRemove: layout.canRemove)
+                    .frame(maxWidth: 640).padding(.horizontal, 16)
             }
         }
     }
@@ -101,9 +107,19 @@ private struct PresetChips: View {
                     NavigationLink {
                         EqualizerPresetsView()
                     } label: {
-                        chip { Image(systemName: "headphones") }
+                        chip { Label("Headphones", systemImage: "headphones") }
                     }
                     .accessibilityLabel("Headphones and Presets").id(Self.start)
+                    // Bands of the user's own that aren't a preset yet.
+                    if equalizer.canSave || equalizer.custom != nil {
+                        Button {
+                            withAnimation(.smooth(duration: 0.45)) { equalizer.useCustom() }
+                        } label: {
+                            chip(isUsed: equalizer.canSave && equalizer.isOn) { Text("Custom") }
+                        }
+                        .accessibilityLabel("Custom").accessibilityAddTraits(equalizer.canSave ? .isSelected : [])
+                        .transition(.scale(0.8).combined(with: .opacity))
+                    }
                     if equalizer.canSave {
                         Button(action: save) { chip { Label("Save", systemImage: "plus") } }
                             .accessibilityLabel("Save as Preset").transition(.scale(0.8).combined(with: .opacity))
@@ -153,153 +169,239 @@ private struct BandPicker: View {
         let equalizer = store.player.equalizer, layout = equalizer.layout
         HStack(spacing: 0) {
             ForEach(Array(layout.slots.enumerated()), id: \.element.id) { index, slot in
-                let isSelected = slot.id == layout.selection
-                button("Band \(index + 1)") {
-                    equalizer.select(slot.id)
-                } label: {
-                    Text("\(index + 1)").monospacedDigit().foregroundStyle(isSelected ? .black : theme.secondary)
-                        .frame(width: 30, height: 30)
-                        .background(
-                            EqualizerColors.color(for: slot.band.frequency).opacity(isSelected ? 1 : 0), in: .circle)
-                }
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                BandButton(
+                    equalizer: equalizer, id: slot.id, number: index + 1, frequency: slot.band.frequency,
+                    isSelected: slot.id == layout.selection)
             }
             if !layout.isFull {
-                button("Add Band") {
+                Button {
                     withAnimation(.snappy) { equalizer.addBand() }
                 } label: {
                     Image(systemName: "plus").foregroundStyle(theme.accent).frame(width: 30, height: 30)
-                        .background(theme.elevated, in: .circle)
+                        .background(theme.elevated, in: .circle).bandTarget()
                 }
+                .accessibilityLabel("Add Band")
             }
         }
-        .font(.footnote.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.large)
+        .buttonStyle(.plain).font(.footnote.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.large)
         .animation(.snappy(duration: 0.25), value: layout.selection)
         .sensoryFeedback(.selection, trigger: layout.selection)
     }
+}
 
-    private func button(_ title: String, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View
-    {
-        Button(action: action) { label().frame(maxWidth: 52).frame(height: 40).contentShape(.rect) }
-            .buttonStyle(.plain).accessibilityLabel(title)
+/// Takes plain values, as do the views below, so that SwiftUI can leave out those a change has nothing to do with.
+private struct BandButton: View {
+    @Environment(\.appTheme) private var theme
+    let equalizer: EqualizerStore
+    let id: Int
+    let number: Int
+    let frequency: Double
+    let isSelected: Bool
+
+    var body: some View {
+        Button {
+            equalizer.select(id)
+        } label: {
+            Text("\(number)").monospacedDigit().foregroundStyle(isSelected ? .black : theme.secondary)
+                .frame(width: 30, height: 30)
+                .background(EqualizerColors.color(for: frequency).opacity(isSelected ? 1 : 0), in: .circle)
+                .bandTarget()
+        }
+        .accessibilityLabel("Band \(number)").accessibilityAddTraits(isSelected ? .isSelected : [])
     }
+}
+
+extension View {
+    /// Makes a small circle easy to hit.
+    fileprivate func bandTarget() -> some View { frame(maxWidth: 52).frame(height: 40).contentShape(.rect) }
 }
 
 /// Exact settings for one band, in its colour.
 private struct BandCard: View {
     @Environment(\.appTheme) private var theme
-    @Binding var band: EqualizerBand
+    let equalizer: EqualizerStore
+    let slot: EqualizerLayout.Slot
     let number: Int
-    let remove: () -> Void
+    let canRemove: Bool
 
     var body: some View {
+        let id = slot.id, band = slot.band, shade = EqualizerColors.shade(for: band.frequency)
         VStack(spacing: 18) {
-            HStack {
-                Text(band.kind.title).font(.headline).contentTransition(.opacity)
-                Spacer()
-                Button("Remove Band", systemImage: "trash", action: remove).labelStyle(.iconOnly)
-                    .font(.subheadline).foregroundStyle(theme.secondary).frame(width: 44, height: 28)
-                    .contentShape(.rect).buttonStyle(.plain).padding(.trailing, -12)
-            }
-            BandKindPicker(kind: $band.kind)
+            BandTitle(equalizer: equalizer, id: id, kind: band.kind, shade: shade, canRemove: canRemove)
             BandValue(
-                title: "Frequency", unit: "Hz", value: $band.frequency, range: EqualizerBand.frequencies,
-                logarithmic: true, places: 0)
+                equalizer: equalizer, id: id, key: \.frequency, value: band.frequency, shade: shade,
+                title: "Frequency", unit: "Hz", range: EqualizerBand.frequencies, logarithmic: true, places: 0)
             if band.kind.hasGain {
                 BandValue(
-                    title: "Gain", unit: "dB", value: $band.gain, range: EqualizerBand.gains,
-                    sliding: -12...12,
-                    neutral: 0)
+                    equalizer: equalizer, id: id, key: \.gain, value: band.gain, shade: shade,
+                    title: "Gain", unit: "dB", range: -12...12, neutral: 0)
             }
             BandValue(
-                title: "Q", unit: "", value: $band.q, range: EqualizerBand.qs, logarithmic: true, places: 2,
-                ends: ("Wide", "Narrow"))
+                equalizer: equalizer, id: id, key: \.q, value: band.q, shade: shade,
+                title: "Width", unit: "Q", range: EqualizerBand.qs, logarithmic: true, places: 2,
+                low: "Wide", high: "Narrow")
         }
         .padding(18).background(theme.surface, in: .rect(cornerRadius: 26))
-        .tint(EqualizerColors.color(for: band.frequency))
         .accessibilityElement(children: .contain).accessibilityLabel("Band \(number)")
     }
 }
 
-/// The kinds of band, each drawn as the curve it makes.
-private struct BandKindPicker: View {
+/// Names the band's shape, in a menu of them all.
+private struct BandTitle: View {
     @Environment(\.appTheme) private var theme
-    @Binding var kind: EqualizerBand.Kind
+    let equalizer: EqualizerStore
+    let id: Int
+    let kind: EqualizerBand.Kind
+    let shade: Int
+    let canRemove: Bool
+
+    /// Each shape, drawn as the curve it makes.
+    private static let icons = Dictionary(
+        uniqueKeysWithValues: EqualizerBand.Kind.allCases.map { kind in
+            let band = EqualizerBand(kind, frequency: 632, gain: 12, q: kind == .bell ? 1.2 : 0.7)
+            let curve = ResponseCurve(bands: [band], limit: 15, reach: -0.24, steps: 40)
+            let area = CGRect(x: 0, y: 0, width: 30, height: 22)
+            // Raises from zero sit in the upper half and cuts in the lower one, so each is moved to the middle.
+            let rise = kind.hasGain ? area.height * 0.2 : area.height * -0.2
+            let image = UIGraphicsImageRenderer(size: area.size).image { _ in
+                let line = UIBezierPath(
+                    cgPath: curve.path(in: area.insetBy(dx: 1, dy: 0).offsetBy(dx: 0, dy: rise)).cgPath)
+                line.lineWidth = 2
+                line.lineCapStyle = .round
+                line.lineJoinStyle = .round
+                line.stroke()
+            }
+            return (kind, Image(uiImage: image.withRenderingMode(.alwaysTemplate)))
+        })
 
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(EqualizerBand.Kind.allCases, id: \.self) { choice in
-                let isSelected = choice == kind
-                Button {
-                    withAnimation(.snappy) { kind = choice }
-                } label: {
-                    ResponseCurve(
-                        bands: [EqualizerBand(choice, frequency: 632, gain: 12, q: choice == .bell ? 1.2 : 0.7)],
-                        limit: 15, reach: -0.24, steps: 40
-                    )
-                    .stroke(
-                        isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(theme.secondary),
-                        style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
-                    )
-                    .frame(width: 36, height: 28).clipped()
-                    .frame(maxWidth: .infinity).frame(height: 42)
-                    .background {
-                        RoundedRectangle(cornerRadius: 13).fill(.tint).opacity(isSelected ? 0.18 : 0)
+        HStack {
+            Menu {
+                // Not a picker, which leaves out the hints.
+                ForEach(EqualizerBand.Kind.allCases, id: \.self) { choice in
+                    Toggle(
+                        isOn: Binding {
+                            choice == kind
+                        } set: { _ in
+                            withAnimation(.snappy) { equalizer.change(id) { $0.kind = choice } }
+                        }
+                    ) {
+                        Text(choice.title)
+                        Text(choice.hint)
+                        Self.icons[choice]
                     }
-                    .contentShape(.rect)
                 }
-                .buttonStyle(.plain).accessibilityLabel(choice.title)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            } label: {
+                HStack(spacing: 8) {
+                    Self.icons[kind]?.foregroundStyle(EqualizerColors.color(shade: shade))
+                    Text(kind.title).font(.headline)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.secondary)
+                }
+                .frame(minHeight: 36).contentShape(.rect)
             }
+            .buttonStyle(.plain).accessibilityLabel("Shape").accessibilityValue(kind.title)
+            Spacer()
+            Button("Remove Band", systemImage: "trash") { withAnimation(.snappy) { equalizer.removeBand(id) } }
+                .labelStyle(.iconOnly).font(.subheadline).foregroundStyle(theme.secondary)
+                .frame(width: 44, height: 36).contentShape(.rect).buttonStyle(.plain).padding(.trailing, -12)
+                .disabled(!canRemove).opacity(canRemove ? 1 : 0.35)
         }
         .sensoryFeedback(.selection, trigger: kind)
     }
 }
 
-/// A number to type, with a slider below it.
+/// A slider, with its number above it.
 private struct BandValue: View {
     @Environment(\.appTheme) private var theme
+    let equalizer: EqualizerStore
+    let id: Int
+    let key: WritableKeyPath<EqualizerBand, Double>
+    let value: Double
+    let shade: Int
     let title: String
     let unit: String
-    @Binding var value: Double
     let range: ClosedRange<Double>
-    /// The part of `range` the slider covers.
-    var sliding: ClosedRange<Double>?
     /// Spaces the slider evenly in pitch instead of in hertz.
     var logarithmic = false
     var places = 1
     /// Where the slider's fill starts, if not at its left end.
     var neutral: Double?
     /// What the slider's ends mean.
-    var ends: (String, String)?
+    var low = ""
+    var high = ""
 
     var body: some View {
-        let sliding = sliding ?? range
-        let ends = logarithmic ? log(sliding.lowerBound)...log(sliding.upperBound) : sliding
+        let ends = logarithmic ? log(range.lowerBound)...log(range.upperBound) : range
+        let number = value.formatted(.number.precision(.fractionLength(0...places)))
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
                 Text(title).foregroundStyle(theme.secondary)
                 Spacer()
-                TextField(title, value: $value, format: .number.precision(.fractionLength(0...places)))
-                    .multilineTextAlignment(.trailing).keyboardType(.numbersAndPunctuation).submitLabel(.done)
-                    .fontWeight(.semibold).monospacedDigit().frame(maxWidth: 120)
-                if !unit.isEmpty { Text(unit).foregroundStyle(theme.secondary) }
+                Text(number).fontWeight(.semibold).monospacedDigit()
+                Text(unit).foregroundStyle(theme.secondary)
             }
             .font(.subheadline)
-            Slider(
-                value: Binding {
-                    min(max(logarithmic ? log(value) : value, ends.lowerBound), ends.upperBound)
-                } set: {
-                    value = logarithmic ? exp($0).rounded(toDigits: 3) : $0.rounded(toPlaces: places)
-                }, in: ends, neutralValue: neutral
-            ) {
-                Text(title)
-            } minimumValueLabel: {
-                Text(self.ends?.0 ?? "").font(.caption).foregroundStyle(.secondary)
-            } maximumValueLabel: {
-                Text(self.ends?.1 ?? "").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                if !low.isEmpty { Text(low).font(.caption).foregroundStyle(theme.secondary) }
+                BandSlider(
+                    value: min(max(logarithmic ? log(value) : value, ends.lowerBound), ends.upperBound), range: ends,
+                    neutral: neutral, shade: shade, label: title,
+                    spokenValue: "\(number) \(unit)"
+                ) { new in
+                    equalizer.change(id) {
+                        $0[keyPath: key] = logarithmic ? exp(new).rounded(toDigits: 3) : new.rounded(toPlaces: places)
+                    }
+                }
+                if !high.isEmpty { Text(high).font(.caption).foregroundStyle(theme.secondary) }
             }
-            .accessibilityValue("\(value.formatted(.number.precision(.fractionLength(0...places)))) \(unit)")
         }
+    }
+}
+
+/// The system's slider without SwiftUI's wrapping, which lays all of it out again at every step.
+private struct BandSlider: UIViewRepresentable {
+    let value: Double
+    let range: ClosedRange<Double>
+    let neutral: Double?
+    let shade: Int
+    let label: String
+    let spokenValue: String
+    let onChange: (Double) -> Void
+
+    @MainActor final class Coordinator {
+        var onChange: (Double) -> Void = { _ in }
+        var shade: Int?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UISlider {
+        let coordinator = context.coordinator
+        let slider = UISlider(
+            frame: .zero,
+            primaryAction: UIAction { [weak coordinator] action in
+                if let slider = action.sender as? UISlider { coordinator?.onChange(Double(slider.value)) }
+            })
+        slider.minimumValue = Float(range.lowerBound)
+        slider.maximumValue = Float(range.upperBound)
+        if let neutral {
+            slider.trackConfiguration = UISlider.TrackConfiguration(
+                allowsTickValuesOnly: false,
+                neutralValue: Float((neutral - range.lowerBound) / (range.upperBound - range.lowerBound)), ticks: [])
+        }
+        slider.accessibilityLabel = label
+        slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return slider
+    }
+
+    func updateUIView(_ slider: UISlider, context: Context) {
+        context.coordinator.onChange = onChange
+        if !slider.isTracking, slider.value != Float(value) { slider.value = Float(value) }
+        if context.coordinator.shade != shade {
+            context.coordinator.shade = shade
+            slider.tintColor = UIColor(EqualizerColors.color(shade: shade))
+        }
+        slider.accessibilityValue = spokenValue
     }
 }

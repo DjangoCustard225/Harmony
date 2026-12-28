@@ -11,15 +11,17 @@ final class EqualizerLayoutTests: XCTestCase {
         XCTAssertEqual(layout.selection, others.first?.id)
     }
 
-    func testEveryBandCanBeRemoved() {
+    func testTheLastBandStays() {
         var layout = EqualizerLayout(EqualizerPreset.flat.bands)
         let ids = layout.slots.map(\.id)
         for id in ids + ids { layout.remove(id) }
-        XCTAssertTrue(layout.bands.isEmpty)
-        XCTAssertNil(layout.selection)
+        XCTAssertEqual(layout.slots.map(\.id), [ids[4]])
+        XCTAssertEqual(layout.selection, ids[4])
+        XCTAssertFalse(layout.canRemove)
         layout.add()
-        XCTAssertEqual(layout.selection, layout.slots.first?.id)
-        XCTAssertFalse(ids.contains(layout.slots[0].id), "a new band must not answer to a removed one's number")
+        XCTAssertTrue(layout.canRemove)
+        XCTAssertEqual(layout.selection, layout.slots[1].id)
+        XCTAssertFalse(ids.contains(layout.slots[1].id), "a new band must not answer to a removed one's number")
     }
 
     func testRemovingTheLastPicksTheOneBefore() {

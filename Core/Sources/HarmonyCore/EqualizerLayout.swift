@@ -20,6 +20,8 @@ public struct EqualizerLayout: Equatable, Sendable {
 
     public var bands: [EqualizerBand] { slots.map(\.band) }
     public var isFull: Bool { slots.count >= Equalizer.maximumBands }
+    /// The last band stays, since an equalizer without any does nothing.
+    public var canRemove: Bool { slots.count > 1 }
     public var selected: Slot? { slots.first { $0.id == selection } }
     /// The band's settings, or nil once it's gone.
     public subscript(id: Int) -> EqualizerBand? { slots.first { $0.id == id }?.band }
@@ -39,7 +41,7 @@ public struct EqualizerLayout: Equatable, Sendable {
 
     /// If the band was picked, the next one is picked instead, or the last.
     public mutating func remove(_ id: Int) {
-        guard let index = slots.firstIndex(where: { $0.id == id }) else { return }
+        guard canRemove, let index = slots.firstIndex(where: { $0.id == id }) else { return }
         slots.remove(at: index)
         if selection == id { selection = (index < slots.count ? slots[index] : slots.last)?.id }
     }

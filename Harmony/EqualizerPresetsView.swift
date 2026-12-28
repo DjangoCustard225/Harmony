@@ -64,7 +64,7 @@ struct EqualizerPresetsView: View {
             HStack(spacing: 14) {
                 ResponseCurve(bands: preset.bands, limit: 10, steps: 60)
                     .stroke(
-                        EqualizerColors.gradient(), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                        EqualizerColors.gradient, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
                     )
                     .frame(width: 44, height: 24).accessibilityHidden(true)
                 Text(preset.name)

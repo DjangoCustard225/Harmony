@@ -12,6 +12,7 @@ final class EqualizerStore {
         var isOn = false
         var bands = EqualizerPreset.flat.bands
         var presets: [EqualizerPreset] = []
+        var custom: [EqualizerBand]?
     }
 
     private static let key = "equalizer"
@@ -23,6 +24,8 @@ final class EqualizerStore {
     private(set) var preset: EqualizerPreset?
     /// Whether the bands are worth keeping as a preset.
     private(set) var canSave = false
+    /// Bands that were never saved, kept so that trying a preset doesn't lose them.
+    private(set) var custom: [EqualizerBand]?
     @ObservationIgnored let unit = EqualizerUnit()
     @ObservationIgnored private var saving: Task<Void, Never>?
 
@@ -32,6 +35,7 @@ final class EqualizerStore {
         isOn = saved.isOn
         layout = EqualizerLayout(saved.bands)
         presets = saved.presets
+        custom = saved.custom
         match()
         apply()
     }
@@ -41,20 +45,20 @@ final class EqualizerStore {
     func select(_ id: Int) { if id != layout.selection { layout.select(id) } }
     func addBand() { layout.add() }
     func removeBand(_ id: Int) { layout.remove(id) }
-    func change(_ id: Int, _ edit: (inout EqualizerBand) -> Void) { layout.change(id, edit) }
-
-    /// For controls that change a band. They can outlast it by a moment, and then change nothing.
-    func binding(for slot: EqualizerLayout.Slot) -> Binding<EqualizerBand> {
-        Binding {
-            self.layout[slot.id] ?? slot.band
-        } set: { band in
-            if self.layout[slot.id] != band { self.layout.change(slot.id) { $0 = band } }
-        }
+    /// Does nothing once the band is gone: controls can outlast it by a moment.
+    func change(_ id: Int, _ edit: (inout EqualizerBand) -> Void) {
+        var changed = layout
+        changed.change(id, edit)
+        if changed != layout { layout = changed }
     }
 
     /// Plays with a preset, turning the equalizer on.
-    func use(_ preset: EqualizerPreset) {
-        layout.replace(with: preset.bands)
+    func use(_ preset: EqualizerPreset) { use(preset.bands) }
+    func useCustom() { if let custom, !canSave { use(custom) } else { isOn = true } }
+
+    private func use(_ bands: [EqualizerBand]) {
+        if canSave { custom = self.bands }
+        layout.replace(with: bands)
         isOn = true
     }
 
@@ -75,6 +79,8 @@ final class EqualizerStore {
         let bands = bands, match = (presets + EqualizerPreset.builtIn).first { $0.bands == bands }
         if match != preset { preset = match }
         if canSave != (match == nil && !bands.isEmpty) { canSave.toggle() }
+        // Saved by now.
+        if custom != nil, custom == match?.bands { custom = nil }
     }
 
     private func changed() {
@@ -90,7 +96,7 @@ final class EqualizerStore {
         saving?.cancel()
         saving = Task {
             guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
-            let saved = Saved(isOn: isOn, bands: bands, presets: presets)
+            let saved = Saved(isOn: isOn, bands: bands, presets: presets, custom: custom)
             UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: Self.key)
         }
     }
@@ -102,6 +108,8 @@ final class EqualizerUnit: @unchecked Sendable {
     private struct State {
         var bands: [EqualizerBand] = []
         var rate = 48_000.0
+        /// Counts the changes, so a setting worked out for an older one is left out.
+        var version = 0
         var setting = EqualizerFilter.Setting.off
         /// Whether the audio thread has yet to pick up `setting`.
         var changed = false
@@ -122,10 +130,17 @@ final class EqualizerUnit: @unchecked Sendable {
         }
     }
 
+    /// Works out the filters without holding the lock, so the audio thread can always get at them.
     private func update(_ change: @Sendable (inout State) -> Void) {
-        state.withLock {
+        let (bands, rate, version) = state.withLock {
             change(&$0)
-            $0.setting = $0.bands.isEmpty ? .off : EqualizerFilter.Setting($0.bands, rate: $0.rate)
+            $0.version += 1
+            return ($0.bands, $0.rate, $0.version)
+        }
+        let setting = bands.isEmpty ? .off : EqualizerFilter.Setting(bands, rate: rate)
+        state.withLock {
+            guard $0.version == version else { return }
+            $0.setting = setting
             $0.changed = true
         }
     }

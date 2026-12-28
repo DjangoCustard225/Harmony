@@ -163,7 +163,7 @@ public struct BiquadCoefficients: Equatable, Sendable {
     /// The change in decibels at `frequency`.
     public func decibels(at frequency: Double, rate: Double) -> Double {
         let turn = 2 * Double.pi * min(frequency, rate / 2) / rate
-        let c1 = cos(turn), s1 = sin(turn), c2 = cos(2 * turn), s2 = sin(2 * turn)
+        let c1 = cos(turn), s1 = sin(turn), c2 = 2 * c1 * c1 - 1, s2 = 2 * s1 * c1
         func power(_ x0: Double, _ x1: Double, _ x2: Double) -> Double {
             let real = x0 + x1 * c1 + x2 * c2, imaginary = x1 * s1 + x2 * s2
             return real * real + imaginary * imaginary

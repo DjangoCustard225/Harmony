@@ -3,105 +3,167 @@ import SwiftUI
 
 /// The curve the bands add up to, with a handle for each: sideways for its pitch, up and down for its gain.
 /// The playing music's spectrum moves behind it.
+///
+/// A drag changes a band with every frame, so each part is a view of its own that takes plain values: those whose
+/// values stay the same aren't touched.
 struct EqualizerGraph: View {
     @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
-    /// The gain at the top while a handle is dragged, so the graph doesn't change scale under the finger.
-    @State private var heldLimit: Double?
-    /// The dragged handle, and how far from its middle the finger took hold of it.
-    @State private var drag: (band: Int, offset: CGSize)?
-    private static let corner: CGFloat = 26
-
-    private var equalizer: EqualizerStore { store.player.equalizer }
-    private var bands: [EqualizerBand] { equalizer.bands }
-    private var limit: Double { heldLimit ?? (bands.contains { $0.kind.hasGain && abs($0.gain) > 12 } ? 24 : 12) }
+    @State private var grip: Grip?
+    fileprivate static let corner: CGFloat = 26
 
     var body: some View {
-        let layout = equalizer.layout
+        let equalizer = store.player.equalizer, layout = equalizer.layout, bands = layout.bands
+        let limit = grip?.limit ?? (bands.contains { $0.kind.hasGain && abs($0.gain) > 12 } ? 24 : 12)
+        let dragged = grip.flatMap { layout[$0.band] }
         VStack(spacing: 0) {
             GeometryReader { proxy in
                 let scale = GraphScale(size: proxy.size, limit: limit)
                 ZStack(alignment: .topLeading) {
-                    ZStack {
-                        EqualizerSpectrum()
-                        curve(scale)
-                    }
-                    .clipShape(.rect(topLeadingRadius: Self.corner, topTrailingRadius: Self.corner))
-                    gains(scale)
+                    EqualizerSpectrum()
+                    EqualizerCurve(bands: bands, scale: scale).equatable()
+                    // On the side the finger isn't.
+                    GainLabels(scale: scale, isRight: (dragged?.frequency ?? 0) > 632, isShown: grip != nil)
                     // Each draws the band it's given, never one looked up by its place, which may be gone by then.
                     ForEach(Array(layout.slots.enumerated()), id: \.element.id) { index, slot in
-                        handle(slot, number: index + 1, isSelected: slot.id == layout.selection, on: scale)
-                            .position(scale.point(of: slot.band)).zIndex(slot.id == layout.selection ? 1 : 0)
-                            .transition(.opacity)
+                        BandHandle(
+                            equalizer: equalizer, slot: slot, number: index + 1,
+                            isSelected: slot.id == layout.selection, scale: scale, grip: $grip
+                        )
+                        .zIndex(slot.id == layout.selection ? 1 : 0).transition(.opacity)
                     }
                     ZStack {
-                        if let dragged { readout(dragged, on: scale) }
+                        if let dragged { BandReadout(band: dragged, scale: scale) }
                     }
-                    .animation(.easeOut(duration: 0.15), value: drag == nil).zIndex(2)
+                    .animation(.easeOut(duration: 0.15), value: grip == nil).zIndex(2)
                 }
                 .coordinateSpace(.named("graph"))
             }
-            pitches.padding(.top, 4).padding(.bottom, 12)
+            PitchLabels().padding(.top, 4).padding(.bottom, 12)
         }
         .background {
             RoundedRectangle(cornerRadius: Self.corner).fill(theme.surface)
                 .strokeBorder(theme.accent.opacity(0.16), lineWidth: 1)
         }
         // A band can be removed while a finger is still on it.
-        .onChange(of: drag != nil && dragged == nil) { _, isGone in if isGone { letGo() } }
-        .sensoryFeedback(.selection, trigger: drag?.band) { _, new in new != nil }
+        .onChange(of: grip != nil && dragged == nil) { _, isGone in
+            if isGone { withAnimation(.snappy) { grip = nil } }
+        }
+        .sensoryFeedback(.selection, trigger: grip?.band) { _, new in new != nil }
         // Crossing zero can be felt, so it's easy to find without looking.
         .sensoryFeedback(.impact(weight: .light), trigger: dragged.map { $0.kind.hasGain && $0.gain == 0 }) {
             old, new in
             old == false && new == true
         }
     }
+}
 
-    private var dragged: EqualizerBand? { drag.flatMap { equalizer.layout[$0.band] } }
+/// A finger on a handle.
+private struct Grip: Equatable {
+    let band: Int
+    /// Where the finger came down.
+    let start: CGPoint
+    /// The gain at the top of the graph, held so that it doesn't change scale under the finger.
+    let limit: Double
+    /// How far the finger is from the handle's middle, once it has moved enough to mean it.
+    var offset: CGSize?
+}
 
-    private func letGo() {
-        drag = nil
-        withAnimation(.snappy) { heldLimit = nil }
-    }
+private struct EqualizerCurve: View, Equatable {
+    @Environment(\.appTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    let bands: [EqualizerBand]
+    let scale: GraphScale
 
-    private func curve(_ scale: GraphScale) -> some View {
-        let shape = ResponseCurve(bands: bands, limit: limit, reach: scale.reach)
-        let colors = EqualizerColors.gradient(from: scale.share(of: 0), to: scale.share(of: 1))
-        return ZStack {
-            Rectangle().fill(theme.accent.opacity(0.14)).frame(height: 1)
-            shape.filled().fill(colors).opacity(0.4)
-                .mask { LinearGradient(colors: [.black, .clear, .black], startPoint: .top, endPoint: .bottom) }
-            shape.stroke(colors, style: StrokeStyle(lineWidth: 7, lineJoin: .round)).blur(radius: 12)
-                .opacity(colorScheme == .dark ? 0.85 : 0.45)
-            shape.stroke(colors, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-        }
-        // A steep cut fades out at the bottom of the graph.
-        .mask {
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0), .init(color: .black, location: 0.05),
-                    .init(color: .black, location: 0.92), .init(color: .clear, location: 1),
-                ], startPoint: .top, endPoint: .bottom)
-        }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.bands == b.bands && a.scale == b.scale }
+
+    var body: some View {
+        CurveDrawing(
+            curve: ResponseCurve(bands: bands, limit: scale.limit, reach: scale.reach), scale: scale,
+            zero: theme.accent.opacity(0.14), glow: colorScheme == .dark ? 0.85 : 0.45
+        )
+        .clipShape(.rect(topLeadingRadius: EqualizerGraph.corner, topTrailingRadius: EqualizerGraph.corner))
         .allowsHitTesting(false).accessibilityHidden(true)
     }
+}
 
-    /// What the height means, while it matters, on the side the finger isn't.
-    private func gains(_ scale: GraphScale) -> some View {
-        let isRight = (dragged?.frequency ?? 0) > 632
-        return ForEach([limit / 2, -limit / 2], id: \.self) { gain in
+/// Draws the line, its glow and the area under it in one go, which costs far less than a view for each.
+private struct CurveDrawing: View, Animatable {
+    var curve: ResponseCurve
+    let scale: GraphScale
+    let zero: Color
+    let glow: Double
+
+    var animatableData: ResponseCurve.Heights {
+        get { curve.animatableData }
+        set { curve.animatableData = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let area = CGRect(origin: .zero, size: size), line = curve.path(in: area)
+            let colors = GraphicsContext.Shading.linearGradient(
+                Gradient(colors: EqualizerColors.stops), startPoint: CGPoint(x: scale.x(share: 0), y: 0),
+                endPoint: CGPoint(x: scale.x(share: 1), y: 0))
+            func fade(_ stops: [Gradient.Stop], in context: inout GraphicsContext) {
+                context.blendMode = .destinationIn
+                context.fill(
+                    Path(area),
+                    with: .linearGradient(
+                        Gradient(stops: stops), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            }
+            context.fill(Path(CGRect(x: 0, y: size.height / 2 - 0.5, width: size.width, height: 1)), with: .color(zero))
+            context.drawLayer { layer in
+                layer.opacity = 0.4
+                layer.drawLayer { layer in
+                    layer.fill(curve.filled().path(in: area), with: colors)
+                    fade(
+                        [
+                            .init(color: .black, location: 0), .init(color: .clear, location: 0.5),
+                            .init(color: .black, location: 1),
+                        ], in: &layer)
+                }
+            }
+            context.drawLayer { layer in
+                layer.opacity = glow
+                layer.addFilter(.blur(radius: 12))
+                layer.stroke(line, with: colors, style: StrokeStyle(lineWidth: 7, lineJoin: .round))
+            }
+            context.stroke(line, with: colors, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            // A steep cut fades out at the bottom of the graph.
+            fade(
+                [
+                    .init(color: .clear, location: 0), .init(color: .black, location: 0.05),
+                    .init(color: .black, location: 0.92), .init(color: .clear, location: 1),
+                ], in: &context)
+        }
+    }
+}
+
+/// What the height means, while it matters.
+private struct GainLabels: View {
+    @Environment(\.appTheme) private var theme
+    let scale: GraphScale
+    let isRight: Bool
+    let isShown: Bool
+
+    var body: some View {
+        ForEach([scale.limit / 2, -scale.limit / 2], id: \.self) { gain in
             Text("\(gain > 0 ? "+" : "−")\(Int(abs(gain))) dB").font(.system(size: 10, weight: .medium))
                 .foregroundStyle(theme.secondary)
                 .position(x: isRight ? 32 : scale.size.width - 32, y: scale.y(gain))
         }
-        .opacity(drag == nil ? 0 : 1).animation(.easeOut(duration: 0.15), value: drag == nil)
+        .opacity(isShown ? 1 : 0).animation(.easeOut(duration: 0.15), value: isShown)
         .allowsHitTesting(false).accessibilityHidden(true)
     }
+}
 
-    private var pitches: some View {
+private struct PitchLabels: View {
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
         GeometryReader { proxy in
-            let scale = GraphScale(size: proxy.size, limit: limit)
+            let scale = GraphScale(size: proxy.size, limit: 12)
             ForEach([20.0, 100, 1000, 10_000], id: \.self) { frequency in
                 Text(frequency.hertz).font(.system(size: 11, weight: .medium)).foregroundStyle(theme.secondary)
                     .fixedSize().position(x: max(scale.x(frequency), 30), y: proxy.size.height / 2)
@@ -109,26 +171,48 @@ struct EqualizerGraph: View {
         }
         .frame(height: 14).accessibilityHidden(true)
     }
+}
 
-    private func readout(_ band: EqualizerBand, on scale: GraphScale) -> some View {
+private struct BandReadout: View {
+    @Environment(\.appTheme) private var theme
+    let band: EqualizerBand
+    let scale: GraphScale
+
+    var body: some View {
         let point = scale.point(of: band)
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             Text(band.frequency.hertz)
             if band.kind.hasGain { Text(band.gain.decibels).foregroundStyle(theme.secondary) }
         }
         .font(.footnote.weight(.semibold)).monospacedDigit().dynamicTypeSize(...DynamicTypeSize.large).fixedSize()
-        .padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        // Not glass, which would have to be worked out again at every step.
+        .background {
+            Capsule().fill(theme.elevated).strokeBorder(theme.accent.opacity(0.16), lineWidth: 1)
+        }
         // Above the finger, over the presets if need be.
         .position(x: min(max(point.x, 76), max(76, scale.size.width - 76)), y: point.y - 48)
         .transition(.opacity).allowsHitTesting(false).accessibilityHidden(true)
     }
+}
 
-    private func handle(
-        _ slot: EqualizerLayout.Slot, number: Int, isSelected: Bool, on scale: GraphScale
-    ) -> some View {
-        let band = slot.band, isDragged = drag?.band == slot.id
+/// Dragged to change its band, tapped to pick it, and tapped twice to put its gain back to zero.
+private struct BandHandle: View {
+    @Environment(\.appTheme) private var theme
+    let equalizer: EqualizerStore
+    let slot: EqualizerLayout.Slot
+    let number: Int
+    let isSelected: Bool
+    let scale: GraphScale
+    @Binding var grip: Grip?
+    @State private var lastTap = Date.distantPast
+    /// How far a finger moves before the band follows, so that a tap doesn't nudge it.
+    private static let slack: CGFloat = 4
+
+    var body: some View {
+        let band = slot.band, isDragged = grip?.band == slot.id
         let color = EqualizerColors.color(for: band.frequency)
-        return ZStack {
+        ZStack {
             Circle().fill(color).frame(width: 14, height: 14)
                 .overlay { Circle().strokeBorder(theme.background, lineWidth: 2).padding(-2) }
                 .opacity(isSelected ? 0 : 1)
@@ -143,26 +227,7 @@ struct EqualizerGraph: View {
         }
         .animation(.snappy(duration: 0.25), value: isSelected).animation(.snappy(duration: 0.2), value: isDragged)
         .frame(width: 44, height: 44).contentShape(.circle)
-        .gesture(
-            HandleDrag { phase, point in
-                switch phase {
-                case .began:
-                    guard equalizer.layout[slot.id] != nil else { return }
-                    let middle = scale.point(of: band)
-                    drag = (slot.id, CGSize(width: point.x - middle.x, height: point.y - middle.y))
-                    heldLimit = limit
-                    equalizer.select(slot.id)
-                case .changed:
-                    guard let drag, drag.band == slot.id else { return }
-                    move(
-                        slot.id, to: CGPoint(x: point.x - drag.offset.width, y: point.y - drag.offset.height), on: scale
-                    )
-                default:
-                    // Another handle may have been taken hold of since.
-                    if drag?.band == slot.id { letGo() }
-                }
-            }
-        )
+        .gesture(HandleDrag(onChange: follow))
         .accessibilityElement()
         .accessibilityLabel("Band \(number), \(band.kind.title), \(band.frequency.hertz)")
         .accessibilityValue(band.kind.hasGain ? band.gain.decibels : "")
@@ -172,24 +237,52 @@ struct EqualizerGraph: View {
             equalizer.select(slot.id)
             equalizer.change(slot.id) { $0.gain += direction == .increment ? 0.5 : -0.5 }
         }
+        .position(scale.point(of: band))
     }
 
-    private func move(_ id: Int, to point: CGPoint, on scale: GraphScale) {
-        guard let old = equalizer.layout[id] else { return }
-        var band = old
-        band.frequency = scale.frequency(at: point.x).rounded(toDigits: 3)
-        if band.kind.hasGain {
+    private func follow(_ phase: UIGestureRecognizer.State, _ point: CGPoint) {
+        switch phase {
+        case .began:
+            guard equalizer.layout[slot.id] != nil else { return }
+            grip = Grip(band: slot.id, start: point, limit: scale.limit)
+            equalizer.select(slot.id)
+        case .changed:
+            // Another handle may have been taken hold of since.
+            guard let grip, grip.band == slot.id else { return }
+            if let offset = grip.offset {
+                move(to: CGPoint(x: point.x - offset.width, y: point.y - offset.height))
+            } else if hypot(point.x - grip.start.x, point.y - grip.start.y) > Self.slack {
+                let middle = scale.point(of: slot.band)
+                self.grip?.offset = CGSize(width: point.x - middle.x, height: point.y - middle.y)
+            }
+        default:
+            guard let grip, grip.band == slot.id else { return }
+            withAnimation(.snappy) { self.grip = nil }
+            if phase == .ended, grip.offset == nil { tap() }
+        }
+    }
+
+    private func tap() {
+        let isSecond = lastTap.timeIntervalSinceNow > -0.35
+        lastTap = isSecond ? .distantPast : .now
+        if isSecond, slot.band.kind.hasGain { withAnimation(.snappy) { equalizer.change(slot.id) { $0.gain = 0 } } }
+    }
+
+    private func move(to point: CGPoint) {
+        equalizer.change(slot.id) { band in
+            band.frequency = scale.frequency(at: point.x).rounded(toDigits: 3)
+            guard band.kind.hasGain else { return }
             let gain = scale.gain(at: point.y)
             // Zero is easy to find again.
-            band.gain = abs(gain) < limit / 40 ? 0 : min(max(gain, -limit), limit).rounded(toPlaces: 1)
+            band.gain =
+                abs(gain) < scale.limit / 40 ? 0 : min(max(gain, -scale.limit), scale.limit).rounded(toPlaces: 1)
         }
-        if band != old { equalizer.change(id) { $0 = band } }
     }
 }
 
 /// Where pitches and gains are on the graph. The curve runs from edge to edge of the screen, while the handles
 /// stay far enough inside to be dragged.
-private struct GraphScale {
+private struct GraphScale: Equatable {
     static let inset: CGFloat = 26
     let size: CGSize
     let limit: Double
@@ -198,7 +291,9 @@ private struct GraphScale {
     /// How far the curve goes past the handles' range on either side, as a share of it.
     var reach: Double { Self.inset / width }
 
-    func x(_ frequency: Double) -> CGFloat { Self.inset + EqualizerColors.share(of: frequency) * width }
+    func x(_ frequency: Double) -> CGFloat { x(share: EqualizerColors.share(of: frequency)) }
+    /// Where a share of the pitches is.
+    func x(share: Double) -> CGFloat { Self.inset + share * width }
     func y(_ gain: Double) -> CGFloat { (0.5 - gain / limit / 2) * size.height }
     func point(of band: EqualizerBand) -> CGPoint {
         CGPoint(x: x(band.frequency), y: y(band.kind.hasGain ? band.gain : 0))
@@ -207,13 +302,11 @@ private struct GraphScale {
         EqualizerColors.frequency(at: min(max((x - Self.inset) / width, 0), 1))
     }
     func gain(at y: CGFloat) -> Double { (0.5 - y / max(size.height, 1)) * 2 * limit }
-    /// Where a share of the pitches is across the whole graph.
-    func share(of pitch: Double) -> Double { (Self.inset + pitch * width) / max(size.width, 1) }
 }
 
 /// Colours for pitches, from warm bass to cool treble.
 enum EqualizerColors {
-    private static let stops = [
+    static let stops = [
         Color(red: 1, green: 0.33, blue: 0.42), Color(red: 0.76, green: 0.36, blue: 1),
         Color(red: 0.27, green: 0.52, blue: 1), Color(red: 0.1, green: 0.8, blue: 0.9),
     ]
@@ -225,13 +318,14 @@ enum EqualizerColors {
     static func frequency(at share: Double) -> Double { exp(low + share * (high - low)) }
 
     static func color(for frequency: Double) -> Color { color(at: share(of: frequency)) }
+    /// The nearest of 32 colours, for controls that are costly to colour again and don't need the exact one.
+    static func shade(for frequency: Double) -> Int { Int((share(of: frequency) * 32).rounded()) }
+    static func color(shade: Int) -> Color { color(at: Double(shade) / 32) }
     static func color(at share: Double) -> Color {
         let place = min(max(share, 0), 1) * Double(stops.count - 1), index = min(Int(place), stops.count - 2)
         return stops[index].mix(with: stops[index + 1], by: place - Double(index))
     }
-    static func gradient(from start: Double = 0, to end: Double = 1) -> LinearGradient {
-        LinearGradient(colors: stops, startPoint: UnitPoint(x: start, y: 0.5), endPoint: UnitPoint(x: end, y: 0.5))
-    }
+    static let gradient = LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing)
 }
 
 /// The line for a set of bands. It glides from one set to the next.
@@ -298,16 +392,29 @@ struct ResponseCurve: Shape {
     }
 }
 
-/// The playing music's spectrum as faint bars that rise from the bottom of the graph, after the equalizer.
+/// The playing music's spectrum as faint bars that rise from the bottom of the graph, after the equalizer. They
+/// rest while it's off.
 private struct EqualizerSpectrum: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appTheme) private var theme
+    @Environment(AppStore.self) private var store
     @Environment(PlaybackInterfaceState.self) private var interface
 
     var body: some View {
         if !reduceMotion {
-            SpectrumBars(meter: interface.levels, moving: interface.isPlaying && !interface.expanded)
-                .mask { LinearGradient(colors: [.black, .black.opacity(0.25)], startPoint: .top, endPoint: .bottom) }
-                .opacity(0.45).allowsHitTesting(false).accessibilityHidden(true)
+            SpectrumBars(
+                meter: interface.levels,
+                moving: interface.isPlaying && !interface.expanded && store.player.equalizer.isOn
+            )
+            // Fades the bars by covering them, which is cheaper than masking something that never stands still.
+            .overlay {
+                LinearGradient(
+                    colors: [theme.surface.opacity(0), theme.surface.opacity(0.75)], startPoint: .top,
+                    endPoint: .bottom
+                )
+                .padding(.horizontal, 1)
+            }
+            .allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 }
@@ -333,7 +440,7 @@ private struct SpectrumBars: UIViewRepresentable {
             isUserInteractionEnabled = false
             for (index, bar) in bars.enumerated() {
                 let share = (Double(index) + 0.5) / Double(bars.count)
-                bar.backgroundColor = UIColor(EqualizerColors.color(at: share)).cgColor
+                bar.backgroundColor = UIColor(EqualizerColors.color(at: share).opacity(0.45)).cgColor
                 layer.addSublayer(bar)
             }
         }
@@ -410,6 +517,17 @@ extension EqualizerBand.Kind {
         case .highShelf: "High Shelf"
         case .lowCut: "Low Cut"
         case .highCut: "High Cut"
+        }
+    }
+
+    /// What the shape is for, in a few words.
+    var hint: String {
+        switch self {
+        case .bell: "One part of the sound"
+        case .lowShelf: "Bass"
+        case .highShelf: "Treble"
+        case .lowCut: "Removes lows"
+        case .highCut: "Removes highs"
         }
     }
 }
