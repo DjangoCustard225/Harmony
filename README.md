@@ -22,8 +22,8 @@ Harmony keeps your music on your device. Import audio files, browse your library
 ## Screenshots
 
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/screenshots/harmony-screens-phone.webp">
-  <img src="docs/screenshots/harmony-screens-wide.webp" width="100%" alt="Harmony on iPhone, showing albums, an album, now playing, lyrics, the queue and the equalizer, and on iPad, showing recently added albums and the player with lyrics">
+  <source media="(max-width: 600px)" srcset="docs/screenshots/harmony-phone.webp">
+  <img src="docs/screenshots/harmony-wide.webp" width="100%" alt="Harmony on iPhone, showing albums, an album, now playing, lyrics, the queue and the equalizer, and on iPad, showing recently added albums and the player with lyrics">
 </picture>
 
 ## What you can do

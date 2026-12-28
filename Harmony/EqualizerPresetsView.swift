@@ -60,7 +60,12 @@ struct EqualizerPresetsView: View {
         return Button {
             store.player.equalizer.use(preset)
         } label: {
-            HStack {
+            HStack(spacing: 14) {
+                ResponseCurve(bands: preset.bands, limit: 10, steps: 60)
+                    .stroke(
+                        EqualizerColors.gradient(), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                    )
+                    .frame(width: 44, height: 24).accessibilityHidden(true)
                 Text(preset.name)
                 Spacer()
                 if isUsed { Image(systemName: "checkmark").fontWeight(.semibold) }

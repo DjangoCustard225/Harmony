@@ -72,6 +72,16 @@ public enum Equalizer {
         bands.reduce(0) { $0 + BiquadCoefficients($1, rate: rate).decibels(at: frequency, rate: rate) }
     }
 
+    /// The change in decibels at each of `frequencies`, for drawing a curve.
+    public static func response(
+        of bands: [EqualizerBand], at frequencies: [Double], rate: Double = 48_000
+    ) -> [Double] {
+        let filters = bands.map { BiquadCoefficients($0, rate: rate) }
+        return frequencies.map { frequency in
+            filters.reduce(0) { $0 + $1.decibels(at: frequency, rate: rate) }
+        }
+    }
+
     /// How far to turn the sound down, in decibels, so what the bands raise can't distort. Zero or less.
     public static func headroom(for bands: [EqualizerBand], rate: Double = 48_000) -> Double {
         let filters = bands.map { BiquadCoefficients($0, rate: rate) }

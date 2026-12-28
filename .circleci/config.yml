@@ -1,0 +1,35 @@
+version: 2.1
+
+# Tests, signs and uploads Harmony to TestFlight. It has no push trigger: every upload is started by hand.
+# Needs ASC_KEY_ID, ASC_ISSUER_ID and ASC_PRIVATE_KEY, from an App Store Connect API key, as project variables.
+jobs:
+  testflight:
+    macos:
+      xcode: 27.1.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Prepare a keychain for signing
+          command: |
+            security create-keychain -p "" build.keychain
+            security set-keychain-settings -t 3600 -u build.keychain
+            security unlock-keychain -p "" build.keychain
+            security list-keychains -d user -s build.keychain login.keychain
+            security default-keychain -d user -s build.keychain
+      - run:
+          name: Test, archive and upload
+          no_output_timeout: 20m
+          command: |
+            export KEY_ID="${ASC_KEY_ID:-}" ISSUER_ID="${ASC_ISSUER_ID:-}" APP_STORE_CONNECT_PRIVATE_KEY="${ASC_PRIVATE_KEY:-}"
+            bash Scripts/UploadToTestFlight.sh
+      - store_artifacts:
+          path: build/logs
+
+workflows:
+  testflight:
+    jobs:
+      - testflight:
+          filters:
+            branches:
+              only: main

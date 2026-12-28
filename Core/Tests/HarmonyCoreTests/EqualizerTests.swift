@@ -157,4 +157,14 @@ final class EqualizerTests: XCTestCase {
         XCTAssertEqual(MeasuredHeadphones.matching("sony", in: all).map(\.name), ["Sony WH-1000XM5", "My Sony"])
         XCTAssertEqual(MeasuredHeadphones.matching(" ", in: all).count, 3)
     }
+
+    func testCurveMatchesSingleFrequencies() {
+        let bands = EqualizerPreset.builtIn[3].bands + [EqualizerBand(.highCut, frequency: 15_000)]
+        let frequencies = [20.0, 80, 440, 1000, 9000, 20_000]
+        let curve = Equalizer.response(of: bands, at: frequencies)
+        XCTAssertEqual(curve.count, frequencies.count)
+        for (frequency, gain) in zip(frequencies, curve) {
+            XCTAssertEqual(gain, Equalizer.response(of: bands, at: frequency), accuracy: 1e-9)
+        }
+    }
 }

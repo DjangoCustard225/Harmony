@@ -49,7 +49,7 @@ private struct LevelBars: UIViewRepresentable {
     final class BarsView: UIView {
         private let meter: AudioLevelMeter
         private let bars = (0..<AudioLevelMeter.bands).map { _ in CAGradientLayer() }
-        private var motion = BarMotion()
+        private var motion = BarMotion(count: AudioLevelMeter.bands)
         private var clock: CADisplayLink?
         var barWidth: CGFloat = 2 { didSet { if barWidth != oldValue { setNeedsLayout() } } }
         var gap: CGFloat = 2 { didSet { if gap != oldValue { setNeedsLayout() } } }
@@ -124,9 +124,11 @@ private struct LevelBars: UIViewRepresentable {
 
 /// The bars' shown heights, eased toward the meter's levels each frame: quick to rise with a beat,
 /// slower to fall.
-private struct BarMotion {
-    private(set) var heights = [CGFloat](repeating: 0, count: AudioLevelMeter.bands)
+struct BarMotion {
+    private(set) var heights: [CGFloat]
     private var last: Double?
+    init(count: Int) { heights = [CGFloat](repeating: 0, count: count) }
+
     var isResting: Bool { heights.allSatisfy { $0 < 0.005 } }
 
     mutating func step(toward targets: [Float], at time: Double) {

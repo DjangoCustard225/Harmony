@@ -15,60 +15,63 @@ final class EqualizerStore {
     }
 
     private static let key = "equalizer"
-    private var saved: Saved {
-        didSet {
-            if saved.isOn != oldValue.isOn || saved.bands != oldValue.bands { apply() }
-            save()
-        }
-    }
+    // Apart, so a page showing one of them isn't redrawn as another changes.
+    var isOn: Bool { didSet { if isOn != oldValue { changed() } } }
+    var bands: [EqualizerBand] { didSet { if bands != oldValue { changed() } } }
+    private(set) var presets: [EqualizerPreset] { didSet { if presets != oldValue { changed() } } }
+    /// The preset the bands still match, or nil once they've been changed.
+    private(set) var preset: EqualizerPreset?
     @ObservationIgnored let unit = EqualizerUnit()
     @ObservationIgnored private var saving: Task<Void, Never>?
 
     init() {
         let data = UserDefaults.standard.data(forKey: Self.key)
-        var saved = data.flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
-        saved.bands = Array(saved.bands.prefix(Equalizer.maximumBands))
-        self.saved = saved
+        let saved = data.flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
+        isOn = saved.isOn
+        bands = Array(saved.bands.prefix(Equalizer.maximumBands))
+        presets = saved.presets
+        preset = matching()
         apply()
     }
 
-    var isOn: Bool {
-        get { saved.isOn }
-        set { saved.isOn = newValue }
-    }
-    var bands: [EqualizerBand] {
-        get { saved.bands }
-        set { saved.bands = newValue }
-    }
-    var presets: [EqualizerPreset] { saved.presets }
-    /// The preset the bands still match, or nil once they've been changed.
-    var preset: EqualizerPreset? { (presets + EqualizerPreset.builtIn).first { $0.bands == bands } }
-
     /// Plays with a preset, turning the equalizer on.
     func use(_ preset: EqualizerPreset) {
-        saved.bands = preset.bands
-        saved.isOn = true
+        bands = preset.bands
+        isOn = true
     }
 
     /// Keeps the bands under `name`, in place of a preset already called that.
     func add(_ preset: EqualizerPreset) {
         if let index = presets.firstIndex(where: { $0.name == preset.name }) {
-            saved.presets[index] = preset
+            presets[index] = preset
         } else {
-            saved.presets.append(preset)
-            saved.presets.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            presets = (presets + [preset]).sorted {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
         }
     }
 
-    func removePresets(at offsets: IndexSet) { saved.presets.remove(atOffsets: offsets) }
+    func removePresets(at offsets: IndexSet) { presets.remove(atOffsets: offsets) }
 
-    private func apply() { unit.set(saved.isOn ? saved.bands : []) }
+    private func matching() -> EqualizerPreset? {
+        (presets + EqualizerPreset.builtIn).first { $0.bands == bands }
+    }
+
+    private func changed() {
+        let match = matching()
+        if match != preset { preset = match }
+        apply()
+        save()
+    }
+
+    private func apply() { unit.set(isOn ? bands : []) }
 
     /// Waits for a pause, since dragging a band changes it many times a second.
     private func save() {
         saving?.cancel()
         saving = Task {
             guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+            let saved = Saved(isOn: isOn, bands: bands, presets: presets)
             UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: Self.key)
         }
     }
