@@ -10,6 +10,8 @@ final class ArtistProfileStore {
         var profile: ArtistProfile?
         let fetched: Date
         let providerVersion: Int?
+        /// Since when no one in the library has this name.
+        var unused: Date?
     }
     private nonisolated static let providerVersion = 10
     /// What's known about one artist. Views only follow the artists they show, so a lookup that finishes
@@ -50,6 +52,12 @@ final class ArtistProfileStore {
     /// The latest write of Profiles.json; each one waits for the one before.
     private var persisting: Task<Void, Never>?
     private var persistScheduled = false
+    /// Who is being looked up ahead of time.
+    private var ahead: String?
+    /// Whether something was looked up ahead of time that isn't written yet.
+    private var hasUnsaved = false
+    /// Whether the saved profiles could be read. Without them there's no telling which photos are still needed.
+    private var isRestored = false
 
     init(client: ArtistProfileClient) {
         self.client = client
@@ -63,6 +71,7 @@ final class ArtistProfileStore {
         restoring = Task { [weak self] in
             let saved = await Task.detached(priority: .utility) { Self.restore(from: directory) }.value
             guard let self, let saved else { return }
+            isRestored = true
             // What was fetched while the files were read is newer.
             for (key, entry) in saved.entries where record(key).entry == nil { record(key).entry = entry }
             if saved.changed { persist() }
@@ -74,6 +83,10 @@ final class ArtistProfileStore {
         -> (entries: [String: Entry], changed: Bool)?
     {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // All of it can be downloaded again, so it doesn't take up space in backups.
+        var folder = directory, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
         guard let data = try? Data(contentsOf: directory.appendingPathComponent("Profiles.json")) else { return nil }
         guard let saved = try? JSONDecoder().decode([String: Entry].self, from: data) else {
             // Written by a build that saved profiles differently. It's only a cache, so start over.
@@ -84,13 +97,13 @@ final class ArtistProfileStore {
         var changed = false
         let entries = saved.mapValues { entry in
             guard entry.providerVersion != providerVersion else { return entry }
-            changed = true
             let kept = entry.profile?.applePicturesOnly
+            if kept != entry.profile { changed = true }
             if let url = entry.profile?.photoURL, kept?.photoURL != url {
-                let key = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
-                try? FileManager.default.removeItem(at: directory.appendingPathComponent(key + ".image"))
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name(of: url) + ".image"))
             }
-            return Entry(profile: kept, fetched: entry.fetched, providerVersion: entry.providerVersion)
+            return Entry(
+                profile: kept, fetched: entry.fetched, providerVersion: entry.providerVersion, unused: entry.unused)
         }
         // Rankings used to be saved on their own.
         try? FileManager.default.removeItem(at: directory.appendingPathComponent("Charts.json"))
@@ -98,6 +111,10 @@ final class ArtistProfileStore {
     }
     /// Writes shortly, since each write holds every artist and scrolling a list looks up many.
     private func persist() {
+        guard !ArtistProfileClient.isAhead else {
+            hasUnsaved = true
+            return
+        }
         guard let directory, !persistScheduled else { return }
         persistScheduled = true
         let previous = persisting
@@ -105,6 +122,7 @@ final class ArtistProfileStore {
             await previous?.value
             try? await Task.sleep(for: .seconds(2))
             persistScheduled = false
+            hasUnsaved = false
             let entries = records.compactMapValues(\.entry)
             await Task.detached(priority: .utility) {
                 if let data = try? JSONEncoder().encode(entries) {
@@ -131,7 +149,7 @@ final class ArtistProfileStore {
         let record = record(for: artist)
         return !hasPhoto(artist) && (Self.isFresh(record.entry, days: 30) || record.error != nil || !Self.isEnabled)
     }
-    private static var isEnabled: Bool {
+    static var isEnabled: Bool {
         UserDefaults.standard.object(forKey: "artistDetailsEnabled") as? Bool != false
     }
     /// Colours for the artist's page.
@@ -195,22 +213,30 @@ final class ArtistProfileStore {
 
     private func lookUp(_ name: String) async {
         let key = ArtistProfileClient.normalized(name), record = record(key)
-        if let task = tasks[key] { return await task.value }
+        if let task = tasks[key] {
+            let wasAhead = ahead == key
+            await task.value
+            // Those give up without Wi-Fi, which isn't good enough for a page that's open.
+            guard wasAhead, !ArtistProfileClient.isAhead, record.entry == nil else { return }
+            return await lookUp(name)
+        }
         if record.error != nil { record.error = nil }
         let task = Task {
+            defer { tasks[key] = nil }
             do {
-                let profile = try await client.profile(name: name)
+                let profile = try await client.profile(name: name, known: record.entry?.profile?.page)
                 record.entry = Entry(profile: profile, fetched: Date(), providerVersion: Self.providerVersion)
                 record.failed = nil
                 persist()
             } catch {
+                // No one asked for these, so there's nothing to report.
+                guard !ArtistProfileClient.isAhead else { return }
                 record.error = "Artist details couldn’t load. Check your connection and try again."
                 record.failed = Date()
             }
         }
         tasks[key] = task
         await task.value
-        tasks[key] = nil
     }
 
     /// Artists that weren't found are looked up again after a day, and those that an earlier version saved
@@ -227,13 +253,17 @@ final class ArtistProfileStore {
 
     private func photoKey(_ url: URL) -> String {
         if let key = photoKeys[url] { return key }
-        let key = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+        let key = Self.name(of: url)
         photoKeys[url] = key
         return key
     }
+    /// What a photo is saved as.
+    private nonisolated static func name(of url: URL) -> String {
+        SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
     /// The saved square is enough for everything but the band across an iPad, which Apple Music crops around
     /// the faces.
-    private static func address(of profile: ArtistProfile, size: Int) -> URL? {
+    private nonisolated static func address(of profile: ArtistProfile, size: Int) -> URL? {
         guard let url = profile.photoURL, size == bandPixels, url.lastPathComponent == "1200x1200cc.jpg" else {
             return profile.photoURL
         }
@@ -309,15 +339,82 @@ final class ArtistProfileStore {
     }
 
     @concurrent private static func downloadPhoto(_ url: URL, to file: URL?, size: Int?) async -> UIImage? {
+        guard let data = await download(url), let image = await scaled(data, size: size) else { return nil }
+        if let file { try? data.write(to: file, options: .atomic) }
+        return image
+    }
+
+    @concurrent private static func download(_ url: URL) async -> Data? {
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         request.setValue("Harmony/1.0 (https://github.com/DjangoCustard225)", forHTTPHeaderField: "User-Agent")
+        request.yieldIfAhead()
         guard let (data, response) = try? await URLSession.shared.data(for: request),
             let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-            data.count <= 16 * 1024 * 1024, let image = await scaled(data, size: size)
+            data.count <= 16 * 1024 * 1024
         else { return nil }
-        if let file { try? data.write(to: file, options: .atomic) }
-        return image
+        return data
+    }
+
+    // MARK: Ahead of time
+
+    /// Whether someone waits for a lookup.
+    var isBusy: Bool { !tasks.isEmpty || !waiting.isEmpty || !photoTasks.isEmpty }
+
+    /// Whether an artist has been looked up, however long ago.
+    func isKnown(_ name: String) -> Bool { records[ArtistProfileClient.normalized(name)]?.entry != nil }
+
+    /// Looks an artist up and saves their photo, for when they're shown. False if that didn't work.
+    func lookUpAhead(_ name: String) async -> Bool {
+        await restoring?.value
+        guard !isKnown(name) else { return true }
+        let key = ArtistProfileClient.normalized(name)
+        ahead = key
+        await lookUp(name)
+        ahead = nil
+        guard let entry = records[key]?.entry else { return false }
+        guard let url = entry.profile?.photoURL, let directory else { return true }
+        return await Self.savePhoto(url, to: directory.file(photoKey(url) + ".image"))
+    }
+
+    /// Only the file is kept. Making a picture of it is left for when it's shown.
+    @concurrent private static func savePhoto(_ url: URL, to file: URL) async -> Bool {
+        guard !FileManager.default.fileExists(atPath: file.path) else { return true }
+        guard let data = await download(url), UIImage(data: data) != nil else { return false }
+        return (try? data.write(to: file, options: .atomic)) != nil
+    }
+
+    /// Writes what was looked up ahead of time.
+    func save() { if hasUnsaved { persist() } }
+
+    // MARK: Clearing
+
+    /// Clears what's saved about artists that have been gone from the library for a while. `keys` are the ones in it.
+    func tidy(keeping keys: Set<String>) async {
+        await restoring?.value
+        guard isRestored else { return }
+        var changed = false
+        for (key, record) in records {
+            guard let entry = record.entry else { continue }
+            switch SavedInfoReview(unusedSince: entry.unused, isNeeded: keys.contains(key)) {
+            case .keep(let since):
+                guard since != entry.unused else { continue }
+                record.entry?.unused = since
+            case .clear: records[key] = nil
+            }
+            changed = true
+        }
+        if changed { persist() }
+        guard let directory else { return }
+        await Self.removePhotos(from: directory, except: records.values.compactMap(\.entry?.profile))
+    }
+
+    /// Also removes photos an artist no longer has.
+    @concurrent private static func removePhotos(from directory: URL, except profiles: [ArtistProfile]) async {
+        let kept = Set(
+            profiles.flatMap { [$0.photoURL, address(of: $0, size: bandPixels), $0.logoURL] }
+                .compactMap { $0.map { name(of: $0) + ".image" } })
+        directory.removeFiles(ofType: ["image"], except: kept)
     }
 
     private nonisolated static func scaled(_ data: Data, size: Int?) async -> UIImage? {

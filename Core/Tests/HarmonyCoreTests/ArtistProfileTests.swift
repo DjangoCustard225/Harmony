@@ -148,6 +148,33 @@ final class ArtistProfileTests: XCTestCase {
         let missing = try await client.profile(name: "Nobody")
         XCTAssertNil(missing)
     }
+    func testKnownPagesAreNotSearchedForAgain() async throws {
+        let address = "https://music.apple.com/us/artist/test/1"
+        let artist = page(#""bio":"Biography""#)
+        let results = #"{"results":[{"artistName":"Test","artistLinkUrl":"\#(address)"}]}"#
+        ProfileProtocol.configure { request in
+            switch request.url?.path {
+            case "/search": (200, Data(results.utf8))
+            case "/us/artist/test/1": (200, artist)
+            default: (404, Data())
+            }
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ProfileProtocol.self]
+        let client = ArtistProfileClient(session: URLSession(configuration: config))
+        let found = try await client.profile(name: "Test")
+        XCTAssertEqual(found?.page?.absoluteString, address)
+        let again = try await client.profile(name: "Test", known: found?.page)
+        XCTAssertEqual(again?.biography, "Biography")
+        XCTAssertEqual(
+            ProfileProtocol.requests.map { $0.url?.path }, ["/search", "/us/artist/test/1", "/us/artist/test/1"])
+        // A page that's gone leads to a new search.
+        let moved = try await client.profile(name: "Test", known: URL(string: "https://music.apple.com/us/artist/9"))
+        XCTAssertEqual(moved?.page?.absoluteString, address)
+        XCTAssertEqual(
+            ProfileProtocol.requests.dropFirst(3).map { $0.url?.path },
+            ["/us/artist/9", "/search", "/us/artist/test/1"])
+    }
     func testSavedApplePages() throws {
         guard let folder = ProcessInfo.processInfo.environment["HARMONY_APPLE_PAGES"] else {
             throw XCTSkip("Set a folder of saved artist pages")

@@ -113,6 +113,8 @@ final class AppStore {
     let appearance = ArtworkAppearance()
     let artistProfiles: ArtistProfileStore
     let motionArtwork: MotionArtworkStore
+    /// Gets artist and album info ready ahead of time, and clears what's no longer needed.
+    @ObservationIgnored private let infoKeeper: LibraryInfoKeeper
 
     init() {
         let artwork = ArtworkCache()
@@ -122,6 +124,7 @@ final class AppStore {
         artistProfiles = ArtistProfileStore(client: client)
         let motionArtwork = MotionArtworkStore(client: client)
         self.motionArtwork = motionArtwork
+        infoKeeper = LibraryInfoKeeper(profiles: artistProfiles, covers: motionArtwork)
         self.player = PlayerStore(artwork: artwork, motionArtwork: motionArtwork)
         // Reading a large library takes a moment, so the first screen doesn't wait for it. iOS can also
         // get this far ahead of time, before any file can be read.
@@ -133,6 +136,10 @@ final class AppStore {
             await loadLibrary()
         }
         player.isPlayable = { [weak self] in self?.isDownloaded($0) ?? true }
+        infoKeeper.contents = { [weak self] in
+            guard let self, isLibraryLoaded, library != nil, !libraryBusy else { return nil }
+            return (songs, catalog.newestAlbums)
+        }
     }
 
     // MARK: Library
@@ -211,6 +218,7 @@ final class AppStore {
     func resume(wasAway: Bool) async {
         // The launch looks at all of this itself, and a scan started before it would keep it from
         // checking songs' tags and covers.
+        defer { infoKeeper.start() }
         guard launched else { return await launch() }
         await rescanLinkedFolders()
         // iOS may have removed downloaded songs to free up space while away.
@@ -219,6 +227,8 @@ final class AppStore {
             player.measureLoudness()
         }
     }
+    /// The phone's or iPad's window has closed. Harmony may go on playing, or show on the car's screen.
+    func stopPreparingInfo() { infoKeeper.stop() }
     private func catchUp() async {
         await waitUntilLoaded()
         await library?.openLinkedFolders()
@@ -336,6 +346,7 @@ final class AppStore {
         if refreshPlayerMetadata { player.refreshMetadata(Array(catalog.songsByID.values)) }
         sessionID = UUID()
         if launched { player.measureLoudness() }
+        infoKeeper.libraryDidChange()
     }
     /// The album with this ID as the library has it now, with its songs in disc and track order.
     func album(_ id: String?) -> Album? { id.flatMap { catalog.albumsByID[$0] } }

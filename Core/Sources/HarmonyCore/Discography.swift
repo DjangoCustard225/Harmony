@@ -111,7 +111,7 @@ public enum ArtistCredits {
 }
 
 /// What listeners play most by an artist, and whom else they play.
-public struct ArtistCharts: Codable, Sendable {
+public struct ArtistCharts: Codable, Equatable, Sendable {
     /// Song titles, the most popular first.
     public var songs: [String]
     public var similar: [String]

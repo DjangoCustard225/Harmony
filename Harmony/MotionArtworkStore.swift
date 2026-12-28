@@ -33,12 +33,14 @@ final class MotionArtworkStore {
         let page: AlbumPage
         /// Renamed whenever more can be found, so every album is looked up again.
         let saved: Date
+        /// Since when the library doesn't have the album.
+        var unused: Date?
         var isFresh: Bool { Date().timeIntervalSince(saved) < (page.motion == nil ? 7 : 60) * 86400 }
     }
     @ObservationIgnored private var entries: [String: Entry] = [:]
     @ObservationIgnored private var restoring: Task<Void, Never>?
     @ObservationIgnored private var album: String?
-    @ObservationIgnored private var upcoming: Album?
+    @ObservationIgnored private var upcoming: AlbumName?
     @ObservationIgnored private var search: Task<Void, Never>?
     /// The album looked up ahead of time.
     @ObservationIgnored private var prepared: String?
@@ -50,6 +52,12 @@ final class MotionArtworkStore {
     @ObservationIgnored private var lookups: [String: Task<AlbumPage?, Never>] = [:]
     @ObservationIgnored private var downloads: [URL: Task<URL?, Never>] = [:]
     private let client: ArtistProfileClient
+    /// The album that's being looked up ahead of time.
+    @ObservationIgnored private var ahead: String?
+    /// Whether something was looked up ahead of time that isn't written yet.
+    @ObservationIgnored private var hasUnsaved = false
+    /// Whether the saved albums could be read. Without them there's no telling which files are still needed.
+    @ObservationIgnored private var isRestored = false
     @ObservationIgnored private lazy var writer = FileWriter(Self.index(in: folder))
     /// The system may empty it when space runs low.
     private let folder = URL.cachesDirectory.appendingPathComponent("MotionArtwork", isDirectory: true)
@@ -67,7 +75,9 @@ final class MotionArtworkStore {
                     try? JSONDecoder().decode([String: Entry].self, from: $0)
                 }
             }.value
-            if let saved { self?.entries = saved }
+            guard let self, let saved else { return }
+            entries = saved
+            isRestored = true
         }
     }
 
@@ -95,7 +105,7 @@ final class MotionArtworkStore {
         guard let album else { return }
         search = Task {
             await restoring?.value
-            let found = if let known { known } else { await find(album) }
+            let found = if let known { known } else { await find(album, afterSkips: true) }
             guard !Task.isCancelled else { return }
             if let found, known == nil {
                 cover = found
@@ -123,9 +133,11 @@ final class MotionArtworkStore {
         return cover?.album == key ? cover : known.first { $0.album == key }
     }
 
-    /// Whether the album is known to have a tall cover, which only has to be read.
+    /// Whether the album has a tall cover that only has to be read.
     func hasTall(_ song: Song?) -> Bool {
-        Self.withCover(song).flatMap { entries[$0.key]?.page.motion?.tall } != nil
+        Self.withCover(song).flatMap { entries[$0.key]?.page.motion?.tall }.map {
+            FileManager.default.fileExists(atPath: file(for: $0.still, type: "small.jpg").path)
+        } ?? false
     }
 
     /// A small picture of the album's tall cover, to show from a page's first frame until the sharp one is read.
@@ -142,14 +154,14 @@ final class MotionArtworkStore {
 
     /// What Apple Music says about the song's album.
     func page(for song: Song?) async -> AlbumPage? {
-        guard let album = song.flatMap(Album.init) else { return nil }
+        guard let album = song.flatMap(AlbumName.init) else { return nil }
         await restoring?.value
         return await page(of: album)
     }
 
     /// The same, if it's ready to show right away.
     func knownPage(for song: Song?) -> AlbumPage? {
-        song.flatMap(Album.init).flatMap { entries[$0.key]?.page }
+        song.flatMap(AlbumName.init).flatMap { entries[$0.key]?.page }
     }
 
     // MARK: Looking up
@@ -173,57 +185,114 @@ final class MotionArtworkStore {
         preparing?.cancel()
         preparing = Task {
             await restoring?.value
-            let found = await find(next)
+            let found = await find(next, afterSkips: true)
             remember(found)
             await fetch(found)
         }
     }
 
-    private struct Album {
-        let name, artist, key: String
-
-        init?(_ song: Song) {
-            guard let name = song.album,
-                let artist = song.albumArtist ?? song.artist, !name.isEmpty, !artist.isEmpty
-            else { return nil }
-            self.name = name
-            self.artist = artist
-            key = [artist, name].map(ArtistProfileClient.normalized).joined(separator: "\n")
-        }
-    }
-
     /// The song's album, unless moving covers are turned off.
-    private static func withCover(_ song: Song?) -> Album? { isEnabled ? song.flatMap(Album.init) : nil }
+    private static func withCover(_ song: Song?) -> AlbumName? { isEnabled ? song.flatMap(AlbumName.init) : nil }
 
-    private func find(_ album: Album) async -> Cover? {
-        guard let motion = await page(of: album)?.motion, !Task.isCancelled else { return nil }
+    private func find(_ album: AlbumName, afterSkips: Bool = false) async -> Cover? {
+        guard let motion = await page(of: album, afterSkips: afterSkips)?.motion, !Task.isCancelled else { return nil }
         async let square = clip(motion.square)
         async let tall = clip(motion.tall, keepsPreview: true)
         let found = await Cover(album: album.key, square: square, tall: tall)
         return found.square != nil || found.tall != nil ? found : nil
     }
 
-    private func page(of album: Album) async -> AlbumPage? {
+    /// With `afterSkips` it waits a moment first, so skipping through songs doesn't look every album up.
+    private func page(of album: AlbumName, afterSkips: Bool = false) async -> AlbumPage? {
+        if let entry = entries[album.key] {
+            // What was found long ago shows right away. What's found now is there the next time. While skipping
+            // through songs that's one at a time.
+            if !entry.isFresh, !afterSkips || lookups.isEmpty { lookUp(album) }
+            return entry.page
+        }
+        if afterSkips, lookups[album.key] == nil {
+            guard (try? await Task.sleep(for: .seconds(0.4))) != nil else { return nil }
+        }
+        let wasAhead = ahead == album.key
+        if let page = await lookUp(album).value { return page }
+        // Those give up without Wi-Fi, which isn't good enough for an album that's shown.
+        return wasAhead && !Task.isCancelled ? await lookUp(album).value : nil
+    }
+
+    @discardableResult private func lookUp(_ album: AlbumName) -> Task<AlbumPage?, Never> {
         let key = album.key
-        if let entry = entries[key], entry.isFresh { return entry.page }
-        if let lookup = lookups[key] { return await lookup.value }
-        // Skipping through songs doesn't look every album up.
-        guard (try? await Task.sleep(for: .seconds(0.4))) != nil else { return nil }
-        if let lookup = lookups[key] { return await lookup.value }
+        if let lookup = lookups[key] { return lookup }
+        let known = entries[key]?.page
         let lookup = Task { () -> AlbumPage? in
             defer { lookups[key] = nil }
-            do {
-                let page = try await client.album(album.name, artist: album.artist)
-                entries[key] = Entry(page: page, saved: Date())
-                writer.write { self.entries }
-                return page
-            } catch {
-                // Without a connection, what was found long ago still does.
-                return entries[key]?.page
+            guard let page = try? await client.album(album.name, artist: album.artist, known: known) else {
+                return known
             }
+            entries[key] = Entry(page: page, saved: Date())
+            if ArtistProfileClient.isAhead { hasUnsaved = true } else { write() }
+            return page
         }
         lookups[key] = lookup
-        return await lookup.value
+        return lookup
+    }
+
+    private func write() {
+        hasUnsaved = false
+        writer.write { self.entries }
+    }
+
+    // MARK: Ahead of time
+
+    /// Whether someone waits for a lookup.
+    var isBusy: Bool { !lookups.isEmpty || !downloads.isEmpty }
+
+    /// Whether an album has been looked up, however long ago.
+    func isKnown(_ album: AlbumName) -> Bool { entries[album.key] != nil }
+
+    /// Looks an album up for when its page opens. Of its moving cover only the first picture is downloaded, since the
+    /// videos are large. False if that didn't work.
+    func lookUpAhead(_ album: AlbumName) async -> Bool {
+        await restoring?.value
+        guard !isKnown(album) else { return true }
+        ahead = album.key
+        _ = await lookUp(album).value
+        ahead = nil
+        guard let page = entries[album.key]?.page else { return false }
+        guard Self.isEnabled, let tall = page.motion?.tall else { return true }
+        return await clip(tall, keepsPreview: true) != nil
+    }
+
+    /// Writes what was looked up ahead of time.
+    func save() { if hasUnsaved { write() } }
+
+    // MARK: Clearing
+
+    /// Clears what's saved about albums that have been gone from the library for a while. `keys` are the ones in it.
+    func tidy(keeping keys: Set<String>) async {
+        await restoring?.value
+        guard isRestored else { return }
+        var changed = false
+        for (key, entry) in entries {
+            switch SavedInfoReview(unusedSince: entry.unused, isNeeded: keys.contains(key)) {
+            case .keep(let since):
+                guard since != entry.unused else { continue }
+                entries[key]?.unused = since
+            case .clear: entries[key] = nil
+            }
+            changed = true
+        }
+        if changed { write() }
+        await Self.removeFiles(from: folder, except: entries.values.compactMap(\.page.motion))
+    }
+
+    /// Also removes files of covers an album no longer has.
+    @concurrent private static func removeFiles(from folder: URL, except covers: [AlbumMotion]) async {
+        let clips = covers.flatMap { [$0.square, $0.tall] }.compactMap(\.self)
+        let kept = clips.flatMap { clip in
+            let still = name(of: clip.still)
+            return ["\(still).jpg", "\(still).small.jpg", "\(name(of: clip.sizes)).mp4"]
+        }
+        folder.removeFiles(ofType: ["jpg", "mp4"], except: Set(kept))
     }
 
     // MARK: Files
@@ -237,8 +306,11 @@ final class MotionArtworkStore {
     }
 
     private func file(for address: URL, type: String) -> URL {
-        let name = SHA256.hash(data: Data(address.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
-        return folder.file("\(name).\(type)")
+        folder.file("\(Self.name(of: address)).\(type)")
+    }
+
+    private nonisolated static func name(of address: URL) -> String {
+        SHA256.hash(data: Data(address.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     /// The clip's video on this device. Over mobile data it's downloaded only once something shows it, not `ahead`.
@@ -327,6 +399,7 @@ final class MotionArtworkStore {
         request.allowsConstrainedNetworkAccess = false
         request.allowsExpensiveNetworkAccess = !ahead
         request.setValue("Harmony/1.0 (https://github.com/DjangoCustard225)", forHTTPHeaderField: "User-Agent")
+        request.yieldIfAhead()
         return request
     }
 

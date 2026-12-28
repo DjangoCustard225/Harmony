@@ -4,6 +4,18 @@ extension URL {
     /// A file inside this folder. `appendingPathComponent` asks the disk each time whether it's a folder,
     /// which adds up over a library's worth of songs and covers.
     func file(_ path: String) -> URL { appending(path: path, directoryHint: .notDirectory) }
+
+    /// Removes the files of these types in this folder that aren't in `kept`. New ones stay, since what they're for
+    /// may only be known in a moment.
+    func removeFiles(ofType types: Set<String>, except kept: Set<String>) {
+        let files = FileManager.default, old = Date().addingTimeInterval(-3600)
+        let found = try? files.contentsOfDirectory(at: self, includingPropertiesForKeys: [.contentModificationDateKey])
+        for file in found ?? [] where types.contains(file.pathExtension) && !kept.contains(file.lastPathComponent) {
+            guard !Task.isCancelled else { return }
+            let changed = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            if let changed, changed < old { try? files.removeItem(at: file) }
+        }
+    }
 }
 
 /// Where Harmony keeps its files. The Files app shows the Documents folder, so it holds only music;

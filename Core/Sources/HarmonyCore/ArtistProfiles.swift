@@ -4,7 +4,7 @@ import Foundation
 #endif
 
 /// What Apple Music's page says about an artist.
-public struct ArtistProfile: Codable, Sendable {
+public struct ArtistProfile: Codable, Equatable, Sendable {
     public var name: String
     public var biography: String?
     public var charts: ArtistCharts?
@@ -13,6 +13,8 @@ public struct ArtistProfile: Codable, Sendable {
     public var photoColor: String?
     /// The artist's name in their own lettering, as a transparent picture.
     public var logoURL: URL?
+    /// Their page, which doesn't have to be searched for again.
+    public var page: URL?
     public init(name: String) { self.name = name }
 
     /// The pictures of a profile saved by an earlier version, whose texts and some photos came from elsewhere.
@@ -27,8 +29,23 @@ public struct ArtistProfile: Codable, Sendable {
     }
 }
 
+extension URLRequest {
+    /// Keeps a request for something no one asked for yet off mobile data, and behind the ones someone waits for.
+    public mutating func yieldIfAhead() {
+        guard ArtistProfileClient.isAhead else { return }
+        #if !canImport(FoundationNetworking)
+            allowsExpensiveNetworkAccess = false
+            allowsConstrainedNetworkAccess = false
+            networkServiceType = .background
+        #endif
+    }
+}
+
 /// Artists and moving covers from Apple Music's public pages.
 public actor ArtistProfileClient {
+    /// On while things are looked up before anyone asks for them. That only uses Wi-Fi, after everything else.
+    @TaskLocal public static var isAhead = false
+
     private let session: URLSession
     /// When Apple was last searched, to stay under the 20 searches a minute it allows.
     private var appleSearches: [Date] = []
@@ -36,22 +53,47 @@ public actor ArtistProfileClient {
     private static let appleSearchesPerMinute = 15
     public init(session: URLSession = .shared) { self.session = session }
 
-    /// What Apple Music has on an artist, or nil when it doesn't know the name.
-    public func profile(name: String) async throws -> ArtistProfile? {
+    /// What Apple Music has on an artist, or nil when it doesn't know the name. The page they were found on before
+    /// is `known`.
+    public func profile(name: String, known: URL? = nil) async throws -> ArtistProfile? {
         guard !Self.normalized(name).isEmpty, Self.normalized(name) != "unknown artist" else { return nil }
+        if let known {
+            do { return try await profile(name: name, on: known) } catch let error as URLError {
+                // The page is gone or has changed, so the artist is searched for again.
+                guard error.code == .badServerResponse else { throw error }
+            }
+        }
         var page: URL?
         if let results = try await searchApple("musicArtist", for: name) {
             page = try Self.applePage(results, name: name)
         } else {
-            page = Self.applePage(inSearch: try await searchPage(for: name), name: name)
+            page = try await Self.parse(try await searchPage(for: name)) { Self.applePage(inSearch: $0, name: name) }
         }
         guard let page else { return nil }
-        return try Self.profile(name: name, inPage: try await request(page))
+        return try await profile(name: name, on: page)
     }
 
-    /// The album's moving cover and description, as far as it has them.
-    public func album(_ title: String, artist: String) async throws -> AlbumPage {
+    private func profile(name: String, on page: URL) async throws -> ArtistProfile {
+        var profile = try await Self.parse(try await request(page)) { try Self.profile(name: name, inPage: $0) }
+        profile.page = page
+        return profile
+    }
+
+    /// Reads a page outside the actor, so a long one doesn't hold up other lookups.
+    @concurrent private static func parse<Value: Sendable>(
+        _ data: Data, _ read: @Sendable (Data) throws -> Value
+    ) async throws -> Value {
+        try read(data)
+    }
+
+    /// The album's moving cover and description, as far as it has them. What was found before is `known`.
+    public func album(_ title: String, artist: String, known: AlbumPage? = nil) async throws -> AlbumPage {
         guard !Self.normalized(title).isEmpty, !Self.normalized(artist).isEmpty else { return AlbumPage() }
+        // Without a moving cover, another edition may have one by now, which takes a new search.
+        if let known, known.motion != nil, let page = known.address {
+            let found = try await read(page)
+            if found.motion != nil { return found.filled(from: known) }
+        }
         let term = "\(artist) \(title)"
         let results = try await searchApple("album", for: term)
         let pages = try results.map { try Self.applePages($0, album: title, artist: artist).prefix(2) } ?? []
@@ -59,7 +101,9 @@ public actor ArtistProfileClient {
         if found.motion != nil { return found }
         // That search leaves out some albums, and the explicit edition of many others, which is often the only
         // one with a moving cover. Apple Music's own search has them.
-        let others = Self.applePages(inSearch: try await searchPage(for: term), album: title, artist: artist)
+        let others = try await Self.parse(try await searchPage(for: term)) {
+            Self.applePages(inSearch: $0, album: title, artist: artist)
+        }
         let tried = Set(pages.map(\.lastPathComponent))
         return found.filled(from: try await read(others.filter { !tried.contains($0.lastPathComponent) }.prefix(2)))
     }
@@ -67,10 +111,16 @@ public actor ArtistProfileClient {
     /// Reads the pages at the same time, since each takes over a second. The first one goes first.
     private func read(_ pages: ArraySlice<URL>) async throws -> AlbumPage {
         guard let page = pages.first else { return AlbumPage() }
-        async let second = pages.count > 1 ? request(pages[pages.startIndex + 1]) : nil
-        let found = AlbumPage(inPage: try await request(page))
-        guard found.motion == nil, let other = try await second.map(AlbumPage.init(inPage:)) else { return found }
+        async let second = pages.count > 1 ? read(pages[pages.startIndex + 1]) : nil
+        let found = try await read(page)
+        guard found.motion == nil, let other = try await second else { return found }
         return found.filled(from: other)
+    }
+
+    private func read(_ page: URL) async throws -> AlbumPage {
+        var found = try await Self.parse(try await request(page)) { AlbumPage(inPage: $0) }
+        found.address = page
+        return found
     }
 
     /// Where to download a clip from, as one file.
@@ -211,9 +261,10 @@ public actor ArtistProfileClient {
         request.timeoutInterval = 15
         request.setValue("Harmony/1.0 (https://github.com/DjangoCustard225)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.yieldIfAhead()
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        if response.statusCode == 404 { return Data("{}".utf8) }
+        if [404, 410].contains(response.statusCode) { return Data("{}".utf8) }
         guard (200..<300).contains(response.statusCode), data.count <= 4 * 1024 * 1024 else {
             throw URLError(.badServerResponse)
         }

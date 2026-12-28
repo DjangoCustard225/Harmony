@@ -11,7 +11,7 @@ Harmony is an offline music player. It does not collect, store or share personal
 
 ## Artist and album information
 
-When **Fetch Artist & Album Info** is on in Settings, Harmony sends the name of an artist to [Apple](https://www.apple.com/legal/privacy/) to load their photo, lettering, biography, popular songs and similar artists. When you open an album’s page, it sends the album’s name and artist to load its description. Nothing else is sent. You can turn this off in Settings.
+When **Fetch Artist & Album Info** is on in Settings, Harmony sends the name of an artist to [Apple](https://www.apple.com/legal/privacy/) to load their photo, lettering, biography, popular songs and similar artists. It also sends the names and artists of your albums to load their descriptions. To have these ready before you open a page, Harmony looks up the artists and albums in your library a few at a time while it’s open on Wi-Fi. What it finds is saved on your device and cleared about a week after the music leaves your library. Nothing else is sent. You can turn this off in Settings.
 
 ## Animated covers
 

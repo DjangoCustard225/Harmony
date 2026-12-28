@@ -9,17 +9,19 @@ public struct AlbumPage: Codable, Equatable, Sendable {
     public var released: Date?
     /// Who holds the rights to the recordings, such as "An EMI release; ℗ 2021 Mercury Records Limited".
     public var copyright: String?
+    /// The page with the moving cover, which doesn't have to be searched for again.
+    public var address: URL?
 
     init() {}
 
     init(inPage data: Data) {
-        let top = ApplePage.items(of: ApplePage.sections(of: data).first).first
+        let sections = ApplePage.sections(of: data), top = ApplePage.items(of: sections.first).first
         motion = top.flatMap(AlbumMotion.init)
         let text = (top?["modalPresentationDescriptor"] as? [String: Any])?["paragraphText"] as? String
         notes = text.flatMap { StyledText(html: $0).plain.isEmpty ? nil : $0 }
         // Below the songs: "March 4, 2003", "12 songs, 48 minutes" and "℗ 2003 The Bicycle Music Company".
         let footer =
-            ApplePage.sections(of: data).lazy.flatMap(ApplePage.items)
+            sections.lazy.flatMap(ApplePage.items)
             .first { ($0["id"] as? String)?.hasPrefix("tracklist-footer") == true }?["description"] as? String
         let lines = footer?.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) } ?? []
         released = lines.first.flatMap(Self.day)
@@ -30,6 +32,7 @@ public struct AlbumPage: Codable, Equatable, Sendable {
     func filled(from other: AlbumPage) -> AlbumPage {
         var result = self
         result.motion = motion ?? other.motion
+        if motion == nil, other.motion != nil { result.address = other.address }
         result.notes = notes ?? other.notes
         result.released = released ?? other.released
         result.copyright = copyright ?? other.copyright

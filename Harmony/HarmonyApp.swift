@@ -101,6 +101,7 @@ struct RootView: View {
                 // A long import may be suspended with the app; keep what it has added so far.
                 case .background:
                     wasAway = true
+                    store.stopPreparingInfo()
                     store.saveLibrary()
                 default: break
                 }
