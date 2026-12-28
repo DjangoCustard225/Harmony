@@ -25,8 +25,9 @@ struct EqualizerPresetsView: View {
             .listRowBackground(theme.surface)
             if !equalizer.presets.isEmpty {
                 Section("Your Presets") {
-                    ForEach(equalizer.presets, id: \.name) { row($0) }
-                        .onDelete { equalizer.removePresets(at: $0) }
+                    let presets = equalizer.presets
+                    ForEach(presets, id: \.name) { row($0) }
+                        .onDelete { equalizer.remove($0.filter(presets.indices.contains).map { presets[$0] }) }
                 }
                 .listRowBackground(theme.surface)
             }

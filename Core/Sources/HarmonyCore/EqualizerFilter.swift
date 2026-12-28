@@ -95,6 +95,8 @@ public final class EqualizerFilter {
     private var waiting = Chain()
     private var isWaiting = false
     private let spare = UnsafeMutablePointer<Float>.allocate(capacity: 2 * block)
+    /// What peaks are turned down by right now.
+    private var limit: Float = 1
 
     public init() {}
 
@@ -127,6 +129,30 @@ public final class EqualizerFilter {
 
     /// Filters `frames` samples in place. `right` is nil for mono.
     public func process(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>?, frames: Int) {
+        guard !isIdle || limit < 1 else { return }
+        filter(left, right, frames)
+        holdPeaks(left, right, frames)
+    }
+
+    /// Keeps peaks from going past full scale, where they'd be cut off. The volume already makes up for boosts, but
+    /// a filter also shifts pitches against each other, so peaks can grow even when it only cuts. A peak is turned
+    /// down at once and let go slowly, over about a tenth of a second; anything quieter passes through as it is.
+    private func holdPeaks(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>?, _ frames: Int) {
+        var limit = limit
+        for frame in 0..<frames {
+            let peak = max(abs(left[frame]), right.map { abs($0[frame]) } ?? 0)
+            if peak * limit > 1 { limit = 1 / peak }
+            guard limit < 1 else { continue }
+            left[frame] = min(max(left[frame] * limit, -1), 1)
+            if let right { right[frame] = min(max(right[frame] * limit, -1), 1) }
+            limit += (1 - limit) * 0.0002
+            // The rest can't be heard, and gets too small to add up.
+            if limit > 0.999 { limit = 1 }
+        }
+        self.limit = limit
+    }
+
+    private func filter(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>?, _ frames: Int) {
         var start = 0
         while start < frames {
             guard let progress else { return heard.run(left + start, right.map { $0 + start }, frames - start) }

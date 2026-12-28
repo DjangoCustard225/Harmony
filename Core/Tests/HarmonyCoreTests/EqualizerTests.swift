@@ -57,6 +57,39 @@ final class EqualizerTests: XCTestCase {
             accuracy: 0.01)
     }
 
+    func testPeaksStayBelowFullScale() {
+        // Loud bass with its peaks cut flat, as in much modern music: a low cut makes them grow by several decibels.
+        let input = (0..<48_000).map { Float(min(max(3 * sin(2 * .pi * 60 * Double($0) / 48_000), -1), 1)) }
+        for size in [64, 512, 4096] {
+            let filter = EqualizerFilter()
+            filter.apply(.init([.init(.lowCut, frequency: 90)], rate: 48_000), gliding: false)
+            var output = input
+            output.withUnsafeMutableBufferPointer { samples in
+                for start in stride(from: 0, to: samples.count, by: size) {
+                    filter.process(samples.baseAddress! + start, nil, frames: min(size, samples.count - start))
+                }
+            }
+            XCTAssertLessThanOrEqual(output.map(abs).max()!, 1)
+            // Turned down as a whole, not cut off: few samples sit right at the top.
+            XCTAssertLessThan(output.suffix(24_000).count { abs($0) > 0.9999 }, 500)
+        }
+    }
+
+    func testQuietSoundIsNotLimited() {
+        let filter = EqualizerFilter()
+        filter.apply(.init([.init(frequency: 1000, gain: -6)], rate: 48_000), gliding: false)
+        let input = (0..<9600).map { Float(sin(2 * .pi * 100 * Double($0) / 48_000)) * ($0 < 4800 ? 1.5 : 0.5) }
+        var output = input
+        output.withUnsafeMutableBufferPointer { filter.process($0.baseAddress!, nil, frames: 4800) }
+        XCTAssertLessThanOrEqual(output.prefix(4800).map(abs).max()!, 1)
+        // Off again, it lets go and then leaves the sound alone.
+        filter.apply(.off, gliding: false)
+        var silence = [Float](repeating: 0.25, count: 96_000)
+        silence.withUnsafeMutableBufferPointer { filter.process($0.baseAddress!, nil, frames: $0.count) }
+        XCTAssertEqual(silence.last, 0.25)
+        XCTAssertGreaterThan(silence[0], 0.15)
+    }
+
     func testFlatAndOffLeaveSoundUntouched() {
         let input = (0..<4096).map { _ in Float.random(in: -1...1) }
         for setting in [.off, EqualizerFilter.Setting(EqualizerPreset.flat.bands, rate: 48_000)] {

@@ -5,7 +5,7 @@ import SwiftUI
 struct EqualizerView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
-    @State private var selection = 0
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var naming: EqualizerPreset?
     @State private var name = ""
 
@@ -18,8 +18,9 @@ struct EqualizerView: View {
                     naming = EqualizerPreset(name: "", bands: equalizer.bands)
                 }
                 VStack(spacing: 20) {
-                    BandGraph(selection: $selection)
-                    SelectedBand(selection: $selection)
+                    EqualizerGraph().frame(height: sizeClass == .regular ? 370 : 300).padding(.horizontal, 16)
+                    BandPicker().padding(.horizontal, 16)
+                    SelectedBand()
                     HeadroomNote()
                 }
                 // Disabling alone doesn't stop the handles, which follow the finger with a recognizer of their own.
@@ -52,40 +53,21 @@ struct EqualizerView: View {
 }
 
 /// Reads the bands by itself, as do the views below, so the rest of the page stays as it is while one is dragged.
-private struct BandGraph: View {
-    @Environment(AppStore.self) private var store
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Binding var selection: Int
-
-    var body: some View {
-        @Bindable var equalizer = store.player.equalizer
-        VStack(spacing: 20) {
-            EqualizerGraph(bands: $equalizer.bands, selection: $selection)
-                .frame(height: sizeClass == .regular ? 340 : 270)
-            BandPicker(bands: $equalizer.bands, selection: $selection).padding(.horizontal, 16)
-        }
-    }
-}
-
-/// The settings of the band that's picked, if there are any bands.
 private struct SelectedBand: View {
     @Environment(AppStore.self) private var store
-    @Binding var selection: Int
 
     var body: some View {
-        @Bindable var equalizer = store.player.equalizer
-        Group {
-            if equalizer.bands.indices.contains(selection) {
-                BandCard(band: $equalizer.bands[selection], number: selection + 1) {
-                    withAnimation(.snappy) {
-                        equalizer.bands.remove(at: selection)
-                        selection = max(0, min(selection, equalizer.bands.count - 1))
-                    }
+        let equalizer = store.player.equalizer
+        // Holds its place, so the card has something to fade in and out of.
+        ZStack {
+            if let slot = equalizer.layout.selected {
+                let number = (equalizer.layout.slots.firstIndex(of: slot) ?? 0) + 1
+                BandCard(band: equalizer.binding(for: slot), number: number) {
+                    withAnimation(.snappy) { equalizer.removeBand(slot.id) }
                 }
                 .frame(maxWidth: 640).padding(.horizontal, 16)
             }
         }
-        .onChange(of: equalizer.bands.count) { _, count in selection = max(0, min(selection, count - 1)) }
     }
 }
 
@@ -122,11 +104,12 @@ private struct PresetChips: View {
                         chip { Image(systemName: "headphones") }
                     }
                     .accessibilityLabel("Headphones and Presets").id(Self.start)
-                    if used == nil, !equalizer.bands.isEmpty {
+                    if equalizer.canSave {
                         Button(action: save) { chip { Label("Save", systemImage: "plus") } }
                             .accessibilityLabel("Save as Preset").transition(.scale(0.8).combined(with: .opacity))
                     }
-                    ForEach(equalizer.presets + EqualizerPreset.builtIn, id: \.self) { preset in
+                    let own = equalizer.presets
+                    ForEach(own + EqualizerPreset.builtIn.filter { !own.contains($0) }, id: \.self) { preset in
                         let isUsed = preset == used
                         Button {
                             withAnimation(.smooth(duration: 0.45)) { equalizer.use(preset) }
@@ -164,30 +147,27 @@ private struct PresetChips: View {
 
 /// A button for each band, for picking those that sit on top of each other, and one that adds another.
 private struct BandPicker: View {
+    @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
-    @Binding var bands: [EqualizerBand]
-    @Binding var selection: Int
 
     var body: some View {
+        let equalizer = store.player.equalizer, layout = equalizer.layout
         HStack(spacing: 0) {
-            ForEach(bands.indices, id: \.self) { index in
-                let isSelected = index == selection
+            ForEach(Array(layout.slots.enumerated()), id: \.element.id) { index, slot in
+                let isSelected = slot.id == layout.selection
                 button("Band \(index + 1)") {
-                    selection = index
+                    equalizer.select(slot.id)
                 } label: {
                     Text("\(index + 1)").monospacedDigit().foregroundStyle(isSelected ? .black : theme.secondary)
                         .frame(width: 30, height: 30)
                         .background(
-                            EqualizerColors.color(for: bands[index].frequency).opacity(isSelected ? 1 : 0), in: .circle)
+                            EqualizerColors.color(for: slot.band.frequency).opacity(isSelected ? 1 : 0), in: .circle)
                 }
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
-            if bands.count < Equalizer.maximumBands {
+            if !layout.isFull {
                 button("Add Band") {
-                    withAnimation(.snappy) {
-                        bands.append(Equalizer.newBand(among: bands))
-                        selection = bands.count - 1
-                    }
+                    withAnimation(.snappy) { equalizer.addBand() }
                 } label: {
                     Image(systemName: "plus").foregroundStyle(theme.accent).frame(width: 30, height: 30)
                         .background(theme.elevated, in: .circle)
@@ -195,8 +175,8 @@ private struct BandPicker: View {
             }
         }
         .font(.footnote.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.large)
-        .animation(.snappy(duration: 0.25), value: selection)
-        .sensoryFeedback(.selection, trigger: selection)
+        .animation(.snappy(duration: 0.25), value: layout.selection)
+        .sensoryFeedback(.selection, trigger: layout.selection)
     }
 
     private func button(_ title: String, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View
@@ -228,7 +208,8 @@ private struct BandCard: View {
                 logarithmic: true, places: 0)
             if band.kind.hasGain {
                 BandValue(
-                    title: "Gain", unit: "dB", value: $band.gain, range: EqualizerBand.gains, sliding: -12...12,
+                    title: "Gain", unit: "dB", value: $band.gain, range: EqualizerBand.gains,
+                    sliding: -12...12,
                     neutral: 0)
             }
             BandValue(

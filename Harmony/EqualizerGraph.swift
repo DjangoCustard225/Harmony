@@ -4,47 +4,65 @@ import SwiftUI
 /// The curve the bands add up to, with a handle for each: sideways for its pitch, up and down for its gain.
 /// The playing music's spectrum moves behind it.
 struct EqualizerGraph: View {
+    @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
-    @Binding var bands: [EqualizerBand]
-    @Binding var selection: Int
     /// The gain at the top while a handle is dragged, so the graph doesn't change scale under the finger.
     @State private var heldLimit: Double?
     /// The dragged handle, and how far from its middle the finger took hold of it.
     @State private var drag: (band: Int, offset: CGSize)?
+    private static let corner: CGFloat = 26
 
+    private var equalizer: EqualizerStore { store.player.equalizer }
+    private var bands: [EqualizerBand] { equalizer.bands }
     private var limit: Double { heldLimit ?? (bands.contains { $0.kind.hasGain && abs($0.gain) > 12 } ? 24 : 12) }
 
     var body: some View {
-        VStack(spacing: 6) {
+        let layout = equalizer.layout
+        VStack(spacing: 0) {
             GeometryReader { proxy in
                 let scale = GraphScale(size: proxy.size, limit: limit)
                 ZStack(alignment: .topLeading) {
-                    EqualizerSpectrum()
-                    curve(scale)
+                    ZStack {
+                        EqualizerSpectrum()
+                        curve(scale)
+                    }
+                    .clipShape(.rect(topLeadingRadius: Self.corner, topTrailingRadius: Self.corner))
                     gains(scale)
-                    ForEach(bands.indices, id: \.self) { index in
-                        handle(index, on: scale).position(scale.point(of: bands[index]))
-                            .zIndex(index == selection ? 1 : 0)
+                    // Each draws the band it's given, never one looked up by its place, which may be gone by then.
+                    ForEach(Array(layout.slots.enumerated()), id: \.element.id) { index, slot in
+                        handle(slot, number: index + 1, isSelected: slot.id == layout.selection, on: scale)
+                            .position(scale.point(of: slot.band)).zIndex(slot.id == layout.selection ? 1 : 0)
+                            .transition(.opacity)
                     }
                     ZStack {
-                        if let drag, bands.indices.contains(drag.band) { readout(bands[drag.band], on: scale) }
+                        if let dragged { readout(dragged, on: scale) }
                     }
                     .animation(.easeOut(duration: 0.15), value: drag == nil).zIndex(2)
                 }
                 .coordinateSpace(.named("graph"))
             }
-            pitches
+            pitches.padding(.top, 4).padding(.bottom, 12)
         }
+        .background {
+            RoundedRectangle(cornerRadius: Self.corner).fill(theme.surface)
+                .strokeBorder(theme.accent.opacity(0.16), lineWidth: 1)
+        }
+        // A band can be removed while a finger is still on it.
+        .onChange(of: drag != nil && dragged == nil) { _, isGone in if isGone { letGo() } }
         .sensoryFeedback(.selection, trigger: drag?.band) { _, new in new != nil }
         // Crossing zero can be felt, so it's easy to find without looking.
-        .sensoryFeedback(.impact(weight: .light), trigger: drag.map { isAtZero($0.band) }) { old, new in
+        .sensoryFeedback(.impact(weight: .light), trigger: dragged.map { $0.kind.hasGain && $0.gain == 0 }) {
+            old, new in
             old == false && new == true
         }
     }
 
-    private func isAtZero(_ index: Int) -> Bool {
-        bands.indices.contains(index) && bands[index].kind.hasGain && bands[index].gain == 0
+    private var dragged: EqualizerBand? { drag.flatMap { equalizer.layout[$0.band] } }
+
+    private func letGo() {
+        drag = nil
+        withAnimation(.snappy) { heldLimit = nil }
     }
 
     private func curve(_ scale: GraphScale) -> some View {
@@ -71,7 +89,7 @@ struct EqualizerGraph: View {
 
     /// What the height means, while it matters, on the side the finger isn't.
     private func gains(_ scale: GraphScale) -> some View {
-        let isRight = drag.map { bands.indices.contains($0.band) && bands[$0.band].frequency > 632 } ?? false
+        let isRight = (dragged?.frequency ?? 0) > 632
         return ForEach([limit / 2, -limit / 2], id: \.self) { gain in
             Text("\(gain > 0 ? "+" : "−")\(Int(abs(gain))) dB").font(.system(size: 10, weight: .medium))
                 .foregroundStyle(theme.secondary)
@@ -105,8 +123,10 @@ struct EqualizerGraph: View {
         .transition(.opacity).allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    private func handle(_ index: Int, on scale: GraphScale) -> some View {
-        let band = bands[index], isSelected = index == selection, isDragged = drag?.band == index
+    private func handle(
+        _ slot: EqualizerLayout.Slot, number: Int, isSelected: Bool, on scale: GraphScale
+    ) -> some View {
+        let band = slot.band, isDragged = drag?.band == slot.id
         let color = EqualizerColors.color(for: band.frequency)
         return ZStack {
             Circle().fill(color).frame(width: 14, height: 14)
@@ -115,7 +135,7 @@ struct EqualizerGraph: View {
             Circle().fill(.white).frame(width: 28, height: 28)
                 .overlay { Circle().strokeBorder(color, lineWidth: 3) }
                 .overlay {
-                    Text("\(index + 1)").font(.footnote.weight(.bold)).foregroundStyle(.black).monospacedDigit()
+                    Text("\(number)").font(.footnote.weight(.bold)).foregroundStyle(.black).monospacedDigit()
                         .dynamicTypeSize(...DynamicTypeSize.large)
                 }
                 .shadow(color: color.opacity(0.8), radius: isDragged ? 16 : 9)
@@ -127,41 +147,43 @@ struct EqualizerGraph: View {
             HandleDrag { phase, point in
                 switch phase {
                 case .began:
+                    guard equalizer.layout[slot.id] != nil else { return }
                     let middle = scale.point(of: band)
-                    drag = (index, CGSize(width: point.x - middle.x, height: point.y - middle.y))
+                    drag = (slot.id, CGSize(width: point.x - middle.x, height: point.y - middle.y))
                     heldLimit = limit
-                    selection = index
+                    equalizer.select(slot.id)
                 case .changed:
-                    guard let drag, drag.band == index else { return }
+                    guard let drag, drag.band == slot.id else { return }
                     move(
-                        index, to: CGPoint(x: point.x - drag.offset.width, y: point.y - drag.offset.height), on: scale)
+                        slot.id, to: CGPoint(x: point.x - drag.offset.width, y: point.y - drag.offset.height), on: scale
+                    )
                 default:
-                    drag = nil
-                    withAnimation(.snappy) { heldLimit = nil }
+                    // Another handle may have been taken hold of since.
+                    if drag?.band == slot.id { letGo() }
                 }
             }
         )
         .accessibilityElement()
-        .accessibilityLabel("Band \(index + 1), \(band.kind.title), \(band.frequency.hertz)")
+        .accessibilityLabel("Band \(number), \(band.kind.title), \(band.frequency.hertz)")
         .accessibilityValue(band.kind.hasGain ? band.gain.decibels : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityAction { selection = index }
+        .accessibilityAction { equalizer.select(slot.id) }
         .accessibilityAdjustableAction { direction in
-            selection = index
-            bands[index].gain += direction == .increment ? 0.5 : -0.5
+            equalizer.select(slot.id)
+            equalizer.change(slot.id) { $0.gain += direction == .increment ? 0.5 : -0.5 }
         }
     }
 
-    private func move(_ index: Int, to point: CGPoint, on scale: GraphScale) {
-        guard bands.indices.contains(index) else { return }
-        var band = bands[index]
+    private func move(_ id: Int, to point: CGPoint, on scale: GraphScale) {
+        guard let old = equalizer.layout[id] else { return }
+        var band = old
         band.frequency = scale.frequency(at: point.x).rounded(toDigits: 3)
         if band.kind.hasGain {
             let gain = scale.gain(at: point.y)
             // Zero is easy to find again.
             band.gain = abs(gain) < limit / 40 ? 0 : min(max(gain, -limit), limit).rounded(toPlaces: 1)
         }
-        if band != bands[index] { bands[index] = band }
+        if band != old { equalizer.change(id) { $0 = band } }
     }
 }
 

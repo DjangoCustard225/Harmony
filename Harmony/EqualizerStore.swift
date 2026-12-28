@@ -17,10 +17,12 @@ final class EqualizerStore {
     private static let key = "equalizer"
     // Apart, so a page showing one of them isn't redrawn as another changes.
     var isOn: Bool { didSet { if isOn != oldValue { changed() } } }
-    var bands: [EqualizerBand] { didSet { if bands != oldValue { changed() } } }
+    private(set) var layout: EqualizerLayout { didSet { if layout.bands != oldValue.bands { changed() } } }
     private(set) var presets: [EqualizerPreset] { didSet { if presets != oldValue { changed() } } }
     /// The preset the bands still match, or nil once they've been changed.
     private(set) var preset: EqualizerPreset?
+    /// Whether the bands are worth keeping as a preset.
+    private(set) var canSave = false
     @ObservationIgnored let unit = EqualizerUnit()
     @ObservationIgnored private var saving: Task<Void, Never>?
 
@@ -28,15 +30,31 @@ final class EqualizerStore {
         let data = UserDefaults.standard.data(forKey: Self.key)
         let saved = data.flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
         isOn = saved.isOn
-        bands = Array(saved.bands.prefix(Equalizer.maximumBands))
+        layout = EqualizerLayout(saved.bands)
         presets = saved.presets
-        preset = matching()
+        match()
         apply()
+    }
+
+    var bands: [EqualizerBand] { layout.bands }
+
+    func select(_ id: Int) { if id != layout.selection { layout.select(id) } }
+    func addBand() { layout.add() }
+    func removeBand(_ id: Int) { layout.remove(id) }
+    func change(_ id: Int, _ edit: (inout EqualizerBand) -> Void) { layout.change(id, edit) }
+
+    /// For controls that change a band. They can outlast it by a moment, and then change nothing.
+    func binding(for slot: EqualizerLayout.Slot) -> Binding<EqualizerBand> {
+        Binding {
+            self.layout[slot.id] ?? slot.band
+        } set: { band in
+            if self.layout[slot.id] != band { self.layout.change(slot.id) { $0 = band } }
+        }
     }
 
     /// Plays with a preset, turning the equalizer on.
     func use(_ preset: EqualizerPreset) {
-        bands = preset.bands
+        layout.replace(with: preset.bands)
         isOn = true
     }
 
@@ -51,15 +69,16 @@ final class EqualizerStore {
         }
     }
 
-    func removePresets(at offsets: IndexSet) { presets.remove(atOffsets: offsets) }
+    func remove(_ removed: [EqualizerPreset]) { presets.removeAll { removed.contains($0) } }
 
-    private func matching() -> EqualizerPreset? {
-        (presets + EqualizerPreset.builtIn).first { $0.bands == bands }
+    private func match() {
+        let bands = bands, match = (presets + EqualizerPreset.builtIn).first { $0.bands == bands }
+        if match != preset { preset = match }
+        if canSave != (match == nil && !bands.isEmpty) { canSave.toggle() }
     }
 
     private func changed() {
-        let match = matching()
-        if match != preset { preset = match }
+        match()
         apply()
         save()
     }
