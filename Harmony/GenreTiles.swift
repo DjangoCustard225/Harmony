@@ -2,16 +2,19 @@ import HarmonyCore
 import SwiftUI
 import UIKit
 
-/// The library's genres as coloured tiles, for browsing from the search page like in Apple Music.
+/// Genres as coloured tiles, like on Apple Music's search page.
 struct GenreTiles: View {
+    @Environment(AppStore.self) private var store
     let genres: [Genre]
-    let art: GenreArt
 
     var body: some View {
+        // Counted in the library's order, so a genre has the same colour on every page.
+        let places = Dictionary(
+            store.genres.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
-            ForEach(Array(genres.enumerated()), id: \.element.id) { index, genre in
+            ForEach(genres) { genre in
                 NavigationLink(value: LibraryPage.genre(genre.name)) {
-                    GenreTile(genre: genre, index: index, art: art)
+                    GenreTile(genre: genre, index: places[genre.id] ?? 0)
                 }.buttonStyle(.plain)
             }
         }
@@ -21,10 +24,10 @@ struct GenreTiles: View {
 private struct GenreTile: View {
     @Environment(AppStore.self) private var store
     let genre: Genre
-    /// Its place in the list, which decides its colour.
+    /// Its place in the library's list, which decides its colour.
     let index: Int
-    let art: GenreArt
     @State private var picture: UIImage?
+    private var art: GenreArt { store.genreArt }
     private var color: UIColor { GenreArt.color(at: index) }
     private var key: NSString { "\(index):\(genre.name)" as NSString }
 
@@ -46,6 +49,8 @@ private struct GenreTile: View {
             .clipShape(.rect(cornerRadius: 14, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12)) }
             .contentShape(.rect(cornerRadius: 14, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(counted(genre.albumIDs.count, "album"))
             .task {
                 guard picture == nil, art.pictures.object(forKey: key) == nil,
                     let library = store.library, let id = art.cover(for: genre, in: store),
@@ -69,8 +74,8 @@ final class GenreArt {
     init() { pictures.countLimit = 60 }
 
     func cover(for genre: Genre, in store: AppStore) -> String? {
-        if let cover = covers[genre.name] { return cover }
         let choices = genre.albumIDs.prefix(12).compactMap { store.album($0)?.coverArt }
+        if let cover = covers[genre.name], choices.contains(cover) { return cover }
         let cover = choices.first { !covers.values.contains($0) } ?? choices.first
         covers[genre.name] = cover
         return cover

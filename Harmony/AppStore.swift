@@ -111,6 +111,8 @@ final class AppStore {
     let player: PlayerStore
     let artwork: ArtworkCache
     let appearance = ArtworkAppearance()
+    /// The pictures on genre tiles, shared by the Genres and Search pages.
+    @ObservationIgnored let genreArt = GenreArt()
     let artistProfiles: ArtistProfileStore
     let motionArtwork: MotionArtworkStore
     /// Gets artist and album info ready ahead of time, and clears what's no longer needed.

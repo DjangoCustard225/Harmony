@@ -5,7 +5,6 @@ struct MusicSearchView: View {
     @Environment(AppStore.self) private var store
     @Environment(AppNavigation.self) private var navigation
     @FocusState private var focused: Bool
-    @State private var art = GenreArt()
     @Binding var query: String
     @State private var results = SearchResults()
     @State private var filter = SearchFilter.all
@@ -22,7 +21,7 @@ struct MusicSearchView: View {
             if store.songs.isEmpty {
                 LibraryEmptyState(title: "Nothing to search", symbol: "magnifyingglass")
             } else if term.isEmpty, !store.genres.isEmpty {
-                ScrollView { GenreTiles(genres: store.genres, art: art).scrollPageContent() }.steadyBottom()
+                ScrollView { GenreTiles(genres: store.genres).scrollPageContent() }.steadyBottom()
             } else if term.isEmpty {
                 ContentUnavailableView(
                     "Search your library", systemImage: "magnifyingglass",

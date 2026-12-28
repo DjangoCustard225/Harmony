@@ -1,9 +1,8 @@
 import HarmonyCore
 import SwiftUI
 
-/// Every genre in the library, with how many albums each has.
+/// Every genre in the library, by name.
 struct GenresView: View {
-    @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
 
     var body: some View {
@@ -14,24 +13,7 @@ struct GenresView: View {
             } else if genres.isEmpty {
                 ContentUnavailableView("No genres", systemImage: "guitars")
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(genres) { genre in
-                            NavigationLink(value: LibraryPage.genre(genre.name)) {
-                                HStack {
-                                    Text(genre.name).font(.body).foregroundStyle(.primary).lineLimit(1)
-                                    Spacer()
-                                    Text(counted(genre.albumIDs.count, "album")).font(.subheadline)
-                                        .foregroundStyle(theme.secondary)
-                                }
-                                .padding(.vertical, 14).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                            RowDivider()
-                        }
-                    }
-                    .scrollPageContent()
-                }
-                .steadyBottom()
+                ScrollView { GenreTiles(genres: genres).scrollPageContent() }.steadyBottom()
             }
         }
         .navigationTitle("Genres")
