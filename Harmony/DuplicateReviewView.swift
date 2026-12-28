@@ -42,7 +42,7 @@ struct DuplicateReviewView: View {
         .pageBackground()
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Scan again", systemImage: "arrow.clockwise") { Task { await scan() } }
+                Button("Scan Again", systemImage: "arrow.clockwise") { Task { await scan() } }
                     .disabled(store.libraryBusy || store.songs.isEmpty)
             }
         }
@@ -102,7 +102,7 @@ struct DuplicateReviewView: View {
             } description: {
                 Text(store.duplicateWarnings.first ?? "Something went wrong while reading your library.")
             } actions: {
-                Button("Try again", systemImage: "arrow.clockwise") { Task { await scan() } }
+                Button("Try Again", systemImage: "arrow.clockwise") { Task { await scan() } }
                     .buttonStyle(.glass).controlSize(.large).disabled(store.libraryBusy)
             }
         } else if store.songs.isEmpty {

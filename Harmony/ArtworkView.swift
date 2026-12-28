@@ -39,6 +39,8 @@ struct CoverImage<Content: View>: View {
     private final class Shown {
         var key: String?
         var image: UIImage?
+        /// The cover the view last drew.
+        var drawn: String?
     }
 
     @Environment(AppStore.self) private var store
@@ -69,9 +71,16 @@ struct CoverImage<Content: View>: View {
     var body: some View {
         let key = key
         let _ = loads
-        content(image(for: key) ?? (keepsLast && id != nil ? shown.image : nil))
+        let current = image(for: key)
+        let _ = shown.drawn = current == nil ? nil : key
+        content(current ?? (keepsLast && id != nil ? shown.image : nil))
             .task(id: key) {
-                guard let key, let id, let library = store.library, image(for: key) == nil else { return }
+                guard let key, let id, let library = store.library else { return }
+                guard image(for: key) == nil else {
+                    // Another view loaded it after this one was drawn, such as while this one's tab was hidden.
+                    if shown.drawn != key { loads += 1 }
+                    return
+                }
                 let image = await store.artwork.image(id: id, library: library, size: size)
                 guard !Task.isCancelled, image != nil || shown.image != nil else { return }
                 shown.key = key

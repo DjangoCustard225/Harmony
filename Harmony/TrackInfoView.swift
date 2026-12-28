@@ -13,25 +13,30 @@ struct TrackInfoView: View {
                 Section("Song") {
                     field("Title", track.song.title)
                     field("Artist", track.song.artist)
-                    field("Album artist", track.song.albumArtist)
+                    field("Album Artist", track.song.albumArtist)
                     field("Album", track.song.album)
                     field("Genre", track.genre)
                     field("Year", track.year.map(String.init))
-                    field("Track number", track.song.track.map(String.init))
-                    field("Disc", track.song.discNumber.map(String.init))
+                    field("Track Number", track.song.track.map(String.init))
+                    field("Disc Number", track.song.discNumber.map(String.init))
                     field("Filename", track.originalFilename ?? track.filename)
-                    field("Location", store.library?.location(of: track))
+                    if let location = store.library?.location(of: track), !location.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Location")
+                            Text(location).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }
                 }.listRowBackground(theme.surface)
                 if let metadata = track.metadata {
                     Section("Audio") {
                         field("Format", track.song.suffix?.uppercased())
                         field("Duration", metadata.duration.map(TimeLabel.clock))
-                        field("Sample rate", metadata.sampleRate.map { "\($0) Hz" })
+                        field("Sample Rate", metadata.sampleRate.map { "\($0) Hz" })
                         field("Channels", metadata.channels.map(String.init))
-                        field("Bit depth", metadata.bitsPerSample.map { "\($0) bit" })
+                        field("Bit Depth", metadata.bitsPerSample.map { "\($0) bit" })
                         field("ReplayGain", replayGain(track, metadata))
                         field(
-                            "File size",
+                            "File Size",
                             metadata.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) })
                     }.listRowBackground(theme.surface)
                 }
@@ -97,14 +102,14 @@ private struct TrackEditView: View {
                 Section {
                     text("Title", $fields.title, placeholder: track.tagFields.title)
                     text("Artist", $fields.artist)
-                    text("Album artist", $fields.albumArtist)
+                    text("Album Artist", $fields.albumArtist)
                     text("Album", $fields.album)
                     text("Genre", $fields.genre)
                 }.listRowBackground(theme.surface)
                 Section {
                     number("Year", $year)
-                    number("Track number", $trackNumber)
-                    number("Disc", $disc)
+                    number("Track Number", $trackNumber)
+                    number("Disc Number", $disc)
                 }.listRowBackground(theme.surface)
                 if track.edits != nil || edited != track.tagFields {
                     Section {

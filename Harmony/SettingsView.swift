@@ -11,7 +11,7 @@ struct SettingsView: View {
                 NavigationLink {
                     PlaybackSettings()
                 } label: {
-                    Label("Crossfade", systemImage: "play.circle")
+                    CrossfadeLabel()
                 }
                 NavigationLink {
                     EqualizerView()
@@ -33,6 +33,24 @@ struct SettingsView: View {
         }
         .scrollIndicators(.never).steadyBottom()
         .listSectionSpacing(.compact).navigationTitle("Settings").pageBackground()
+    }
+}
+
+private struct CrossfadeLabel: View {
+    @AppStorage(PlayerStore.crossfadeKey) private var isOn = false
+    @AppStorage(PlayerStore.crossfadeSecondsKey) private var seconds = PlayerStore.defaultCrossfadeSeconds
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+
+    var body: some View {
+        LabeledContent {
+            if isOn { Text("\(Int(seconds)) s") }
+        } label: {
+            Label {
+                Text("Crossfade")
+            } icon: {
+                CrossfadeIcon().scaleEffect(scale)
+            }
+        }
     }
 }
 
@@ -120,11 +138,11 @@ private struct PlaybackSettings: View {
                     .onChange(of: crossfade) { store.player.refreshPreload() }
                 if crossfade {
                     VStack(alignment: .leading, spacing: 4) {
-                        LabeledContent("Crossfade length") {
+                        LabeledContent("Length") {
                             Text("\(Int(seconds)) s").monospacedDigit()
                         }
                         Slider(value: $seconds, in: PlayerStore.crossfadeRange, step: 1) {
-                            Text("Crossfade length")
+                            Text("Length")
                         } minimumValueLabel: {
                             Text("1 s").font(.caption).foregroundStyle(.secondary)
                         } maximumValueLabel: {

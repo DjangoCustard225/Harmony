@@ -546,7 +546,7 @@ struct NowPlayingView: View {
         if let error = interface.error {
             VStack(spacing: 6) {
                 Text(error).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.center)
-                Button("Retry playback", systemImage: "arrow.clockwise") { player.retry() }
+                Button("Try Again", systemImage: "arrow.clockwise") { player.retry() }
                     .buttonStyle(.bordered)
             }
         }

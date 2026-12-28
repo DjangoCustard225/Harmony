@@ -21,6 +21,7 @@ struct FavoritesView: View {
     }
 
     @Environment(AppStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @AppStorage("favoritesOrder") private var order = Order.recent
     @AppStorage("favoritesKind") private var kind = Kind.songs
     /// Sorted once when the favorites or the order change, rather than with every update of the page.
@@ -71,7 +72,7 @@ struct FavoritesView: View {
         .steadyBottom()
         .safeAreaBar(edge: .top) {
             GlassPicker(title: "Favorites", options: Kind.allCases, selection: $kind, label: \.rawValue)
-                .padding(.horizontal, 16).padding(.vertical, 6)
+                .padding(.horizontal, sizeClass == .regular ? 20 : 16).padding(.vertical, 6)
         }
         .navigationTitle("Favorites")
         .toolbar {

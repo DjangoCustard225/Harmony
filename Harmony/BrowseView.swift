@@ -11,7 +11,9 @@ struct BrowseView: View {
     var body: some View {
         let folders = store.linkedFolders
         Group {
-            if folders.isEmpty {
+            if !store.isLibraryLoaded {
+                LibraryLoadingIndicator()
+            } else if folders.isEmpty {
                 ContentUnavailableView {
                     Label("No linked folders", systemImage: "folder")
                 } actions: {
@@ -148,8 +150,7 @@ struct FolderBrowserView: View {
                             Divider().overlay(theme.border).padding(.leading, 66)
                         }
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    .background { NativeScrollToTop().frame(width: 0, height: 0) }
+                    .scrollPageContent()
                 }
                 .scrollIndicators(.never).steadyBottom()
             } else {

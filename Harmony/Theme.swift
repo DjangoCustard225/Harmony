@@ -16,7 +16,18 @@ extension View {
 
     /// Standard margins for the content of a scrolling page, plus the status-bar tap that scrolls it to the top.
     func scrollPageContent(vertical: CGFloat = 12) -> some View {
-        padding(.horizontal, 16).padding(.vertical, vertical).frame(maxWidth: .infinity)
+        modifier(ScrollPageContent(vertical: vertical))
+    }
+}
+
+private struct ScrollPageContent: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    let vertical: CGFloat
+
+    func body(content: Content) -> some View {
+        // In line with the page's title, which iOS moves in a little on iPad.
+        content.padding(.horizontal, sizeClass == .regular ? 20 : 16).padding(.vertical, vertical)
+            .frame(maxWidth: .infinity)
             .background { NativeScrollToTop().frame(width: 0, height: 0) }
     }
 }

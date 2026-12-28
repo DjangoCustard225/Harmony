@@ -219,7 +219,7 @@ struct ArtistDetailView: View {
             HStack {
                 Text("Artist details couldn’t load.").foregroundStyle(theme.secondary)
                 Spacer()
-                Button("Retry") { Task { await loadInfo(force: true) } }.fontWeight(.semibold)
+                Button("Try Again") { Task { await loadInfo(force: true) } }.fontWeight(.semibold)
             }
         } else {
             Text("No artist description available.").foregroundStyle(theme.secondary)

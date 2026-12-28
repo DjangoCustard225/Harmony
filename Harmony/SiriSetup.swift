@@ -62,42 +62,42 @@
         }
     }
 
-    /// Lets Siri use Harmony, and says what it can do.
+    /// Lets Siri use Harmony, and says what it can do. Gone once it's allowed.
     struct SiriSettings: View {
         @Environment(\.appTheme) private var theme
         @Environment(\.openURL) private var openURL
         @State private var status = INPreferences.siriAuthorizationStatus()
 
         var body: some View {
-            Section {
-                if status == .authorized {
-                    LabeledContent {
-                        Text("On")
-                    } label: {
-                        Label("Use with Siri", systemImage: "waveform")
+            Group {
+                // Nothing is left to set once Siri may use the app.
+                if status != .authorized {
+                    Section {
+                        Button("Use with Siri", systemImage: "waveform", action: allow)
+                    } header: {
+                        Text("Siri")
+                    } footer: {
+                        Text("Say “Play Coldplay in Harmony”, or “Add this song to my Road Trip playlist in Harmony”.")
                     }
-                } else {
-                    Button("Use with Siri", systemImage: "waveform") {
-                        if status == .notDetermined {
-                            INPreferences.requestSiriAuthorization { status in
-                                Task { @MainActor in
-                                    self.status = status
-                                    SiriSetup.shared.update()
-                                }
-                            }
-                        } else if let settings = URL(string: UIApplication.openSettingsURLString) {
-                            openURL(settings)
-                        }
-                    }
+                    .listRowBackground(theme.surface)
                 }
-            } header: {
-                Text("Siri")
-            } footer: {
-                Text("Say “Play Coldplay in Harmony”, or “Add this song to my Road Trip playlist in Harmony”.")
             }
-            .listRowBackground(theme.surface)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 status = INPreferences.siriAuthorizationStatus()
+            }
+        }
+
+        /// iOS makes every app ask first. Once turned down, only the Settings app can allow it.
+        private func allow() {
+            if status == .notDetermined {
+                INPreferences.requestSiriAuthorization { status in
+                    Task { @MainActor in
+                        self.status = status
+                        SiriSetup.shared.update()
+                    }
+                }
+            } else if let settings = URL(string: UIApplication.openSettingsURLString) {
+                openURL(settings)
             }
         }
     }

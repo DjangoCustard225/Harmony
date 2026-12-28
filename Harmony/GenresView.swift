@@ -31,6 +31,7 @@ struct GenresView: View {
                     }
                     .scrollPageContent()
                 }
+                .steadyBottom()
             }
         }
         .navigationTitle("Genres")
@@ -55,6 +56,7 @@ struct GenreAlbumsView: View {
             }
             .scrollPageContent()
         }
+        .steadyBottom()
         .navigationTitle(genre)
         .pageBackground()
     }

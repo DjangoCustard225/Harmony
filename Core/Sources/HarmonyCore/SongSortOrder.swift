@@ -8,7 +8,7 @@ public enum SongSortOrder: String, CaseIterable, Identifiable, Sendable {
         case .title: "Title"
         case .artist: "Artist"
         case .album: "Album"
-        case .recentlyAdded: "Recently added"
+        case .recentlyAdded: "Recently Added"
         case .duration: "Duration"
         }
     }

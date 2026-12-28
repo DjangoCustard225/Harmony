@@ -209,7 +209,7 @@ struct ImportMusicButton: View {
                     Text("Importing…")
                 }
             } else {
-                Label("Import music", systemImage: "plus")
+                Label("Import Music", systemImage: "plus")
             }
         }
         .buttonStyle(.glass).controlSize(.large)

@@ -112,8 +112,6 @@ struct LatestRelease: View {
     @Environment(\.appTheme) private var theme
     let album: Album
 
-    private var songs: String { album.songs.count == 1 ? "1 Song" : "\(album.songs.count) Songs" }
-
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         AlbumLink(album: album) {
@@ -124,7 +122,7 @@ struct LatestRelease: View {
                         Text(date).font(.footnote).foregroundStyle(theme.secondary)
                     }
                     Text(album.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
-                    Text(songs).font(.footnote).foregroundStyle(theme.secondary)
+                    Text(counted(album.songs.count, "song")).font(.footnote).foregroundStyle(theme.secondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -163,7 +161,7 @@ struct LatestReleaseFeature: View {
                     VStack(alignment: .leading, spacing: 2) {
                         if let date = album.released?.text { Text(date).foregroundStyle(theme.secondary) }
                         Text(album.name).fontWeight(.semibold).foregroundStyle(.primary).lineLimit(3)
-                        Text(counted(album.songs.count, "Song", "Songs")).foregroundStyle(theme.secondary)
+                        Text(counted(album.songs.count, "song")).foregroundStyle(theme.secondary)
                     }.font(.subheadline)
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle()).accessibilityElement(children: .combine)

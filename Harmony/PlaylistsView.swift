@@ -7,7 +7,7 @@ enum PlaylistOrder: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .newest: "Recently added"
+        case .newest: "Recently Added"
         case .name: "A–Z"
         }
     }
@@ -85,7 +85,8 @@ struct PlaylistsView: View {
                 NavigationLink(value: LibraryPage.playlist(playlist)) {
                     PlaylistRow(playlist: playlist)
                 }
-                .listRowBackground(Color.clear)
+                .navigationLinkIndicatorVisibility(.hidden).listRowBackground(Color.clear)
+                .listRowSeparator(playlist.id == playlists.first?.id ? .hidden : .automatic, edges: .top)
                 .contextMenu {
                     PlaylistMenuItems(playlist: playlist)
                     Section {

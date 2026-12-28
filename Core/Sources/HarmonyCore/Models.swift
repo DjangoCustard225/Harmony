@@ -103,7 +103,7 @@ public enum AlbumOrder: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .alphabeticalByName: "A–Z"
-        case .newest: "Recently added"
+        case .newest: "Recently Added"
         }
     }
 }

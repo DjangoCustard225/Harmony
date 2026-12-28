@@ -48,7 +48,8 @@ struct LyricsView: View {
             VStack(spacing: 10) {
                 Image(systemName: "quote.bubble").font(.largeTitle).foregroundStyle(.white.opacity(0.5))
                 Text("No lyrics available").font(.headline)
-            }.padding(.top, 60).accessibilityElement(children: .combine)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityElement(children: .combine)
         }
     }
 

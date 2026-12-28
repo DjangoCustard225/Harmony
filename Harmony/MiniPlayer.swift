@@ -81,7 +81,9 @@ struct MiniPlayerTitle: View {
             Text(song.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
             Text(interface.error == nil ? song.artistName : "Playback needs attention")
                 .font(.caption2).foregroundStyle(theme.secondary).lineLimit(1)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // The bar doesn't grow, so neither do its words once they fill it.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -91,7 +93,9 @@ enum MiniPlayerSymbol: View {
     var body: some View {
         switch self {
         case .playPause: PlayPause()
-        case .next: Image(systemName: "forward.fill").font(.title3).frame(width: 44, height: 44)
+        case .next:
+            Image(systemName: "forward.fill").font(.title3).dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .frame(width: 44, height: 44)
         }
     }
 
@@ -105,7 +109,7 @@ enum MiniPlayerSymbol: View {
                 } else {
                     Image(systemName: interface.isPlaying ? "pause.fill" : "play.fill").font(.title3)
                 }
-            }.frame(width: 44, height: 44)
+            }.dynamicTypeSize(...DynamicTypeSize.xLarge).frame(width: 44, height: 44)
         }
     }
 }
@@ -179,7 +183,8 @@ struct FloatingPlayerTitle: View {
                         Text(song.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                         Text(interface.error == nil ? song.artistName : "Playback needs attention")
                             .font(.footnote).foregroundStyle(theme.secondary)
-                    }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    }.lineLimit(1).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(Rectangle())
                 // Another song's title is there at once. The glass around it needs its animations.

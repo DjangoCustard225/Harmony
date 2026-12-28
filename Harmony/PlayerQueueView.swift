@@ -342,7 +342,7 @@ private struct RepeatIcon: View {
 }
 
 /// One song's volume falling as the next one's rises.
-private struct CrossfadeIcon: View {
+struct CrossfadeIcon: View {
     var body: some View {
         ZStack {
             curve(rising: false)

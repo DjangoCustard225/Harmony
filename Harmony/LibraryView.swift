@@ -11,6 +11,7 @@ struct LibraryHomeView: View {
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @Environment(AppNavigation.self) private var navigation
+    @ScaledMetric(relativeTo: .title3) private var iconWidth: CGFloat = 32
 
     var body: some View {
         ScrollView {
@@ -19,7 +20,7 @@ struct LibraryHomeView: View {
                 if !navigation.hasSidebar {
                     ForEach(LibrarySection.allCases) { section in
                         link(section)
-                        RowDivider(inset: section == LibrarySection.allCases.last ? 0 : 48)
+                        RowDivider(inset: section == LibrarySection.allCases.last ? 0 : iconWidth + 16)
                     }
                 }
                 if !store.isLibraryLoaded {
@@ -46,7 +47,7 @@ struct LibraryHomeView: View {
     private func link(_ section: LibrarySection) -> some View {
         NavigationLink(value: LibraryPage.section(section)) {
             HStack(spacing: 16) {
-                Image(systemName: section.symbol).font(.title3).foregroundStyle(theme.secondary).frame(width: 32)
+                Image(systemName: section.symbol).font(.title3).foregroundStyle(theme.secondary).frame(width: iconWidth)
                 Text(section.title).font(.title3).foregroundStyle(.primary)
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(theme.secondary)
@@ -113,7 +114,7 @@ struct LibraryView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Section("Sort by") {
+                        Section("Sort By") {
                             Picker("Sort songs", selection: $store.songOrder) {
                                 ForEach(SongSortOrder.allCases) { order in Text(order.title).tag(order) }
                             }
