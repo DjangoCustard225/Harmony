@@ -69,7 +69,8 @@ struct FavoritesView: View {
             }
             .scrollPageContent()
         }
-        .steadyBottom()
+        // Each kind starts at the top. A shorter list would be blank where a longer one was scrolled to.
+        .steadyBottom().id(kind)
         .safeAreaBar(edge: .top) {
             GlassPicker(title: "Favorites", options: Kind.allCases, selection: $kind, label: \.rawValue)
                 .padding(.horizontal, sizeClass == .regular ? 20 : 16).padding(.vertical, 6)

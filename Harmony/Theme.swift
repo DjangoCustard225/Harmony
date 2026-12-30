@@ -42,12 +42,18 @@ struct RowDivider: View {
 private struct PageBackground: ViewModifier {
     /// Only known inside `searchable`, so pages with a search field use this modifier before that one.
     @Environment(\.isSearching) private var isSearching
+    @State private var closesSearch = false
 
     func body(content: Content) -> some View {
         content.background(AppBackground()).scrollContentBackground(.hidden).scrollEdgeEffectStyle(.soft, for: .all)
             .scrollIndicators(.never)
-            // Closing a search over a shrunk bar loses its title and buttons (iOS 27), so it opens up for a search.
-            .toolbarMinimizationBehavior(isSearching ? .never : .onScrollDown, for: .navigationBar)
+            .toolbarMinimizationBehavior(closesSearch ? .never : .onScrollDown, for: .navigationBar)
+            // Closing a search over a shrunk bar loses its title and buttons (iOS 27), so the bar opens up meanwhile.
+            .onChange(of: isSearching) { closesSearch = !isSearching }
+            .task(id: closesSearch) {
+                guard closesSearch, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+                closesSearch = false
+            }
             // The top bar shrinks on scroll, but the page's insets stay put. Otherwise a swipe back that starts
             // with a shrunk bar loops forever (iOS 27): new insets move the scroll offset, which resizes the bar.
             .toolbarMinimizationSafeAreaAdjustment(.disabled, for: .navigationBar)

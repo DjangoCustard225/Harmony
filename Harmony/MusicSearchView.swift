@@ -8,9 +8,12 @@ struct MusicSearchView: View {
     @Binding var query: String
     @State private var results = SearchResults()
     @State private var filter = SearchFilter.all
-    /// True while typing pauses before a search; earlier results stay up meanwhile.
-    @State private var searching = false
-    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// What `results` was searched for; they stay up while typing pauses before the next search.
+    @State private var searched = ""
+    /// Nothing as soon as the search closes, rather than once the field has emptied.
+    private var term: String {
+        navigation.searching ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    }
     private enum SearchFilter: String, CaseIterable {
         case all = "All", albums = "Albums", artists = "Artists", songs = "Songs"
     }
@@ -31,14 +34,16 @@ struct MusicSearchView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         if !visibleResultsEmpty {
                             resultContent
-                        } else if searching {
-                            ProgressView().accessibilityLabel("Searching").frame(maxWidth: .infinity)
+                        } else if searched != term {
+                            LibraryLoadingIndicator().accessibilityLabel("Searching").frame(maxWidth: .infinity)
                                 .padding(.vertical, 20)
                         } else {
                             ContentUnavailableView.search(text: term).padding(.top, 24)
                         }
                     }.scrollPageContent(vertical: 16)
-                }.steadyBottom()
+                }
+                // New results start at the top. A shorter list would be blank where a longer one was scrolled to.
+                .steadyBottom().id("\(filter.rawValue):\(searched)")
             }
         }
         .navigationTitle("Search").navigationBarTitleDisplayMode(.large).pageBackground()
@@ -62,16 +67,17 @@ struct MusicSearchView: View {
         .task(id: "\(store.catalogRevision):\(term)") {
             guard !term.isEmpty else {
                 results = SearchResults()
-                searching = false
+                searched = ""
+                // The next search starts with everything. The filters are still on screen while this one closes.
+                if !navigation.searching, (try? await Task.sleep(for: .seconds(1))) != nil { filter = .all }
                 return
             }
-            searching = true
             // Wait for a pause in typing; a newer query cancels this one and owns the state.
             guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
             let found = await store.search(term)
             guard !Task.isCancelled else { return }
             results = found
-            searching = false
+            searched = term
         }
     }
 

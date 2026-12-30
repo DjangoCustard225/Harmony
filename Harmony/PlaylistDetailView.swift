@@ -74,7 +74,7 @@ struct PlaylistDetailView: View {
         let songs = entries.map(\.song)
         return LazyVStack(alignment: .leading, spacing: 0) {
             RowDivider()
-            ForEach(Array(entries.enumerated()), id: \.element.position) { index, entry in
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                 VStack(alignment: .leading, spacing: 0) {
                     AlbumTrackRow(
                         song: entry.song, number: index + 1, showArtist: true,
@@ -129,7 +129,7 @@ private struct PlaylistEditor: View {
                 if let playlist = store.playlist(playlistID) {
                     let entries = store.entries(in: playlist)
                     List {
-                        ForEach(entries, id: \.position) { entry in
+                        ForEach(entries) { entry in
                             CompactSongLabel(song: entry.song, artwork: 40)
                                 .listRowBackground(Color.clear)
                         }
@@ -161,6 +161,8 @@ private struct PlaylistSongPicker: View {
     @State private var selected: [String] = []
     /// Songs matching the search; nil without one. Earlier results stay up while a new search runs.
     @State private var found: [Song]?
+    /// What `found` was searched for.
+    @State private var searched = ""
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     @concurrent private static func matches(_ term: String, in songs: [Song]) async -> [Song] {
@@ -179,7 +181,9 @@ private struct PlaylistSongPicker: View {
                 } else if results.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else {
-                    List(results) { song in row(song) }.listStyle(.plain)
+                    // New results start at the top.
+                    List(results) { song in row(song) }.listStyle(.plain).keyboardCovers()
+                        .id(term.isEmpty ? "" : searched)
                 }
             }
             .pageBackground()
@@ -194,9 +198,13 @@ private struct PlaylistSongPicker: View {
                 // Wait for a pause in typing; a newer search cancels this one.
                 guard (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
                 let matches = await Self.matches(term, in: store.songs)
-                if !Task.isCancelled { found = matches }
+                guard !Task.isCancelled else { return }
+                found = matches
+                searched = term
             }
             .navigationTitle("Add to “\(playlist.name)”").navigationBarTitleDisplayMode(.inline)
+            // A swipe down would lose the picked songs without a word.
+            .interactiveDismissDisabled(!selected.isEmpty)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

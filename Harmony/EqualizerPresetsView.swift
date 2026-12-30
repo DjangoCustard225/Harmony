@@ -85,6 +85,8 @@ private struct HeadphoneSearchView: View {
     @State private var query = ""
     @State private var all: [MeasuredHeadphones]?
     @State private var found: [MeasuredHeadphones] = []
+    /// What `found` was searched for.
+    @State private var searched = ""
     @State private var failed = false
     @State private var loading: MeasuredHeadphones?
     @State private var problem: String?
@@ -105,7 +107,8 @@ private struct HeadphoneSearchView: View {
             } else if found.isEmpty, !query.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
-                List(found, id: \.self) { row($0) }.listStyle(.plain).steadyBottom()
+                // New results start at the top.
+                List(found, id: \.self) { row($0) }.listStyle(.plain).steadyBottom().id(searched)
             }
         }
         .navigationTitle("Headphones").navigationBarTitleDisplayMode(.inline)
@@ -113,11 +116,13 @@ private struct HeadphoneSearchView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Brand and model")
         .autocorrectionDisabled()
         .task(id: query) {
-            guard let all else { return }
+            guard let all, query != searched else { return }
             // Wait for a pause in typing; a newer search cancels this one.
             guard (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
             let matches = await HeadphoneCorrections.matching(query, in: all)
-            if !Task.isCancelled { found = matches }
+            guard !Task.isCancelled else { return }
+            found = matches
+            searched = query
         }
         .alert("Couldn’t load correction", isPresented: $problem.isPresent()) {
         } message: {
@@ -128,7 +133,9 @@ private struct HeadphoneSearchView: View {
     private func load() async {
         do {
             let list = try await HeadphoneCorrections.all()
+            let query = query
             found = await HeadphoneCorrections.matching(query, in: list)
+            searched = query
             all = list
         } catch {
             if !Task.isCancelled { failed = true }

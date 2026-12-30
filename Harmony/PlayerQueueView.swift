@@ -237,7 +237,7 @@ private struct QueueList: UIViewRepresentable {
             cell.configurationUpdateHandler = { cell, state in
                 var background = UIBackgroundConfiguration.clear()
                 background.cornerRadius = 10
-                if state.cellDragState != .none {
+                if state.isReordering || state.cellDragState != .none {
                     background.backgroundColor = UIColor(white: 0.25, alpha: 0.9)
                 } else if state.isHighlighted {
                     background.backgroundColor = .white.withAlphaComponent(0.1)

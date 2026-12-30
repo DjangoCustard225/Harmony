@@ -104,4 +104,22 @@ final class PlaylistTests: XCTestCase {
         XCTAssertEqual(visible().map(\.song.id), ["a", "c"])
         XCTAssertEqual(playlists.playlist(id)?.songIDs.contains("gone"), true)
     }
+
+    func testEntriesKeepTheirIdentityWhenOthersChange() {
+        let library = LocalLibraryIndex(
+            tracks: ["a", "b", "c"].map {
+                LocalTrack(id: $0, filename: "\($0).mp3", title: $0, artist: nil, album: nil)
+            })
+        var playlists = PlaylistCollection()
+        let id = playlists.create(name: "Mix", songIDs: ["a", "b", "a", "c"]).id
+        func ids() -> [PlaylistEntry.ID] {
+            PlaylistCollection.entries(in: playlists.playlist(id)!, library: library).map(\.id)
+        }
+        let before = ids()
+        XCTAssertEqual(Set(before).count, 4)
+        playlists.remove(at: IndexSet(integer: 1), from: id)
+        XCTAssertEqual(ids(), [before[0], before[2], before[3]])
+        playlists.move(from: [2], to: 0, in: id)
+        XCTAssertEqual(ids(), [before[3], before[0], before[2]])
+    }
 }

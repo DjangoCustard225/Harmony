@@ -20,10 +20,19 @@ public struct Playlist: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-public struct PlaylistEntry: Hashable, Sendable {
+public struct PlaylistEntry: Hashable, Identifiable, Sendable {
     /// Index in the playlist's `songIDs`.
     public let position: Int
     public let song: Song
+    /// How many times the song is in the playlist before this entry.
+    public let copy: Int
+
+    /// Stays with the entry when others are moved or removed, so lists animate the right row.
+    public var id: ID { ID(song: song.id, copy: copy) }
+    public struct ID: Hashable, Sendable {
+        let song: String
+        let copy: Int
+    }
 }
 
 public struct PlaylistCollection: Codable, Sendable {
@@ -110,8 +119,11 @@ public struct PlaylistCollection: Codable, Sendable {
 
     /// Same as `entries(in:library:)` with a prebuilt ID lookup, for resolving many playlists.
     public static func entries(in playlist: Playlist, songs byID: [String: Song]) -> [PlaylistEntry] {
-        playlist.songIDs.enumerated().compactMap { position, id in
-            byID[id].map { PlaylistEntry(position: position, song: $0) }
+        var copies: [String: Int] = [:]
+        return playlist.songIDs.enumerated().compactMap { position, id in
+            guard let song = byID[id] else { return nil }
+            defer { copies[id, default: 0] += 1 }
+            return PlaylistEntry(position: position, song: song, copy: copies[id, default: 0])
         }
     }
 

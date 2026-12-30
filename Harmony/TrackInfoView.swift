@@ -123,10 +123,13 @@ private struct TrackEditView: View {
                     }.listRowBackground(theme.surface)
                 }
             }
-            .scrollIndicators(.never)
+            // The number pad has no key that closes it.
+            .scrollIndicators(.never).scrollDismissesKeyboard(.immediately)
             .scrollContentBackground(.hidden)
             .navigationTitle("Edit Song").navigationBarTitleDisplayMode(.inline)
             .pageBackground()
+            // A swipe down would lose the changes without a word.
+            .interactiveDismissDisabled(edited != track.fields)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
