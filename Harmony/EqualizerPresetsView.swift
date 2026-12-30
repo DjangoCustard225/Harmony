@@ -109,9 +109,9 @@ private struct HeadphoneSearchView: View {
             }
         }
         .navigationTitle("Headphones").navigationBarTitleDisplayMode(.inline)
+        .pageBackground()
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Brand and model")
         .autocorrectionDisabled()
-        .pageBackground()
         .task(id: query) {
             guard let all else { return }
             // Wait for a pause in typing; a newer search cancels this one.

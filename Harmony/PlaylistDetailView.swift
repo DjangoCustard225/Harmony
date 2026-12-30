@@ -182,6 +182,7 @@ private struct PlaylistSongPicker: View {
                     List(results) { song in row(song) }.listStyle(.plain)
                 }
             }
+            .pageBackground()
             .searchable(
                 text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums"
             )
@@ -196,7 +197,6 @@ private struct PlaylistSongPicker: View {
                 if !Task.isCancelled { found = matches }
             }
             .navigationTitle("Add to “\(playlist.name)”").navigationBarTitleDisplayMode(.inline)
-            .pageBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
