@@ -80,7 +80,8 @@ final class LibraryInfoKeeper {
         restart()
     }
 
-    private func resumeIfIdle() { if !isWorking { restart() } }
+    /// Something that held the work up may have changed.
+    func resumeIfIdle() { if !isWorking { restart() } }
 
     private func restart() {
         work?.cancel()

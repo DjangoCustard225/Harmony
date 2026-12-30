@@ -4,7 +4,7 @@ import UIKit
 /// It grows and brightens under a finger.
 class PlayerBar: UIControl {
     /// How much of the bar is filled, from 0 to 1.
-    final var fraction: CGFloat = 0 { didSet { if fraction != oldValue { setNeedsLayout() } } }
+    final var fraction: CGFloat = 0 { didSet { if filled(fraction) != filled(oldValue) { setNeedsLayout() } } }
     /// Off while the bar can't be dragged.
     final var draggable = true
     final private(set) var trackingCancelled = false
@@ -38,12 +38,18 @@ class PlayerBar: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// How wide the filled part is, in whole pixels. A long song takes several updates to fill the next one.
+    private func filled(_ fraction: CGFloat) -> CGFloat {
+        let scale = max(1, traitCollection.displayScale)
+        return (bounds.width * min(1, max(0, fraction)) * scale).rounded() / scale
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let height: CGFloat = scrubbing ? 12 : 7
         rail.frame = CGRect(x: 0, y: bounds.midY - height / 2, width: bounds.width, height: height)
         rail.layer.cornerRadius = height / 2
-        progress.frame = CGRect(x: 0, y: 0, width: bounds.width * min(1, max(0, fraction)), height: height)
+        progress.frame = CGRect(x: 0, y: 0, width: filled(fraction), height: height)
         rail.backgroundColor = tint.withAlphaComponent(0.25)
         progress.backgroundColor = scrubbing ? .white.withAlphaComponent(0.95) : tint.withAlphaComponent(fill)
     }

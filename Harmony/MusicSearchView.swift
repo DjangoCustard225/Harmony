@@ -59,7 +59,7 @@ struct MusicSearchView: View {
             navigation.searchRequested = false
         }
         // Searching again after a library change drops removed songs from the results.
-        .task(id: "\(store.sessionID):\(term)") {
+        .task(id: "\(store.catalogRevision):\(term)") {
             guard !term.isEmpty else {
                 results = SearchResults()
                 searching = false

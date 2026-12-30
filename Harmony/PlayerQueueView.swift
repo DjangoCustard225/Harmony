@@ -289,9 +289,9 @@ private struct PlaybackModes: View {
     @AppStorage(PlayerStore.crossfadeKey) private var crossfade = false
 
     var body: some View {
-        let mode = interface.queue.repeatMode
+        let mode = interface.repeatMode
         HStack(spacing: 13) {
-            capsule("Shuffle", on: interface.queue.shuffled) {
+            capsule("Shuffle", on: interface.shuffled) {
                 store.player.toggleShuffle()
             } icon: {
                 Image(systemName: "shuffle")

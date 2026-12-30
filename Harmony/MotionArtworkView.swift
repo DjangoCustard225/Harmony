@@ -230,14 +230,24 @@ struct MotionCoverView: View {
     @State private var visible = true
     /// Whether no other page is on top.
     @State private var onScreen = true
+    @State private var savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    private struct Request: Equatable {
+        let source: AlbumMotion.Clip
+        let still: Bool
+    }
 
     var body: some View {
-        Clip(url: video, plays: visible && onScreen && !interface.expanded)
+        let still = reduceMotion || savesPower
+        Clip(url: still ? nil : video, plays: visible && onScreen && !interface.expanded)
             .onScrollVisibilityChange(threshold: 0.1) { visible = $0 }
             .onAppear { onScreen = true }
             .onDisappear { onScreen = false }
-            .task(id: clip.source) {
-                guard !reduceMotion, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+            .onReceive(
+                NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)
+            ) { _ in savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled }
+            .task(id: Request(source: clip.source, still: still)) {
+                guard !still else { return }
                 // A page that's only passed through doesn't need it, and mobile data is left for the music.
                 guard (try? await Task.sleep(for: .seconds(0.5))) != nil else { return }
                 video = await store.motionArtwork.video(of: clip, ahead: true)

@@ -9,12 +9,18 @@ import HarmonyCore
 @MainActor
 @Observable
 final class PlaybackInterfaceState {
-    fileprivate(set) var queue = PlaybackQueue()
+    /// The whole queue, for the page that lists it. Any edit changes it, so other views read the parts below,
+    /// which only change when they're different.
+    private(set) var queue = PlaybackQueue()
+    private(set) var current: Song?
     /// The playing song's ID, changed only when a different song starts.
     private(set) var currentID: String?
     /// Changed only when the first song starts or the last one goes.
     private(set) var hasSong = false
-    var current: Song? { queue.current }
+    private(set) var shuffled = false
+    private(set) var repeatMode = RepeatMode.off
+    /// The cover of the song after the playing one.
+    private(set) var nextCover: String?
     fileprivate(set) var expanded = false
     fileprivate(set) var isPlaying = false
     fileprivate(set) var buffering = false
@@ -30,8 +36,13 @@ final class PlaybackInterfaceState {
 
     fileprivate func update(queue: PlaybackQueue) {
         self.queue = queue
-        if currentID != queue.current?.id { currentID = queue.current?.id }
-        if hasSong != (currentID != nil) { hasSong.toggle() }
+        let current = queue.current, nextCover = queue.upcoming.first?.coverArt
+        if self.current != current { self.current = current }
+        if currentID != current?.id { currentID = current?.id }
+        if hasSong != (current != nil) { hasSong.toggle() }
+        if shuffled != queue.shuffled { shuffled = queue.shuffled }
+        if repeatMode != queue.repeatMode { repeatMode = queue.repeatMode }
+        if self.nextCover != nextCover { self.nextCover = nextCover }
     }
 }
 
@@ -84,6 +95,7 @@ final class PlayerStore {
     private(set) var buffering = false {
         didSet { if interface.buffering != buffering { interface.buffering = buffering } }
     }
+    /// The time played as the open player shows it. It's up to a second old while that's closed, unlike `position`.
     @Published private(set) var elapsed: Double = 0 {
         didSet {
             let seconds = elapsed.isFinite ? Int(elapsed) : 0
@@ -102,7 +114,11 @@ final class PlayerStore {
     }
     @Published var expanded = false {
         didSet {
-            if interface.expanded != expanded { interface.expanded = expanded }
+            guard expanded != oldValue else { return }
+            interface.expanded = expanded
+            // It opens with the right time, which then moves smoothly.
+            if expanded { tick() }
+            runClock()
         }
     }
     /// Plays the current song and, with crossfade on, blends it into the next one.
@@ -199,6 +215,11 @@ final class PlayerStore {
     /// Play was pressed before the saved queue was back, as a car does when it connects.
     private var resumeWhenRestored = false
     var current: Song? { queue.current }
+    /// The time played right now.
+    var position: Double {
+        guard timeline.pendingSeek == nil, let time = player.timing?.elapsed, time.isFinite else { return elapsed }
+        return duration > 0 ? min(duration, max(0, time)) : max(0, time)
+    }
 
     init(artwork: ArtworkCache, motionArtwork: MotionArtworkStore) {
         self.artwork = artwork
@@ -217,13 +238,13 @@ final class PlayerStore {
         }
     }
 
-    /// Moves the time along while a song plays. Nothing shows it in the background, where it only
+    /// Moves the time along while a song plays. Only the open player shows it; the rest of the time it just
     /// keeps the saved position fresh.
     private func runClock() {
         clock?.invalidate()
         clock = nil
         guard isPlaying else { return }
-        let interval = inBackground ? 1 : 0.1
+        let interval = expanded && !inBackground ? 0.1 : 1
         let clock = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -378,7 +399,7 @@ final class PlayerStore {
         // At launch, before the last queue is back, there's nothing newer to remember.
         guard current != nil else { return }
         // A song that has finished starts over next time.
-        let position = position ?? (atEnd ? 0 : elapsed)
+        let position = position ?? (atEnd ? 0 : self.position)
         savedPosition = position
         UserDefaults.standard.set(position, forKey: Self.positionKey)
         UserDefaults.standard.set(current?.id, forKey: Self.positionSongKey)
@@ -423,12 +444,18 @@ final class PlayerStore {
         }
     }
 
-    func refreshMetadata(_ songs: [Song]) {
+    /// Takes over songs' new tags. With `newCovers`, a song can also have another picture under the same ID.
+    func refreshMetadata(_ songs: [Song], newCovers: Bool = false) {
         let oldArtwork = current?.coverArt
         queue.refreshMetadata(songs)
-        if current?.coverArt != oldArtwork, let id = current?.coverArt, let library {
+        if newCovers || current?.coverArt != oldArtwork {
             artworkTask?.cancel()
-            loadArtwork(id: id, library: library, playbackID: playbackID)
+            if let id = current?.coverArt, let library {
+                loadArtwork(id: id, library: library, playbackID: playbackID)
+            } else {
+                mediaArtwork = nil
+                artworkRevision = nil
+            }
         }
         updateNowPlaying(force: true)
     }
@@ -564,7 +591,7 @@ final class PlayerStore {
     }()
 
     /// Opens the current song again where it was.
-    func retry() { loadCurrent(at: atEnd ? 0 : elapsed) }
+    func retry() { loadCurrent(at: atEnd ? 0 : position) }
     func seek(_ seconds: Double) {
         guard canSeek, loadedSongID != nil else { return }
         guard let request = timeline.beginSeek(to: seconds) else { return }
@@ -589,7 +616,7 @@ final class PlayerStore {
     }
 
     func previous() {
-        if elapsed <= 3, queue.previous() {
+        if position <= 3, queue.previous() {
             loadCurrent()
         } else if loadedSongID == nil {
             loadCurrent(autoplay: wantsPlayback)
@@ -615,7 +642,7 @@ final class PlayerStore {
     func removeFromQueue(_ ids: Set<String>, replacements: [String: Song] = [:]) {
         guard current != nil else { return }
         let playing = wantsPlayback
-        let position = elapsed
+        let position = position
         switch queue.remove(ids, replacements: replacements) {
         case .unchanged: break
         case .replaced: loadCurrent(autoplay: playing, at: position)
@@ -811,7 +838,6 @@ final class PlayerStore {
         artworkRevision = nil
         refreshTiming()
         syncPlaying()
-        updateNowPlaying(force: true)
         if let id = current?.coverArt, let library {
             loadArtwork(id: id, library: library, playbackID: playbackID)
         }
@@ -890,13 +916,10 @@ final class PlayerStore {
             artworkRevision: artworkRevision, seekID: timeline.pendingSeek?.id,
             failed: error != nil)
         guard publication.shouldPublish(state, force: force) else { return }
-        // Capture the precise reference time on transport changes rather than the last UI tick.
-        let actualTime = player.timing?.elapsed ?? .nan
-        let position = timeline.pendingSeek == nil && actualTime.isFinite ? max(0, actualTime) : elapsed
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: song.title, MPMediaItemPropertyArtist: song.artistName,
             MPMediaItemPropertyAlbumTitle: song.album ?? "", MPMediaItemPropertyPlaybackDuration: duration,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: duration > 0 ? min(duration, position) : position,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: rate,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]

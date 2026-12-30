@@ -27,7 +27,7 @@ struct AlbumDetailView: View {
             heading(shown, alignment: alignment)
             if beside, let notes { AlbumNotes(album: shown, html: notes, beside: true) }
             if current != nil {
-                PlaybackButtons(songs: songs, alignment: alignment) { FavoriteCircle(id: album.id, kind: .album) }
+                PlaybackButtons(songs: songs, alignment: alignment) { FavoriteCircle(id: shown.id, kind: .album) }
             }
             if !beside, let notes { AlbumNotes(album: shown, html: notes, beside: false) }
         } content: {

@@ -26,16 +26,19 @@ private struct GenreTile: View {
     let genre: Genre
     /// Its place in the library's list, which decides its colour.
     let index: Int
-    @State private var picture: UIImage?
+    /// The picture this tile made, and what it shows: another cover or colour needs a new one.
+    @State private var made: (key: NSString, picture: UIImage)?
+    /// Grows with the text, so long names still fit.
+    @ScaledMetric(relativeTo: .headline) private var height: CGFloat = 96
     private var art: GenreArt { store.genreArt }
-    private var color: UIColor { GenreArt.color(at: index) }
-    private var key: NSString { "\(index):\(genre.name)" as NSString }
 
     var body: some View {
+        let color = GenreArt.color(at: index), cover = art.cover(for: genre, in: store)
+        let key = "\(index):\(cover ?? "")" as NSString
         Color(color)
             .overlay {
                 // A picture made earlier shows in the tile's first frame when it scrolls back in.
-                if let picture = picture ?? art.pictures.object(forKey: key) {
+                if let picture = art.pictures.object(forKey: key) ?? (made?.key == key ? made?.picture : nil) {
                     Image(uiImage: picture).resizable().scaledToFill().transition(.opacity)
                 }
             }
@@ -45,21 +48,21 @@ private struct GenreTile: View {
                 )
                 .shadow(color: .black.opacity(0.35), radius: 3).padding(12)
             }
-            .frame(height: 96)
+            .frame(height: max(96, height))
             .clipShape(.rect(cornerRadius: 14, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12)) }
             .contentShape(.rect(cornerRadius: 14, style: .continuous))
             .accessibilityElement(children: .combine)
             .accessibilityValue(counted(genre.albumIDs.count, "album"))
-            .task {
-                guard picture == nil, art.pictures.object(forKey: key) == nil,
-                    let library = store.library, let id = art.cover(for: genre, in: store),
-                    let cover = await store.artwork.image(id: id, library: library, size: 300)
+            // Covers are read again after their songs' tags, which starts a new session.
+            .task(id: "\(store.sessionID):\(key)") {
+                guard art.pictures.object(forKey: key) == nil, let library = store.library, let cover,
+                    let image = await store.artwork.image(id: cover, library: library, size: 300)
                 else { return }
-                let tinted = await cover.tinted(color)
+                let tinted = await image.tinted(color)
                 guard !Task.isCancelled else { return }
                 art.pictures.setObject(tinted, forKey: key)
-                withAnimation(.easeOut(duration: 0.25)) { picture = tinted }
+                withAnimation(.easeOut(duration: 0.25)) { made = (key, tinted) }
             }
     }
 }
@@ -72,6 +75,9 @@ final class GenreArt {
     let pictures = NSCache<NSString, UIImage>()
 
     init() { pictures.countLimit = 60 }
+
+    /// Covers may be other pictures now.
+    func clear() { pictures.removeAllObjects() }
 
     func cover(for genre: Genre, in store: AppStore) -> String? {
         let choices = genre.albumIDs.prefix(12).compactMap { store.album($0)?.coverArt }

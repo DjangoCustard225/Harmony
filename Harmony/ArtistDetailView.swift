@@ -93,7 +93,7 @@ struct ArtistDetailView: View {
                     ("Genres", Set(shelves.own.compactMap(\.genre)).sorted().joined(separator: ", ")),
                 ])
         }
-        .task(id: "\(store.sessionID):\(artist.id):\(charts != nil)") {
+        .task(id: "\(store.catalogRevision):\(artist.id):\(charts != nil)") {
             let value = await Self.catalog(of: artist, albums: store.albums, artists: store.artists, charts: charts)
             if !Task.isCancelled { catalog = value }
         }

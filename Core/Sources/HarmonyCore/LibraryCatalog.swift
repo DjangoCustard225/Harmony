@@ -42,6 +42,24 @@ public struct LibraryCatalog: Sendable {
     /// The artist with this name, in any case.
     public func artist(named name: String) -> Artist? { artistsByName[name.lowercased()] }
 
+    /// The new IDs of albums and artists in `old` that go by another name now. IDs are made of names, so once
+    /// all of an album's songs have a new one, nothing is left under the old.
+    public func renames(since old: LibraryCatalog) -> [String: String] {
+        var renames: [String: String] = [:]
+        func follow(_ id: String, _ songs: [Song], to newID: (Song) -> String?) {
+            let found = Set(songs.compactMap { songsByID[$0.id].flatMap(newID) })
+            // Songs that went separate ways leave nothing to follow.
+            if found.count == 1 { renames[id] = found.first }
+        }
+        for album in old.albums where albumsByID[album.id] == nil {
+            follow(album.id, album.song ?? [], to: \.albumId)
+        }
+        for artist in old.artists where artistsByID[artist.id] == nil {
+            follow(artist.id, artist.albums.flatMap { $0.song ?? [] }, to: \.artistId)
+        }
+        return renames
+    }
+
     /// An album can have several genres, and the same one can be written in different cases.
     private static func genres(of albums: [Album]) -> [Genre] {
         var names: [String: String] = [:]

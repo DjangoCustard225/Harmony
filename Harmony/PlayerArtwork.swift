@@ -13,18 +13,20 @@ struct PlayerArtwork: View {
 
     let id: String?
     @Binding var image: UIImage?
-    /// Deepens the shadow, as it does in Apple Music while the music plays.
-    var raised = false
+    /// Deepens the shadow while the music plays, as Apple Music does.
+    var rises = false
     /// The cover's moving version.
     var motion: MotionArtworkStore.Clip?
     /// Where the moving version goes if it's larger than the cover, measured from the cover's corner.
     var stage: CGRect?
-    var plays = false
+    /// Whether the moving version moves along with the music.
+    var moves = true
     /// Where the artwork goes to make room for a panel.
     var corner = Corner(side: 0, offset: .zero)
     var isOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppStore.self) private var store
+    @Environment(PlaybackInterfaceState.self) private var interface
 
     /// The moving version's file, once it's on this device.
     @State private var video: Video?
@@ -45,7 +47,9 @@ struct PlayerArtwork: View {
             if let image = cached(Self.pixels) ?? image ?? cached(MiniPlayer.artworkPixels) {
                 ArtworkStage(
                     image: image, motion: motion, video: video?.source == motion?.source ? video?.url : nil,
-                    stage: stage, plays: plays, raised: raised, corner: corner, progress: isOpen ? 1 : 0
+                    stage: stage, plays: moves && interface.isPlaying,
+                    raised: rises && (interface.isPlaying || interface.buffering), corner: corner,
+                    progress: isOpen ? 1 : 0
                 )
                 .animation(reduceMotion ? nil : NowPlayingView.spring, value: isOpen)
             } else {

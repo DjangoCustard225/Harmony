@@ -186,6 +186,7 @@ private struct LibrarySettings: View {
             LibraryProgressRow()
             Toggle("Fetch Artist & Album Info", systemImage: "person.crop.circle", isOn: $artistDetails)
                 .tint(theme.switchTint)
+                .onChange(of: artistDetails) { if artistDetails { store.resumePreparingInfo() } }
         }
         .listRowBackground(theme.surface)
     }
@@ -225,7 +226,7 @@ struct LibraryProgressRow: View {
     @Environment(AppStore.self) private var store
     @Environment(\.appTheme) private var theme
     var body: some View {
-        if store.importing || store.refreshingLibrary {
+        if store.showsLibraryProgress {
             HStack {
                 ProgressView()
                 Text(store.importProgress).foregroundStyle(theme.secondary)

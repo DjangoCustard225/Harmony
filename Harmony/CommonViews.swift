@@ -101,8 +101,8 @@ struct GlassPicker<Value: Hashable>: View {
     let options: [Value]
     @Binding var selection: Value
     let label: (Value) -> String
-    /// The choice under a finger that hasn't been lifted yet.
-    @State private var touched: Value?
+    /// The choice under a finger that hasn't been lifted yet. It lets go by itself when iOS takes the touch over.
+    @GestureState private var touched: Value?
 
     var body: some View {
         let shown = touched ?? selection
@@ -124,11 +124,9 @@ struct GlassPicker<Value: Hashable>: View {
             .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.12), value: shown)
             .contentShape(.capsule)
             .gesture(
-                DragGesture(minimumDistance: 0).onChanged { touched = option(at: $0.location.x, width: width) }
-                    .onEnded {
-                        selection = option(at: $0.location.x, width: width)
-                        touched = nil
-                    })
+                DragGesture(minimumDistance: 0)
+                    .updating($touched) { value, touched, _ in touched = option(at: value.location.x, width: width) }
+                    .onEnded { selection = option(at: $0.location.x, width: width) })
         }
         .padding(4).frame(height: 36).frame(maxWidth: 710).glassEffect(.regular, in: .capsule)
         .sensoryFeedback(.selection, trigger: shown)
@@ -203,7 +201,7 @@ struct ImportMusicButton: View {
         Button {
             store.importMode = .files
         } label: {
-            if store.importing {
+            if store.showsLibraryProgress {
                 HStack(spacing: 8) {
                     ProgressView()
                     Text("Importing…")

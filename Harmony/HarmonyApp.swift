@@ -198,7 +198,9 @@ struct RootView: View {
         // The sidebar writes the selected row in white over the tint, so it can't be the white accent.
         .tint(hasSidebar && !navigation.topBarShown ? Color(white: 0.5) : AppTheme.library.accent)
         .onChange(of: navigation.tab) { _, tab in
-            if tab != .search { navigation.searching = false }
+            // A search with something typed is still there on the way back. Ended behind an open page, it would
+            // leave its results under an empty field.
+            if tab != .search, searchQuery.isEmpty { navigation.searching = false }
         }
         // Settings has no library pages, so pages opened from the player go to Library.
         .onChange(of: store.pageRequest) { _, page in

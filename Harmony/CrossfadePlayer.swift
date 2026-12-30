@@ -473,14 +473,18 @@ final class CrossfadePlayer: @unchecked Sendable {
         timer.resume()
     }
 
-    /// Checks often while a song's last chunks play, so the next one follows promptly. The rest of
-    /// the time there's a second of audio waiting, and fewer checks use less battery.
+    /// Checks often while a song's last chunks play, so the next one follows promptly. The rest of the time
+    /// several chunks are waiting, so once or twice per chunk is enough and lets the processor rest.
     private func pace() {
         let often = tracks.first?.fullyScheduled ?? true
         guard let poller, often != pollsOften else { return }
         pollsOften = often
-        let interval = DispatchTimeInterval.milliseconds(often ? 20 : 60)
-        poller.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(5))
+        // Chunks are shorter at high sample rates.
+        let chunk = Double(Self.chunk) / (format?.sampleRate ?? 48_000)
+        let interval = often ? 0.02 : min(0.2, chunk * 0.6)
+        poller.schedule(
+            deadline: .now() + interval, repeating: interval, leeway: .milliseconds(Int(interval * (often ? 250 : 200)))
+        )
     }
 
     private func stopPolling() {

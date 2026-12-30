@@ -26,7 +26,7 @@ struct BrowseView: View {
                         ForEach(folders) { LinkedFolderRow(folder: $0, unlinking: $unlinking) }
                     }
                     .listRowBackground(theme.surface)
-                    if store.importing || store.refreshingLibrary {
+                    if store.showsLibraryProgress {
                         Section { LibraryProgressRow() }.listRowBackground(theme.surface)
                     }
                 }

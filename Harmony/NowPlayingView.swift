@@ -50,7 +50,7 @@ struct NowPlayingView: View {
     }
     @State private var savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private var tint: Color { Color(appearance.playerTint) }
-    private var lowerTint: Color { Color(appearance.playerLowerTint) }
+
     /// The title and artist on iPhone, whose text stops growing at the largest standard size.
     private var headingHeight: CGFloat { min(72, scaledHeadingHeight) }
 
@@ -100,9 +100,9 @@ struct NowPlayingView: View {
             panelsPrimed = false
         }
         .task(id: "\(store.sessionID):\(interface.currentID ?? "")") { lyrics.load(from: store) }
-        .task(id: interface.queue.upcoming.first?.coverArt) {
+        .task(id: "\(store.sessionID):\(interface.nextCover ?? "")") {
             guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
-            await PlayerArtwork.prepare(interface.queue.upcoming.first?.coverArt, in: store)
+            await PlayerArtwork.prepare(interface.nextCover, in: store)
         }
         // Pages chosen from a song's menu open underneath.
         .onChange(of: store.pageRequest) { _, page in if page != nil { close() } }
@@ -169,9 +169,8 @@ struct NowPlayingView: View {
                 }
                 .offset(x: left + margin - Self.panelMargin, y: panelTop - Self.panelFade)
             PlayerArtwork(
-                id: song.coverArt, image: $cover, raised: interface.isPlaying || interface.buffering,
-                motion: tall ?? motion?.square, stage: tall == nil ? nil : stage,
-                plays: interface.isPlaying && !(isOpen && tall != nil), corner: corner, isOpen: isOpen
+                id: song.coverArt, image: $cover, rises: true, motion: tall ?? motion?.square,
+                stage: tall == nil ? nil : stage, moves: !isOpen || tall == nil, corner: corner, isOpen: isOpen
             )
             .frame(width: full, height: full).offset(x: artworkLeft, y: artworkTop)
             // The panel opens over a tall cover on its way to the corner.
@@ -185,8 +184,8 @@ struct NowPlayingView: View {
                 Color.clear.allowsHitTesting(false)
                 PlayerSeekView().offset(y: seek - 22)
                 VStack(spacing: 12) {
-                    transportControls(showsModes: spacious)
-                    playbackError
+                    TransportControls(showsModes: spacious)
+                    PlaybackError()
                 }.offset(y: transport - 36)
                 PlayerVolumeView().offset(y: volume - 22)
                 Group {
@@ -241,17 +240,14 @@ struct NowPlayingView: View {
                 .offset(x: panelLeft - Self.panelMargin, y: panelTop - Self.panelFade)
             ZStack(alignment: .top) {
                 Color.clear.allowsHitTesting(false)
-                PlayerArtwork(
-                    id: song.coverArt, image: $cover, raised: interface.isPlaying || interface.buffering,
-                    motion: motion?.square, plays: interface.isPlaying
-                )
-                .frame(width: side, height: side).offset(y: top + lift)
+                PlayerArtwork(id: song.coverArt, image: $cover, rises: true, motion: motion?.square)
+                    .frame(width: side, height: side).offset(y: top + lift)
                 heading(song, compact: false).frame(height: headingHeight)
                     .offset(y: transport - 99 - headingHeight / 2)
                 PlayerSeekView().offset(y: transport - 57 - 22)
                 VStack(spacing: 12) {
-                    transportControls(showsModes: true)
-                    playbackError
+                    TransportControls(showsModes: true)
+                    PlaybackError()
                 }.offset(y: transport - 36)
                 PlayerVolumeView().offset(y: bottomRow - 48 - lift - 22)
             }
@@ -273,11 +269,9 @@ struct NowPlayingView: View {
         return ZStack(alignment: .topLeading) {
             Color.clear
             ZStack {
-                PlayerArtwork(
-                    id: song.coverArt, image: $cover, motion: motion?.square, plays: interface.isPlaying && !isOpen
-                )
-                .frame(width: side, height: side)
-                .opacity(isOpen ? 0 : 1).animation(fade(in: !isOpen, delay: 0.1), value: isOpen)
+                PlayerArtwork(id: song.coverArt, image: $cover, motion: motion?.square, moves: !isOpen)
+                    .frame(width: side, height: side)
+                    .opacity(isOpen ? 0 : 1).animation(fade(in: !isOpen, delay: 0.1), value: isOpen)
                 panels(showsModes: true)
                     .modifier(
                         PanelMotion(
@@ -291,8 +285,8 @@ struct NowPlayingView: View {
             VStack(spacing: 12) {
                 heading(song, compact: false).frame(height: headingHeight).padding(.horizontal, 12)
                 PlayerSeekView().padding(.horizontal, 12)
-                transportControls(showsModes: false)
-                playbackError
+                TransportControls(showsModes: false)
+                PlaybackError()
                 if panes.controls.height >= 350 { PlayerVolumeView().padding(.horizontal, 12) }
                 bottomControls
             }
@@ -407,55 +401,13 @@ struct NowPlayingView: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    /// The playback buttons, between shuffle and repeat where the queue doesn't have those.
-    private func transportControls(showsModes: Bool) -> some View {
-        let queue = interface.queue
-        return HStack(spacing: 0) {
-            if showsModes { modeButton("shuffle", label: "Shuffle", on: queue.shuffled) { player.toggleShuffle() } }
-            transportButton("Previous song", action: { player.previous() }) {
-                Image(systemName: "backward.fill").font(.system(size: 29.5))
-            }
-            transportButton(
-                interface.isPlaying || interface.buffering ? "Pause" : "Play", bounces: false,
-                action: { player.toggle() }
-            ) {
-                PlayPauseSymbol(isPlaying: interface.isPlaying || interface.buffering, loading: interface.buffering)
-            }
-            transportButton("Next song", action: { player.next() }) {
-                Image(systemName: "forward.fill").font(.system(size: 29.5))
-            }
-            if showsModes {
-                modeButton(
-                    queue.repeatMode == .one ? "repeat.1" : "repeat", label: "Repeat", on: queue.repeatMode != .off
-                ) { player.cycleRepeat() }
-                .accessibilityValue(queue.repeatMode.rawValue)
-            }
-        }.foregroundStyle(.white).frame(maxWidth: .infinity)
-    }
-
-    private func transportButton(
-        _ label: String, bounces: Bool = true, action: @escaping () -> Void, @ViewBuilder icon: () -> some View
-    ) -> some View {
-        Button(action: action) { icon().frame(maxWidth: 105.5).frame(height: 72).contentShape(Rectangle()) }
-            .buttonStyle(TransportButtonStyle(bounces: bounces)).accessibilityLabel(label).hoverEffect()
-    }
-
-    /// Shuffle or repeat, cut out of a pale circle while it's on.
-    private func modeButton(_ symbol: String, label: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            cutOutIcon(symbol, font: .system(size: 16, weight: .semibold), on: on)
-        }
-        .foregroundStyle(tint.opacity(0.64)).buttonStyle(PlayerButtonStyle())
-        .accessibilityLabel(label).accessibilityAddTraits(on ? .isSelected : []).hoverEffect()
-    }
-
     /// Lyrics, AirPlay and the queue, as in Apple Music on iPhone.
     private var bottomControls: some View {
         HStack(spacing: 70) {
             lyricsButton
             AirPlayButton { player.claimNowPlaying() }
             queueButton
-                .overlay { if panel != .queue { modeBadge.offset(x: 20, y: -18).allowsHitTesting(false) } }
+                .overlay { if panel != .queue { ModeBadge().offset(x: 20, y: -18).allowsHitTesting(false) } }
         }.buttonStyle(.plain)
     }
 
@@ -477,22 +429,6 @@ struct NowPlayingView: View {
         panelButton("Queue", hint: "play queue", value: .queue, symbol: "list.bullet", size: 20.5)
     }
 
-    /// Shows on the queue button that songs repeat or play in a random order.
-    @ViewBuilder private var modeBadge: some View {
-        let queue = interface.queue
-        let symbol: String? =
-            switch queue.repeatMode {
-            case .one: "repeat.1"
-            case .all: "repeat"
-            case .off: queue.shuffled ? "shuffle" : nil
-            }
-        if let symbol {
-            Image(systemName: symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                .frame(width: 20, height: 20).background(lowerTint.opacity(0.13), in: .circle)
-                .accessibilityHidden(true)
-        }
-    }
-
     /// Opens or closes a panel.
     private func panelButton(_ title: String, hint: String, value: PlayerPanel, symbol: String, size: CGFloat)
         -> some View
@@ -501,26 +437,12 @@ struct NowPlayingView: View {
         return Button {
             toggle(value)
         } label: {
-            cutOutIcon(symbol, font: .system(size: size, weight: .medium), on: selected)
+            CutOutIcon(symbol: symbol, font: .system(size: size, weight: .medium), on: selected)
         }
-        .foregroundStyle(lowerTint.opacity(0.64))
+        .foregroundStyle(Color(appearance.playerLowerTint).opacity(0.64))
         .buttonStyle(PlayerButtonStyle(onPress: prepare))
         .accessibilityLabel(title).accessibilityHint(selected ? "Close \(hint)" : "Open \(hint)")
         .accessibilityAddTraits(selected ? .isSelected : []).hoverEffect()
-    }
-
-    /// While it's on, the icon is cut out of a filled circle, solid if it can be.
-    private func cutOutIcon(_ symbol: String, font: Font, on: Bool) -> some View {
-        ZStack {
-            Image(systemName: symbol).font(font).opacity(on ? 0 : 1)
-            Circle().overlay {
-                Image(systemName: symbol).symbolVariant(.fill).font(font).foregroundStyle(.black)
-                    .blendMode(.destinationOut)
-            }
-            .compositingGroup().frame(width: 38, height: 38).opacity(on ? 1 : 0)
-        }
-        .animation(.easeOut(duration: 0.15), value: on)
-        .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 
     /// The small artwork, which closes the panel. The lyrics cover the button that opened them.
@@ -542,16 +464,6 @@ struct NowPlayingView: View {
         .buttonStyle(.plain).accessibilityLabel("Close player").hoverEffect()
     }
 
-    @ViewBuilder private var playbackError: some View {
-        if let error = interface.error {
-            VStack(spacing: 6) {
-                Text(error).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.center)
-                Button("Try Again", systemImage: "arrow.clockwise") { player.retry() }
-                    .buttonStyle(.bordered)
-            }
-        }
-    }
-
     private func menu(for song: Song) -> some View {
         Menu {
             SongMenuItems(song: song, inPlayer: true)
@@ -562,6 +474,113 @@ struct NowPlayingView: View {
     }
 
     private func close() { onClose(0) }
+}
+
+// These follow playback by themselves, so playing or pausing doesn't lay out the whole player again.
+
+/// The playback buttons, between shuffle and repeat where the queue doesn't have those.
+private struct TransportControls: View {
+    let showsModes: Bool
+    @Environment(AppStore.self) private var store
+    @Environment(PlaybackInterfaceState.self) private var interface
+    @Environment(ArtworkAppearance.self) private var appearance
+
+    var body: some View {
+        let player = store.player, playing = interface.isPlaying || interface.buffering
+        HStack(spacing: 0) {
+            if showsModes {
+                modeButton("shuffle", label: "Shuffle", on: interface.shuffled) { player.toggleShuffle() }
+            }
+            button("Previous song", action: { player.previous() }) {
+                Image(systemName: "backward.fill").font(.system(size: 29.5))
+            }
+            button(playing ? "Pause" : "Play", bounces: false, action: { player.toggle() }) {
+                PlayPauseSymbol(isPlaying: playing, loading: interface.buffering)
+            }
+            button("Next song", action: { player.next() }) {
+                Image(systemName: "forward.fill").font(.system(size: 29.5))
+            }
+            if showsModes {
+                let mode = interface.repeatMode
+                modeButton(mode == .one ? "repeat.1" : "repeat", label: "Repeat", on: mode != .off) {
+                    player.cycleRepeat()
+                }.accessibilityValue(mode.rawValue)
+            }
+        }.foregroundStyle(.white).frame(maxWidth: .infinity)
+    }
+
+    private func button(
+        _ label: String, bounces: Bool = true, action: @escaping () -> Void, @ViewBuilder icon: () -> some View
+    ) -> some View {
+        Button(action: action) { icon().frame(maxWidth: 105.5).frame(height: 72).contentShape(Rectangle()) }
+            .buttonStyle(TransportButtonStyle(bounces: bounces)).accessibilityLabel(label).hoverEffect()
+    }
+
+    /// Shuffle or repeat, cut out of a pale circle while it's on.
+    private func modeButton(_ symbol: String, label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            CutOutIcon(symbol: symbol, font: .system(size: 16, weight: .semibold), on: on)
+        }
+        .foregroundStyle(Color(appearance.playerTint).opacity(0.64)).buttonStyle(PlayerButtonStyle())
+        .accessibilityLabel(label).accessibilityAddTraits(on ? .isSelected : []).hoverEffect()
+    }
+}
+
+/// Shows on the queue button that songs repeat or play in a random order.
+private struct ModeBadge: View {
+    @Environment(PlaybackInterfaceState.self) private var interface
+    @Environment(ArtworkAppearance.self) private var appearance
+
+    var body: some View {
+        let symbol: String? =
+            switch interface.repeatMode {
+            case .one: "repeat.1"
+            case .all: "repeat"
+            case .off: interface.shuffled ? "shuffle" : nil
+            }
+        if let symbol {
+            Image(systemName: symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(Color(appearance.playerLowerTint).opacity(0.13), in: .circle)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// While it's on, the icon is cut out of a filled circle, solid if it can be.
+private struct CutOutIcon: View {
+    let symbol: String
+    let font: Font
+    let on: Bool
+
+    var body: some View {
+        ZStack {
+            Image(systemName: symbol).font(font).opacity(on ? 0 : 1)
+            Circle().overlay {
+                Image(systemName: symbol).symbolVariant(.fill).font(font).foregroundStyle(.black)
+                    .blendMode(.destinationOut)
+            }
+            .compositingGroup().frame(width: 38, height: 38).opacity(on ? 1 : 0)
+        }
+        .animation(.easeOut(duration: 0.15), value: on)
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+}
+
+/// What went wrong, with another try.
+private struct PlaybackError: View {
+    @Environment(AppStore.self) private var store
+    @Environment(PlaybackInterfaceState.self) private var interface
+
+    var body: some View {
+        if let error = interface.error {
+            VStack(spacing: 6) {
+                Text(error).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.center)
+                Button("Try Again", systemImage: "arrow.clockwise") { store.player.retry() }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
 }
 
 extension GeometryProxy {

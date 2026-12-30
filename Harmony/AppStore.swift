@@ -55,6 +55,9 @@ final class AppStore {
     private(set) var importProgress = ""
     /// False while only a background rescan of linked folders runs, which shows no banner.
     private(set) var importShowsProgress = false
+    /// Whether a background rescan is taking long enough to mention on the pages about the library.
+    private var scanIsSlow = false
+    var showsLibraryProgress: Bool { importShowsProgress || scanIsSlow || refreshingLibrary }
     private struct ImportSummary {
         var added = 0
         var duplicates = 0
@@ -231,6 +234,8 @@ final class AppStore {
     }
     /// The phone's or iPad's window has closed. Harmony may go on playing, or show on the car's screen.
     func stopPreparingInfo() { infoKeeper.stop() }
+    /// Fetching info has been turned on in Settings.
+    func resumePreparingInfo() { infoKeeper.resumeIfIdle() }
     private func catchUp() async {
         await waitUntilLoaded()
         await library?.openLinkedFolders()
@@ -306,7 +311,9 @@ final class AppStore {
         }
     }
     private func apply(_ catalog: LibraryCatalog) {
+        let renames = catalog.renames(since: self.catalog)
         self.catalog = catalog
+        if !renames.isEmpty { follow(renames) }
         catalogRevision += 1
         playlistContents = [:]
         songs = catalog.songs
@@ -343,16 +350,37 @@ final class AppStore {
     /// `refreshPlayerMetadata` is for tag rereads, which can also replace artwork; imports and
     /// removals only add or drop IDs, so cached artwork stays valid.
     private func libraryDidChange(refreshPlayerMetadata: Bool = false) async {
-        if refreshPlayerMetadata { artwork.clear() }
+        if refreshPlayerMetadata {
+            artwork.clear()
+            genreArt.clear()
+            appearance.coversChanged()
+            coversWithoutKey = []
+        }
         await refreshLibrary()
-        if refreshPlayerMetadata { player.refreshMetadata(Array(catalog.songsByID.values)) }
+        if refreshPlayerMetadata { player.refreshMetadata(Array(catalog.songsByID.values), newCovers: true) }
         sessionID = UUID()
         if launched { player.measureLoudness() }
         infoKeeper.libraryDidChange()
     }
+    /// Where albums and artists went whose names were changed, by their old IDs.
+    @ObservationIgnored private var renamed: [String: String] = [:]
+    /// Lets favorites and open pages follow albums and artists to their new names.
+    private func follow(_ renames: [String: String]) {
+        renamed = renamed.mapValues { renames[$0] ?? $0 }.merging(renames) { $1 }
+        var followed = favorites
+        guard followed.follow(renames) else { return }
+        favorites = followed
+        saveFavorites()
+    }
+    /// The song with this ID as the library has it now.
+    func song(_ id: String) -> Song? { catalog.songsByID[id] }
     /// The album with this ID as the library has it now, with its songs in disc and track order.
-    func album(_ id: String?) -> Album? { id.flatMap { catalog.albumsByID[$0] } }
-    func artist(_ id: String?) -> Artist? { id.flatMap { catalog.artistsByID[$0] } }
+    func album(_ id: String?) -> Album? {
+        id.flatMap { catalog.albumsByID[$0] ?? renamed[$0].flatMap { catalog.albumsByID[$0] } }
+    }
+    func artist(_ id: String?) -> Artist? {
+        id.flatMap { catalog.artistsByID[$0] ?? renamed[$0].flatMap { catalog.artistsByID[$0] } }
+    }
     /// The page for a song's artist: the library artist with that name, or else the album's artist.
     func artistPage(for song: Song) -> Artist? {
         catalog.artist(named: song.artistName)
@@ -382,7 +410,8 @@ final class AppStore {
         return task
     }
     @ObservationIgnored private var finder: (revision: Int, playlists: [Playlist], task: Task<MusicFinder, Never>)?
-    @ObservationIgnored private var catalogRevision = 0
+    /// Changes with the songs, albums and artists shown, for pages that work something out from them.
+    private(set) var catalogRevision = 0
 
     /// Opens the page a widget was tapped for. One that's gone just opens Harmony.
     func open(_ link: WidgetLink) async {
@@ -406,6 +435,9 @@ final class AppStore {
     func isFavorite(_ id: String, as kind: Favorites.Kind) -> Bool { favorites.contains(id, as: kind) }
     func toggleFavorite(_ id: String, as kind: Favorites.Kind) {
         favorites.toggle(id, as: kind)
+        saveFavorites()
+    }
+    private func saveFavorites() {
         favoritesWriter.write(priority: .userInitiated) {
             self.favorites
         } onFailure: {
@@ -461,10 +493,13 @@ final class AppStore {
     /// Bumped once a batch of cover hashes finishes, so split covers redraw a single time.
     private(set) var artworkKeysRevision = 0
     @ObservationIgnored private var pendingArtworkKeys: Set<String> = []
+    /// Covers that couldn't be read. Asking for them again with every redraw, which each answer causes, would
+    /// never end.
+    @ObservationIgnored private var coversWithoutKey: Set<String> = []
     private func requestArtworkKey(_ id: String) {
-        guard let library, pendingArtworkKeys.insert(id).inserted else { return }
+        guard let library, !coversWithoutKey.contains(id), pendingArtworkKeys.insert(id).inserted else { return }
         Task {
-            _ = await library.loadArtworkKey(id)
+            if await library.loadArtworkKey(id) == nil { coversWithoutKey.insert(id) }
             pendingArtworkKeys.remove(id)
             if pendingArtworkKeys.isEmpty { artworkKeysRevision += 1 }
         }
@@ -526,7 +561,13 @@ final class AppStore {
         await waitUntilLoaded()
         guard !libraryBusy, !pendingImports.isEmpty, let library else { return }
         importing = true
+        let slow = Task {
+            guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+            scanIsSlow = true
+        }
         defer {
+            slow.cancel()
+            scanIsSlow = false
             importing = false
             importShowsProgress = false
             importProgress = ""
@@ -702,7 +743,8 @@ final class AppStore {
             summary.downloading = result.downloading
             summary.failures = result.failures
             // Songs iOS removed to free up space come back, so they play without waiting.
-            notDownloaded[id] = await library.downloadMissing(inFolder: id)
+            let left = await library.downloadMissing(inFolder: id)
+            if notDownloaded[id] ?? [] != left { notDownloaded[id] = left }
             downloadsChecked[id] = Date()
             watchDownloads()
         } catch {
@@ -846,6 +888,7 @@ final class AppStore {
             Task {
                 await refreshLibrary()
                 player.refreshMetadata(songs)
+                infoKeeper.libraryDidChange()
             }
             return true
         } catch {

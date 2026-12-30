@@ -33,7 +33,7 @@ struct FavoritesView: View {
 
     /// What the sorted lists depend on.
     private struct Source: Equatable {
-        let favorites: Favorites, playlists: [Playlist], session: UUID, loaded: Bool, order: Order
+        let favorites: Favorites, playlists: [Playlist], library: Int, loaded: Bool, order: Order
     }
 
     /// The favorites as the library has them now, the latest first.
@@ -97,7 +97,7 @@ struct FavoritesView: View {
         .pageBackground()
         .task(
             id: Source(
-                favorites: store.favorites, playlists: store.playlists, session: store.sessionID,
+                favorites: store.favorites, playlists: store.playlists, library: store.catalogRevision,
                 loaded: store.isLibraryLoaded, order: order)
         ) {
             let lists = await Self.sort(latest, by: order)

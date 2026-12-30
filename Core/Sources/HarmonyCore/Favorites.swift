@@ -25,6 +25,18 @@ public struct Favorites: Codable, Equatable, Sendable {
         }
     }
 
+    /// Keeps renamed albums and artists starred (see `LibraryCatalog.renames`). Returns whether any were.
+    public mutating func follow(_ renames: [String: String]) -> Bool {
+        func moved(_ ids: [String]) -> [String] {
+            var seen = Set<String>()
+            return ids.map { renames[$0] ?? $0 }.filter { seen.insert($0).inserted }
+        }
+        let before = self
+        albums = moved(albums)
+        artists = moved(artists)
+        return self != before
+    }
+
     public func ids(_ kind: Kind) -> [String] {
         switch kind {
         case .song: songs

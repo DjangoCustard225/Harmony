@@ -23,4 +23,17 @@ final class FavoritesTests: XCTestCase {
         XCTAssertTrue(old.songs.isEmpty)
         XCTAssertTrue(try JSONDecoder().decode(Favorites.self, from: Data("{}".utf8)).isEmpty)
     }
+
+    func testRenamedAlbumsAndArtistsStayFavorites() {
+        var favorites = Favorites()
+        for id in ["a", "b", "c"] { favorites.toggle(id, as: .album) }
+        favorites.toggle("a", as: .artist)
+        favorites.toggle("a", as: .song)
+        XCTAssertFalse(favorites.follow(["x": "y"]))
+        // "a" became an album that's already a favorite.
+        XCTAssertTrue(favorites.follow(["a": "c"]))
+        XCTAssertEqual(favorites.albums, ["c", "b"])
+        XCTAssertEqual(favorites.artists, ["c"])
+        XCTAssertEqual(favorites.songs, ["a"])
+    }
 }

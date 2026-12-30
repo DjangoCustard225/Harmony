@@ -152,15 +152,16 @@ struct FloatingPlayerTitle: View {
         let playing = interface.isPlaying || interface.buffering
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                mode("shuffle", label: "Shuffle", on: interface.queue.shuffled) { player.toggleShuffle() }
+                mode("shuffle", label: "Shuffle", on: interface.shuffled) { player.toggleShuffle() }
                 button("backward.fill", label: "Previous song", size: 21) { player.previous() }
-                button(playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play", size: 28) {
-                    player.toggle()
-                }
+                button(
+                    playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play", size: 28,
+                    loading: interface.buffering
+                ) { player.toggle() }
                 button("forward.fill", label: "Next song", size: 21) { player.next() }
                 mode(
-                    interface.queue.repeatMode == .one ? "repeat.1" : "repeat", label: "Repeat",
-                    on: interface.queue.repeatMode != .off
+                    interface.repeatMode == .one ? "repeat.1" : "repeat", label: "Repeat",
+                    on: interface.repeatMode != .off
                 ) { player.cycleRepeat() }
             }
             .padding(.leading, 12).padding(.trailing, 8).frame(width: FloatingPlayer.controlsWidth)
@@ -202,11 +203,14 @@ struct FloatingPlayerTitle: View {
     }
 
     private func button(
-        _ symbol: String, label: String, size: CGFloat, weight: Font.Weight = .regular, action: @escaping () -> Void
+        _ symbol: String, label: String, size: CGFloat, weight: Font.Weight = .regular, loading: Bool = false,
+        action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: size, weight: weight))
                 .contentTransition(.symbolEffect(.replace)).animation(.default, value: symbol)
+                // Such as while the song downloads.
+                .opacity(loading ? 0 : 1).overlay { if loading { ProgressView().tint(theme.accent) } }
                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }.accessibilityLabel(label).hoverEffect()
     }

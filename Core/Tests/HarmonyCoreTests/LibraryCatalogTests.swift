@@ -102,4 +102,38 @@ final class LibraryCatalogTests: XCTestCase {
         XCTAssertEqual(catalog.artist(named: "the band")?.name, "The Band")
         XCTAssertNil(catalog.artist(named: "Band"))
     }
+
+    func testRenamedAlbumsAndArtistsAreFollowed() {
+        func catalog(_ tracks: [(id: String, artist: String, album: String)]) -> LibraryCatalog {
+            LibraryCatalog(
+                index: LocalLibraryIndex(
+                    tracks: tracks.map {
+                        LocalTrack(
+                            id: $0.id, filename: "\($0.id).mp3", title: $0.id, artist: $0.artist, album: $0.album)
+                    }), songOrder: .title, reversed: false)
+        }
+        func album(_ name: String, in catalog: LibraryCatalog) -> String? {
+            catalog.albums.first { $0.name == name }?.id
+        }
+        let old = catalog([("1", "Band", "One"), ("2", "Band", "One"), ("3", "Solo", "Three")])
+
+        // One song moved: the album is still there.
+        XCTAssertEqual(
+            catalog([("1", "Band", "Uno"), ("2", "Band", "One"), ("3", "Solo", "Three")]).renames(since: old), [:])
+        // All of them did, so it's the same album by another name.
+        let renamed = catalog([("1", "Band", "Uno"), ("2", "Band", "Uno"), ("3", "Solo", "Three")])
+        XCTAssertEqual(renamed.renames(since: old), [album("One", in: old)!: album("Uno", in: renamed)!])
+        // An artist's new name changes their albums' IDs too.
+        let artist = catalog([("1", "The Band", "One"), ("2", "The Band", "One"), ("3", "Solo", "Three")])
+        XCTAssertEqual(
+            artist.renames(since: old),
+            [
+                old.artist(named: "Band")!.id: artist.artist(named: "The Band")!.id,
+                album("One", in: old)!: album("One", in: artist)!,
+            ])
+        // Split up or removed, there's nothing to follow.
+        XCTAssertEqual(catalog([("1", "A", "X"), ("2", "B", "Y"), ("3", "Solo", "Three")]).renames(since: old), [:])
+        XCTAssertEqual(catalog([("3", "Solo", "Three")]).renames(since: old), [:])
+        XCTAssertEqual(old.renames(since: LibraryCatalog()), [:])
+    }
 }

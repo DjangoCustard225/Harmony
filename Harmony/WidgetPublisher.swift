@@ -89,7 +89,8 @@ final class WidgetPublisher {
         let playerChanged = !old.playerLooksLike(content)
         let recentChanged = old.recent != content.recent, favoritesChanged = old.favorites != content.favorites
         guard playerChanged || recentChanged || favoritesChanged else {
-            published = content
+            // What the widgets show stays the measure, or a position drifting a little each time would go unnoticed.
+            published = old
             return
         }
         let names = Array(covers.keys)
@@ -157,7 +158,7 @@ final class WidgetPublisher {
         let nowPlaying = player.current.map { song in
             WidgetContent.NowPlaying(
                 title: song.title, artist: song.artistName, album: song.album, cover: cover(song.coverArt),
-                duration: player.duration, elapsed: player.elapsed, date: Date(), isPlaying: player.isPlaying)
+                duration: player.duration, elapsed: player.position, date: Date(), isPlaying: player.isPlaying)
         }
         let shown = 12
         let playlists = store.favoritePlaylists.prefix(shown).map { playlist in

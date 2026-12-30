@@ -228,6 +228,9 @@ final class ArtworkAppearance {
         apply(look, reduceMotion: reduceMotion)
     }
 
+    /// Covers were read again, and may be other pictures under the same IDs.
+    func coversChanged() { appliedCoverArt = nil }
+
     private func apply(_ look: CoverLook?, reduceMotion: Bool) {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) {
             theme = look?.theme ?? .fallback
