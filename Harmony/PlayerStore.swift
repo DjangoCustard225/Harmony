@@ -280,7 +280,7 @@ final class PlayerStore {
                     let playbackID = self.playbackID
                     do { try await self.player.recover() } catch {
                         guard self.playbackID == playbackID else { return }
-                        self.fail("Audio playback stopped. Try again.")
+                        self.fail("Playback stopped unexpectedly.")
                     }
                     self.syncPlaying()
                 }
@@ -350,7 +350,7 @@ final class PlayerStore {
                         try await self.player.rebuild()
                     } catch {
                         guard self.playbackID == playbackID else { return }
-                        self.fail("Audio playback stopped. Try again.")
+                        self.fail("Playback stopped unexpectedly.")
                     }
                     self.syncPlaying()
                 }

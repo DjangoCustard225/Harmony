@@ -11,15 +11,15 @@ struct TrackInfoView: View {
         List {
             if let track {
                 Section("Song") {
-                    field("Title", track.song.title)
-                    field("Artist", track.song.artist)
-                    field("Album Artist", track.song.albumArtist)
-                    field("Album", track.song.album)
-                    field("Genre", track.genre)
-                    field("Year", track.year.map(String.init))
-                    field("Track Number", track.song.track.map(String.init))
-                    field("Disc Number", track.song.discNumber.map(String.init))
-                    field("Filename", track.originalFilename ?? track.filename)
+                    InfoRow("Title", track.song.title)
+                    InfoRow("Artist", track.song.artist)
+                    InfoRow("Album Artist", track.song.albumArtist)
+                    InfoRow("Album", track.song.album)
+                    InfoRow("Genre", track.genre)
+                    InfoRow("Year", track.year.map(String.init))
+                    InfoRow("Track Number", track.song.track.map(String.init))
+                    InfoRow("Disc Number", track.song.discNumber.map(String.init))
+                    InfoRow("File Name", track.originalFilename ?? track.filename)
                     if let location = store.library?.location(of: track), !location.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Location")
@@ -29,19 +29,20 @@ struct TrackInfoView: View {
                 }.listRowBackground(theme.surface)
                 if let metadata = track.metadata {
                     Section("Audio") {
-                        field("Format", track.song.suffix?.uppercased())
-                        field("Duration", metadata.duration.map(TimeLabel.clock))
-                        field("Sample Rate", metadata.sampleRate.map { "\($0) Hz" })
-                        field("Channels", metadata.channels.map(String.init))
-                        field("Bit Depth", metadata.bitsPerSample.map { "\($0) bit" })
-                        field("ReplayGain", replayGain(track, metadata))
-                        field(
+                        InfoRow("Format", track.song.suffix?.uppercased())
+                        InfoRow("Duration", metadata.duration.map(TimeLabel.clock))
+                        InfoRow("Sample Rate", metadata.sampleRate.map(CollectionInfoView.kilohertz))
+                        InfoRow(
+                            "Channels", metadata.channels.map { $0 == 1 ? "Mono" : $0 == 2 ? "Stereo" : String($0) })
+                        InfoRow("Bit Depth", metadata.bitsPerSample.map { "\($0)-bit" })
+                        InfoRow("ReplayGain", replayGain(track, metadata))
+                        InfoRow(
                             "File Size",
                             metadata.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) })
                     }.listRowBackground(theme.surface)
                 }
             } else {
-                ContentUnavailableView("Song no longer available", systemImage: "music.note")
+                ContentUnavailableView("Song Removed", systemImage: "music.note")
             }
         }
         .scrollIndicators(.never).steadyBottom()
@@ -57,14 +58,14 @@ struct TrackInfoView: View {
             if let track { TrackEditView(track: track) }
         }
     }
-    private func replayGain(_ track: LocalTrack, _ metadata: TrackMetadata) -> String? {
-        if let tag = ReplayGain(metadata).song { return String(format: "%+.1f dB", tag) }
-        return store.player.loudness.gain(of: track)?.song.map { String(format: "%+.1f dB (measured)", $0) }
+    /// "−7.4 dB", with a real minus sign.
+    private func decibels(_ gain: Double) -> String {
+        gain.formatted(.number.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))
+            .replacingOccurrences(of: "-", with: "\u{2212}") + " dB"
     }
-    @ViewBuilder private func field(_ label: String, _ value: String?) -> some View {
-        if let value, !value.isEmpty {
-            LabeledContent(label) { Text(value).textSelection(.enabled).multilineTextAlignment(.trailing) }
-        }
+    private func replayGain(_ track: LocalTrack, _ metadata: TrackMetadata) -> String? {
+        if let tag = ReplayGain(metadata).song { return decibels(tag) }
+        return store.player.loudness.gain(of: track)?.song.map { "\(decibels($0)) (measured)" }
     }
 }
 
@@ -145,6 +146,8 @@ private struct TrackEditView: View {
     private func text(_ label: String, _ value: Binding<String>, placeholder: String = "") -> some View {
         LabeledContent(label) {
             TextField(label, text: value, prompt: Text(placeholder.isEmpty ? "None" : placeholder))
+                // Names aren't in the dictionary.
+                .textInputAutocapitalization(.words).autocorrectionDisabled()
                 .multilineTextAlignment(.trailing)
         }
     }

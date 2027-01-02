@@ -52,16 +52,16 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         self.interface = interface
         images = CarPlayImages(traits: interface.carTraitCollection)
         tabs = [
-            tab("Library", "music.note.square.stack", empty: "No music yet") { [weak self] in self?.home() ?? [] },
-            tab("Playlists", "music.note.list", empty: "No playlists yet") { [weak self] in
+            tab("Library", "music.note.square.stack", empty: "No Music") { [weak self] in self?.home() ?? [] },
+            tab("Playlists", "music.note.list", empty: "No Playlists") { [weak self] in
                 guard let self else { return [] }
                 return [CarPlaySection(rows: store.playlists.map(row))]
             },
-            tab("Artists", "music.microphone", empty: "No artists yet") { [weak self] in
+            tab("Artists", "music.microphone", empty: "No Artists") { [weak self] in
                 guard let self else { return [] }
                 return list({ self.store.artists }, name: \.name, letter: \.name) { self.row($1) }
             },
-            tab("Albums", "square.stack", empty: "No albums yet") { [weak self] in
+            tab("Albums", "square.stack", empty: "No Albums") { [weak self] in
                 guard let self else { return [] }
                 return list(
                     { self.store.albums }, name: \.name,
@@ -347,14 +347,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     private func openFavorites() async {
         await open(
-            CarPlayPage(title: "Favorites", empty: "No favorites yet") { [weak self] in
+            CarPlayPage(title: "Favorites", empty: "No Favorites") { [weak self] in
                 self.map { [CarPlaySection(rows: $0.favorites())] } ?? []
             })
     }
 
     private func openGenres() async {
         await open(
-            CarPlayPage(title: "Genres", empty: "No genres yet") { [weak self] in
+            CarPlayPage(title: "Genres", empty: "No Genres") { [weak self] in
                 guard let self else { return [] }
                 let genres = {
                     self.store.genres.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -374,7 +374,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             return genre.albumIDs.compactMap { self.store.album($0) }
         }
         await open(
-            CarPlayPage(title: name, empty: "No albums") { [weak self] in
+            CarPlayPage(title: name, empty: "No Albums") { [weak self] in
                 guard let self, !albums().isEmpty else { return [] }
                 let shuffle = shuffleRow("Shuffle") { albums().flatMap(\.songs) }
                 return list(albums, first: [shuffle], name: \.name, letter: nil) { self.row($1) }
@@ -383,7 +383,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     private func openRecentlyAdded() async {
         await open(
-            CarPlayPage(title: "Recently Added", empty: "No albums yet") { [weak self] in
+            CarPlayPage(title: "Recently Added", empty: "No Albums") { [weak self] in
                 self.map { [CarPlaySection(rows: $0.store.recentAlbums.map($0.row))] } ?? []
             })
     }
@@ -394,7 +394,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             await self?.search($0) ?? []
         } showAll: { [weak self] rows in
             await self?.open(
-                CarPlayPage(title: "Search Results", empty: "No results") { [CarPlaySection(rows: rows)] })
+                CarPlayPage(title: "Search Results", empty: "No Results") { [CarPlaySection(rows: rows)] })
         }
         self.search = search
         await push(search.template)
@@ -470,7 +470,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let albums = { [weak self] in self?.store.albums.filter { $0.artistId == artist.id } ?? [] }
         let songs = { albums().flatMap(\.songs) }
         await open(
-            CarPlayPage(title: artist.name, empty: "No albums", bar: bar(artist.name, songs: songs)) {
+            CarPlayPage(title: artist.name, empty: "No Albums", bar: bar(artist.name, songs: songs)) {
                 [weak self] in
                 guard let self else { return nil }
                 let albums = albums()
@@ -726,7 +726,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     private func openUpNext() async {
         var editing = false
-        let page = CarPlayPage(title: "Up Next", empty: "Nothing up next") { [weak self] in
+        let page = CarPlayPage(title: "Up Next", empty: "Nothing Up Next") { [weak self] in
             guard let self, !player.queue.upcoming.isEmpty else {
                 editing = false
                 return []

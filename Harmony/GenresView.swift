@@ -9,9 +9,10 @@ struct GenresView: View {
         let genres = store.genres.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         Group {
             if store.songs.isEmpty {
-                LibraryEmptyState(title: "No genres yet", symbol: "guitars")
+                LibraryEmptyState(title: "No Genres", symbol: "guitars")
             } else if genres.isEmpty {
-                ContentUnavailableView("No genres", systemImage: "guitars")
+                ContentUnavailableView(
+                    "No Genres", systemImage: "guitars", description: Text("None of your songs have a genre tag."))
             } else {
                 ScrollView { GenreTiles(genres: genres).scrollPageContent() }.steadyBottom()
             }
@@ -31,7 +32,7 @@ struct GenreAlbumsView: View {
         ScrollView {
             Group {
                 if albums.isEmpty {
-                    ContentUnavailableView("No albums in \(genre)", systemImage: "square.stack")
+                    ContentUnavailableView("No Albums", systemImage: "square.stack")
                 } else {
                     AlbumGrid(albums: albums)
                 }
@@ -40,6 +41,7 @@ struct GenreAlbumsView: View {
         }
         .steadyBottom()
         .navigationTitle(genre)
+        .collectionMenu("Genre actions", songs: albums.flatMap(\.songs))
         .pageBackground()
     }
 }

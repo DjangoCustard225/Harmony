@@ -26,9 +26,10 @@ struct LibraryHomeView: View {
                 if !store.isLibraryLoaded {
                     LibraryLoadingIndicator().frame(maxWidth: .infinity).padding(.top, 40)
                 } else if store.recentAlbums.isEmpty {
-                    LibraryEmptyState(title: "No music yet", symbol: "music.note").padding(.top, 40)
+                    LibraryEmptyState(title: "No Music", symbol: "music.note")
                 } else {
                     if !navigation.hasSidebar {
+                        // Larger than elsewhere, below links as large as other headings.
                         Text("Recently Added").font(.title2.weight(.bold)).foregroundStyle(.primary)
                             .accessibilityAddTraits(.isHeader)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -84,6 +85,25 @@ struct LibraryView: View {
         case .songs: songs.isEmpty
         }
     }
+    /// What the list is sorted by, if it's in alphabetical order.
+    private var names: @Sendable () -> [IndexedName] {
+        switch category {
+        case .albums:
+            let albums = store.albumOrder == .newest ? [] : albums
+            return { albums.map { IndexedName(name: $0.name, id: $0.id) } }
+        case .artists:
+            let artists = store.artists
+            return { artists.map { IndexedName(name: $0.name, id: $0.id) } }
+        case .songs:
+            let songs = songs
+            switch store.songOrder {
+            case .title: return { songs.map { IndexedName(name: $0.title, id: $0.id) } }
+            case .artist: return { songs.map { IndexedName(name: $0.artistName, id: $0.id) } }
+            case .album: return { songs.map { IndexedName(name: $0.album ?? "", id: $0.id) } }
+            case .recentlyAdded, .duration: return { [] }
+            }
+        }
+    }
     var body: some View {
         @Bindable var store = store
         Group {
@@ -91,6 +111,8 @@ struct LibraryView: View {
                 emptyState
             } else {
                 ScrollView { content.scrollPageContent() }.steadyBottom()
+                    .letterIndex(
+                        id: "\(store.catalogRevision):\(store.albumOrder):\(store.songOrder)", names: names)
             }
         }
         .navigationTitle(category.title)
@@ -141,7 +163,10 @@ struct LibraryView: View {
         case .artists:
             ArtistList(artists: store.artists)
         case .songs:
-            SongList(songs: songs)
+            VStack(alignment: .leading, spacing: 0) {
+                SongList(songs: songs)
+                TrackListFooter(songs: songs)
+            }
         }
     }
 
@@ -149,13 +174,13 @@ struct LibraryView: View {
         switch category {
         case .albums:
             LibraryEmptyState(
-                title: "No albums yet", symbol: "square.stack")
+                title: "No Albums", symbol: "square.stack")
         case .artists:
             LibraryEmptyState(
-                title: "No artists yet", symbol: "person.2")
+                title: "No Artists", symbol: "person.2")
         case .songs:
             LibraryEmptyState(
-                title: "No songs yet", symbol: "music.note")
+                title: "No Songs", symbol: "music.note")
         }
     }
 }

@@ -10,11 +10,44 @@ struct SongCollectionActions: View {
         Section {
             Button("Play", systemImage: "play.fill") { player.play(songs) }
             Button("Shuffle", systemImage: "shuffle") { player.shuffle(songs) }
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext(songs) }
-            Button("Add to Queue", systemImage: "text.badge.plus") { player.addToQueue(songs) }
+            QueueButtons(songs: songs)
         }
         .disabled(!songs.contains { store.isDownloaded($0.id) })
         AddToPlaylistMenu(songs: songs)
+    }
+}
+
+extension View {
+    /// The "…" menu at the top of a page that lists songs or albums, which plays or queues all of them.
+    func collectionMenu(_ title: String, songs: [Song]) -> some View {
+        toolbar {
+            if !songs.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu(title, systemImage: "ellipsis") { SongCollectionActions(songs: songs) }
+                }
+            }
+        }
+    }
+}
+
+/// Puts songs in the queue, and says so, since nothing else on the page shows it.
+private struct QueueButtons: View {
+    @Environment(AppStore.self) private var store
+    let songs: [Song]
+    var body: some View {
+        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+            confirm("Playing Next", "text.line.first.and.arrowtriangle.forward") { store.player.playNext(songs) }
+        }
+        Button("Add to Queue", systemImage: "text.badge.plus") {
+            confirm("Added to Queue", "text.badge.checkmark") { store.player.addToQueue(songs) }
+        }
+    }
+
+    private func confirm(_ text: String, _ symbol: String, _ action: () -> Void) {
+        // With nothing playing they start right away, which needs no words.
+        let waits = store.player.current != nil
+        action()
+        if waits { store.confirm(text, symbol: symbol) }
     }
 }
 
@@ -31,16 +64,37 @@ struct SongMenu: View {
     var removal: SongRemoval? = nil
     /// Off on the song's own album page.
     var showsAlbum = true
-    /// Whether it's beside the playing song rather than on a page.
-    var inPlayer = false
     var body: some View {
         Menu {
-            SongMenuItems(song: song, removal: removal, showsAlbum: showsAlbum, inPlayer: inPlayer)
+            SongMenuItems(song: song, removal: removal, showsAlbum: showsAlbum)
         } label: {
             Image(systemName: "ellipsis").font(.body).foregroundStyle(theme.secondary)
                 .frame(width: 36, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("Actions for \(song.title)")
+    }
+}
+
+/// Opens what's held, since a tap on its preview only closes the menu.
+struct GoToButton: View {
+    @Environment(AppStore.self) private var store
+    let title: String
+    let page: LibraryPage
+    var body: some View {
+        Button(title, systemImage: "info.circle") { store.pageRequest = page }
+    }
+}
+
+extension View {
+    /// Opens a song's menu when its row is held, besides the "…" button.
+    func songContextMenu(
+        _ song: Song, removal: SongRemoval? = nil, showsAlbum: Bool = true
+    ) -> some View {
+        artworkMenu {
+            SongMenuItems(song: song, removal: removal, showsAlbum: showsAlbum)
+        } preview: {
+            SongPreview(song: song)
+        }
     }
 }
 
@@ -50,16 +104,8 @@ struct SongMenuItems: View {
     let song: Song
     var removal: SongRemoval? = nil
     var showsAlbum = true
-    /// Whether the menu is in the player, which closes to show a page.
-    var inPlayer = false
     var body: some View {
-        Group {
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                store.player.playNext([song])
-            }
-            Button("Add to Queue", systemImage: "text.badge.plus") { store.player.addToQueue([song]) }
-        }
-        .disabled(!store.isDownloaded(song.id))
+        QueueButtons(songs: [song]).disabled(!store.isDownloaded(song.id))
         AddToPlaylistMenu(songs: [song])
         FavoriteButton(id: song.id, kind: .song)
         Section {
@@ -73,7 +119,9 @@ struct SongMenuItems: View {
         if let removal {
             Button(removal.title, systemImage: "minus.circle", role: .destructive, action: removal.action)
         }
-        SongFileActions(song: song, inPlayer: inPlayer)
+        // The current tab opens it. The player has no pages of its own, so it closes.
+        Button("Song Info", systemImage: "info.circle") { store.pageRequest = .songInfo(song) }
+        Button("Remove Song", systemImage: "trash", role: .destructive) { store.songRemovalRequest = song }
     }
 }
 
@@ -86,7 +134,12 @@ struct FavoriteButton: View {
         let favorite = store.isFavorite(id, as: kind)
         Button(
             favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "star.slash" : "star"
-        ) { store.toggleFavorite(id, as: kind) }
+        ) {
+            store.toggleFavorite(id, as: kind)
+            store.confirm(
+                favorite ? "Removed from Favorites" : "Added to Favorites",
+                symbol: favorite ? "star.slash" : "star.fill")
+        }
     }
 }
 
@@ -123,12 +176,12 @@ struct FavoriteToggle<Label: View>: View {
 struct AddToPlaylistMenu: View {
     let songs: [Song]
     var body: some View {
-        Menu {
-            AddToPlaylistItems(songs: songs)
-        } label: {
-            Label("Add to Playlist", systemImage: "music.note.list")
+        if songs.isEmpty {
+            // A submenu that's disabled doesn't look it.
+            Button("Add to Playlist", systemImage: "music.note.list") {}.disabled(true)
+        } else {
+            Menu("Add to Playlist", systemImage: "music.note.list") { AddToPlaylistItems(songs: songs) }
         }
-        .disabled(songs.isEmpty)
     }
 }
 
@@ -144,6 +197,7 @@ struct AddToPlaylistItems: View {
                 ForEach(store.playlists.reversed()) { playlist in
                     Button {
                         store.addToPlaylist(songs, playlist)
+                        store.confirm("Added to “\(playlist.name)”", symbol: "music.note.list")
                     } label: {
                         Label {
                             Text(playlist.name)

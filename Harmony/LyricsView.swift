@@ -47,7 +47,7 @@ struct LyricsView: View {
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "quote.bubble").font(.largeTitle).foregroundStyle(.white.opacity(0.5))
-                Text("No lyrics available").font(.headline)
+                Text("No Lyrics").font(.headline)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityElement(children: .combine)
         }
@@ -85,7 +85,7 @@ struct LyricsView: View {
             Menu {
                 Picker("Lyrics version", selection: $model.selection) {
                     ForEach(model.versions.indices, id: \.self) { index in
-                        Text("Lyrics · \(model.versions[index].synced ? "Synced" : "Text") · \(index + 1)").tag(index)
+                        Text("\(model.versions[index].synced ? "Synced" : "Plain") Lyrics \(index + 1)").tag(index)
                     }
                 }
             } label: {

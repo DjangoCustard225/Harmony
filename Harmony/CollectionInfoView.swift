@@ -16,18 +16,18 @@ struct CollectionInfoView: View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(Array(details.enumerated()), id: \.offset) { _, row in field(row.label, row.value) }
-                    field("Songs", String(songs.count))
-                    field("Duration", TimeLabel.duration(songs.reduce(0) { $0 + ($1.duration ?? 0) }))
+                    ForEach(Array(details.enumerated()), id: \.offset) { _, row in InfoRow(row.label, row.value) }
+                    InfoRow("Songs", songs.count.formatted())
+                    InfoRow("Duration", TimeLabel.duration(songs.reduce(0) { $0 + ($1.duration ?? 0) }))
                 }
                 .listRowBackground(theme.surface)
                 if !tracks.isEmpty {
                     Section("Files") {
-                        field("Format", Self.formats(tracks))
-                        field("Quality", Self.quality(tracks))
-                        field("Size", Self.size(tracks))
-                        field("Added", Self.added(tracks))
-                        field("Location", location(tracks))
+                        InfoRow("Format", Self.formats(tracks))
+                        InfoRow("Quality", Self.quality(tracks))
+                        InfoRow("Size", Self.size(tracks))
+                        InfoRow("Added", Self.added(tracks))
+                        InfoRow("Location", location(tracks))
                     }
                     .listRowBackground(theme.surface)
                 }
@@ -43,12 +43,6 @@ struct CollectionInfoView: View {
         .presentationDragIndicator(.visible)
     }
 
-    @ViewBuilder private func field(_ label: String, _ value: String?) -> some View {
-        if let value, !value.isEmpty {
-            LabeledContent(label) { Text(value).textSelection(.enabled).multilineTextAlignment(.trailing) }
-        }
-    }
-
     /// "FLAC" or "FLAC, MP3".
     private static func formats(_ tracks: [LocalTrack]) -> String {
         var seen = Set<String>()
@@ -56,14 +50,18 @@ struct CollectionInfoView: View {
             .joined(separator: ", ")
     }
 
-    /// "24-bit / 96 kHz" when every file shares it; otherwise nothing, since a range says little.
+    /// "24-bit · 96 kHz" when every file shares it; otherwise nothing, since a range says little.
     private static func quality(_ tracks: [LocalTrack]) -> String? {
         let rates = Set(tracks.map { $0.metadata?.sampleRate })
         let depths = Set(tracks.map { $0.metadata?.bitsPerSample })
         guard rates.count == 1, let rate = rates.first ?? nil, rate > 0 else { return nil }
-        let kilohertz = (Double(rate) / 1000).formatted(.number.precision(.fractionLength(0...1)))
-        guard depths.count == 1, let depth = depths.first ?? nil, depth > 0 else { return "\(kilohertz) kHz" }
-        return "\(depth)-bit / \(kilohertz) kHz"
+        guard depths.count == 1, let depth = depths.first ?? nil, depth > 0 else { return kilohertz(rate) }
+        return "\(depth)-bit · \(kilohertz(rate))"
+    }
+
+    /// "44.1 kHz".
+    static func kilohertz(_ rate: Int) -> String {
+        (Double(rate) / 1000).formatted(.number.precision(.fractionLength(0...1))) + " kHz"
     }
 
     private static func size(_ tracks: [LocalTrack]) -> String? {
@@ -83,7 +81,7 @@ struct CollectionInfoView: View {
     private func location(_ tracks: [LocalTrack]) -> String {
         var seen = Set<String>()
         return tracks.map { track in
-            track.folderID.map { id in store.linkedFolders.first { $0.id == id }?.name ?? "Linked folder" }
+            track.folderID.map { id in store.linkedFolders.first { $0.id == id }?.name ?? "Linked Folder" }
                 ?? "Harmony"
         }
         .filter { seen.insert($0).inserted }

@@ -48,7 +48,7 @@ struct EqualizerView: View {
         }
         .pageBackground()
         .alert("Save as Preset", isPresented: $naming.isPresent()) {
-            TextField("Preset name", text: $name)
+            TextField("Preset Name", text: $name).textInputAutocapitalization(.words)
             Button("Cancel", role: .cancel) {}
             Button("Save") {
                 let name = name.trimmingCharacters(in: .whitespacesAndNewlines)

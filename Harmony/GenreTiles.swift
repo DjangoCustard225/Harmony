@@ -15,9 +15,25 @@ struct GenreTiles: View {
             ForEach(genres) { genre in
                 NavigationLink(value: LibraryPage.genre(genre.name)) {
                     GenreTile(genre: genre, index: places[genre.id] ?? 0)
-                }.buttonStyle(.plain)
+                }
+                .buttonStyle(CardButtonStyle(dims: false))
+                .artworkMenu {
+                    GenreMenuItems(genre: genre)
+                } preview: {
+                    GenrePreview(genre: genre)
+                }
             }
         }
+    }
+}
+
+/// A view of its own, so a genre's songs are only gathered once its menu opens.
+private struct GenreMenuItems: View {
+    @Environment(AppStore.self) private var store
+    let genre: Genre
+    var body: some View {
+        GoToButton(title: "Go to Genre", page: .genre(genre.name))
+        SongCollectionActions(songs: genre.albumIDs.compactMap { store.album($0) }.flatMap(\.songs))
     }
 }
 

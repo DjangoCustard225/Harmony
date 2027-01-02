@@ -59,7 +59,7 @@ struct DuplicateReviewView: View {
                 .buttonStyle(.glassProminent).tint(.red).controlSize(.large).padding()
             }
         }
-        .alert(removeAll ? "Remove all duplicates?" : "Remove selected copies?", isPresented: $confirming) {
+        .alert(removeAll ? "Remove All Duplicates?" : "Remove Selected Copies?", isPresented: $confirming) {
             Button("Remove", role: .destructive) {
                 let ids: Set<String>? = removeAll ? nil : selected
                 selected.removeAll()
@@ -69,8 +69,8 @@ struct DuplicateReviewView: View {
         } message: {
             Text(
                 removeAll
-                    ? "Keep the oldest copy of each identical file and remove the extras."
-                    : "Copies in Harmony are deleted. Copies in linked folders are only hidden from your library.")
+                    ? "The oldest copy of each identical file is kept."
+                    : "Copies in Harmony are deleted. Copies in linked folders stay there, hidden from your library.")
         }
         .sheet(isPresented: $showingWarnings) { warningsSheet }
         .task { await scan() }
@@ -89,7 +89,7 @@ struct DuplicateReviewView: View {
             ContentUnavailableView {
                 VStack(spacing: 16) {
                     ProgressView().controlSize(.large)
-                    Text(store.removingDuplicates ? "Removing duplicates" : "Checking for duplicates")
+                    Text(store.removingDuplicates ? "Removing Duplicates" : "Checking for Duplicates")
                         .font(.title3.weight(.semibold))
                 }
             } description: {
@@ -98,7 +98,7 @@ struct DuplicateReviewView: View {
             }
         } else if store.duplicateScanFailed {
             ContentUnavailableView {
-                Label("Couldn’t check duplicates", systemImage: "exclamationmark.triangle")
+                Label("Couldn’t Check for Duplicates", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(store.duplicateWarnings.first ?? "Something went wrong while reading your library.")
             } actions: {
@@ -107,11 +107,11 @@ struct DuplicateReviewView: View {
             }
         } else if store.songs.isEmpty {
             LibraryEmptyState(
-                title: "No songs to check", symbol: "square.on.square")
+                title: "No Songs to Check", symbol: "square.on.square")
         } else {
             ContentUnavailableView {
                 Label(
-                    store.duplicateResult == nil ? "No duplicates" : "All clean",
+                    store.duplicateResult == nil ? "No Duplicates" : "All Clean",
                     systemImage: "checkmark.circle")
             } description: {
                 if let result = store.duplicateResult { Text(result) }
@@ -165,14 +165,14 @@ struct DuplicateReviewView: View {
                         removeAll = true; confirming = true
                     }.disabled(store.libraryBusy)
                 } header: {
-                    Text("Identical files")
+                    Text("Identical Files")
                 }.listRowBackground(theme.surface)
             }
             if !store.similarGroups.isEmpty {
                 Section {
                     ForEach(store.similarGroups, id: \.first!.id) { group in groupRows(group) }
                 } header: {
-                    Text("Possible duplicates")
+                    Text("Possible Duplicates")
                 }.listRowBackground(theme.surface)
             }
             if !store.duplicateWarnings.isEmpty {
@@ -188,9 +188,9 @@ struct DuplicateReviewView: View {
     @ViewBuilder private func groupRows(_ group: [LocalTrack]) -> some View {
         HStack(spacing: 12) {
             ArtworkView(id: group[0].song.coverArt, size: 100).frame(width: 44, height: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(group[0].song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(group[0].song.artistName).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(group[0].song.title).font(.rowTitle).lineLimit(1)
+                Text(group[0].song.artistName).font(.rowDetail).foregroundStyle(theme.secondary).lineLimit(1)
             }
         }.accessibilityElement(children: .combine)
         ForEach(group) { track in copyRow(track, in: group) }
@@ -210,7 +210,7 @@ struct DuplicateReviewView: View {
                     .opacity(keep ? 0.4 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(location).font(.subheadline).lineLimit(2).truncationMode(.middle)
-                    Text(details(track)).font(.caption).foregroundStyle(theme.secondary)
+                    Text(details(track)).font(.rowDetail).foregroundStyle(theme.secondary)
                 }
             }.padding(.leading, 56).contentShape(Rectangle())
         }

@@ -31,10 +31,12 @@ struct PlaylistsView: View {
         Group {
             if store.library == nil {
                 // Shows the "Library unavailable" state.
-                LibraryEmptyState(title: "No playlists yet", symbol: "music.note.list")
+                LibraryEmptyState(title: "No Playlists", symbol: "music.note.list")
             } else if playlists.isEmpty {
                 ContentUnavailableView {
-                    Label("No playlists yet", systemImage: "music.note.list")
+                    Label("No Playlists", systemImage: "music.note.list")
+                } description: {
+                    Text("Playlists you make appear here.")
                 } actions: {
                     Button("New Playlist", systemImage: "plus") { store.newPlaylistRequest = [] }
                         .buttonStyle(.glass).controlSize(.large).padding(.top, 8)
@@ -87,12 +89,14 @@ struct PlaylistsView: View {
                 }
                 .navigationLinkIndicatorVisibility(.hidden).listRowBackground(Color.clear)
                 .listRowSeparator(playlist.id == playlists.first?.id ? .hidden : .automatic, edges: .top)
-                .contextMenu {
+                .artworkMenu(inList: true) {
                     PlaylistMenuItems(playlist: playlist)
                     Section {
                         Button("Rename", systemImage: "pencil") { renaming = playlist }
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = playlist }
                     }
+                } preview: {
+                    PlaylistPreview(playlist: playlist)
                 }
                 .swipeActions {
                     Button("Delete", systemImage: "trash", role: .destructive) { deleting = playlist }
@@ -104,10 +108,11 @@ struct PlaylistsView: View {
 }
 
 /// A view of its own, so a playlist's menu is only made once it opens, not for every row.
-private struct PlaylistMenuItems: View {
+struct PlaylistMenuItems: View {
     @Environment(AppStore.self) private var store
     let playlist: Playlist
     var body: some View {
+        GoToButton(title: "Go to Playlist", page: .playlist(playlist))
         SongCollectionActions(songs: store.songs(in: playlist))
         FavoriteButton(id: playlist.id, kind: .playlist)
     }
@@ -127,8 +132,8 @@ struct PlaylistRow: View {
                         .strokeBorder(theme.border)
                 }
             VStack(alignment: .leading, spacing: 3) {
-                Text(playlist.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
-                Text(SongSummary.text(songs)).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
+                Text(playlist.name).font(.rowTitle).foregroundStyle(.primary).lineLimit(2)
+                Text(SongSummary.text(songs)).font(.rowDetail).foregroundStyle(theme.secondary).lineLimit(1)
             }
         }
         .padding(.vertical, 2)
@@ -161,7 +166,7 @@ private struct PlaylistNameAlert<Item>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(title, isPresented: $item.isPresent()) {
-                TextField("Playlist name", text: $name)
+                TextField("Playlist Name", text: $name).textInputAutocapitalization(.words)
                 Button("Cancel", role: .cancel) { item = nil }
                 Button(confirmTitle) {
                     if let item { action(item, name) }

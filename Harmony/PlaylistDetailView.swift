@@ -18,7 +18,7 @@ struct PlaylistDetailView: View {
         if let playlist {
             content(playlist, entries: store.entries(in: playlist))
         } else {
-            ContentUnavailableView("Playlist deleted", systemImage: "music.note.list").pageBackground()
+            ContentUnavailableView("Playlist Deleted", systemImage: "music.note.list").pageBackground()
         }
     }
 
@@ -65,9 +65,21 @@ struct PlaylistDetailView: View {
     private func heading(_ playlist: Playlist, alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 10) {
             Text(playlist.name).collectionTitle()
-            Text("Updated \(playlist.modified.formatted(date: .abbreviated, time: .omitted))")
+            Text("Updated \(Self.day(playlist.modified))")
                 .collectionDetails()
         }.collectionHeading(alignment)
+    }
+
+    /// "Today", "Yesterday" or a weekday while it's recent, and then the date.
+    private static func day(_ date: Date) -> String {
+        let calendar = Calendar.current, today = calendar.startOfDay(for: .now)
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: today).day ?? 0
+        return switch days {
+        case 0: "Today"
+        case 1: "Yesterday"
+        case 2..<7: date.formatted(.dateTime.weekday(.wide))
+        default: date.formatted(date: .abbreviated, time: .omitted)
+        }
     }
 
     private func trackList(_ playlist: Playlist, entries: [PlaylistEntry]) -> some View {
@@ -107,7 +119,7 @@ struct PlaylistDetailView: View {
 
     private var emptyPlaylist: some View {
         ContentUnavailableView {
-            Label("No songs yet", systemImage: "music.note")
+            Label("No Songs", systemImage: "music.note")
         } actions: {
             if !store.songs.isEmpty {
                 Button("Add Songs", systemImage: "plus") { addingSongs = true }
@@ -140,7 +152,7 @@ private struct PlaylistEditor: View {
                     .environment(\.editMode, .constant(.active))
                     .navigationTitle(playlist.name)
                 } else {
-                    ContentUnavailableView("Playlist deleted", systemImage: "music.note.list")
+                    ContentUnavailableView("Playlist Deleted", systemImage: "music.note.list")
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -177,7 +189,7 @@ private struct PlaylistSongPicker: View {
         NavigationStack {
             Group {
                 if store.songs.isEmpty {
-                    ContentUnavailableView("No songs yet", systemImage: "music.note")
+                    ContentUnavailableView("No Songs", systemImage: "music.note")
                 } else if results.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else {
@@ -188,7 +200,7 @@ private struct PlaylistSongPicker: View {
             }
             .pageBackground()
             .searchable(
-                text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums"
+                text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Artists, Albums, Songs"
             )
             .task(id: term) {
                 guard !term.isEmpty else {
@@ -208,7 +220,7 @@ private struct PlaylistSongPicker: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(selected.isEmpty ? "Add" : "Add \(selected.count)") {
+                    Button(selected.isEmpty ? "Add" : "Add \(selected.count.formatted())") {
                         let byID = Dictionary(store.songs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                         store.addToPlaylist(selected.compactMap { byID[$0] }, playlist)
                         dismiss()

@@ -118,7 +118,7 @@ struct RootView: View {
             .overlay(alignment: .top) { ImportBanner().padding(.top, hasSidebar ? 72 : 8) }
             .playerPresentation()
             .background(AppBackground())
-            .noticeAlert()
+            .storeMessages(in: .pages)
             .environment(\.appTheme, .library)
             .environment(\.wideLayout, width == .regular || height == .compact)
             .onChange(of: hasSidebar, initial: true) { _, visible in
@@ -227,23 +227,6 @@ private struct ImportBanner: View {
                 ProgressView(); Text(store.importProgress)
             }
             .padding().glassEffect()
-        }
-    }
-}
-
-extension View {
-    /// Shows `AppStore.notice`.
-    fileprivate func noticeAlert() -> some View { modifier(NoticeAlert()) }
-}
-
-private struct NoticeAlert: ViewModifier {
-    @Environment(AppStore.self) private var store
-    func body(content: Content) -> some View {
-        @Bindable var store = store
-        content.alert("Harmony", isPresented: $store.notice.isPresent()) {
-            Button("OK", role: .cancel) { store.notice = nil }
-        } message: {
-            Text(store.notice ?? "")
         }
     }
 }

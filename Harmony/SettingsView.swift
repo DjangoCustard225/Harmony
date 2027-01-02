@@ -43,7 +43,7 @@ private struct CrossfadeLabel: View {
 
     var body: some View {
         LabeledContent {
-            if isOn { Text("\(Int(seconds)) s") }
+            if isOn { Text("\(Int(seconds)) sec") }
         } label: {
             Label {
                 Text("Crossfade")
@@ -86,7 +86,7 @@ private struct AppearanceSettings: View {
             Text("Appearance")
         } footer: {
             Text(
-                "Shows an album’s moving cover from Apple Music on its page, in the player and on the Lock Screen, if it has one."
+                "Shows moving album covers from Apple Music on album pages, in the player and on the Lock Screen."
             )
         }
         .listRowBackground(theme.surface)
@@ -118,9 +118,9 @@ private struct ReplayGainNote: View {
 
     var body: some View {
         if mode != .off, let progress = store.player.loudness.progress {
-            Text("Measuring how loud your songs are: \(progress.done) of \(progress.total)").monospacedDigit()
+            Text("Measured \(progress.done.formatted()) of \(counted(progress.total, "song"))").monospacedDigit()
         } else {
-            Text("ReplayGain plays every song, or every album, about equally loud.")
+            Text("ReplayGain evens out the volume, so every song or album plays about equally loud.")
         }
     }
 }
@@ -139,19 +139,21 @@ private struct PlaybackSettings: View {
                 if crossfade {
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent("Length") {
-                            Text("\(Int(seconds)) s").monospacedDigit()
+                            Text("\(Int(seconds)) sec").monospacedDigit()
                         }
                         Slider(value: $seconds, in: PlayerStore.crossfadeRange, step: 1) {
                             Text("Length")
                         } minimumValueLabel: {
-                            Text("1 s").font(.caption).foregroundStyle(.secondary)
+                            Text("1").font(.caption).foregroundStyle(.secondary)
                         } maximumValueLabel: {
-                            Text("12 s").font(.caption).foregroundStyle(.secondary)
+                            Text("12").font(.caption).foregroundStyle(.secondary)
                         }
                         .onChange(of: seconds) { store.player.refreshPreload() }
                         .accessibilityValue("\(Int(seconds)) seconds")
                     }
                 }
+            } footer: {
+                Text("Fades the end of each song into the start of the next one.")
             }
             .listRowBackground(theme.surface)
         }
@@ -168,7 +170,7 @@ private struct LibrarySettings: View {
     @AppStorage("artistDetailsEnabled") private var artistDetails = true
 
     var body: some View {
-        Section("Library") {
+        Section {
             Button("Import Music", systemImage: "plus") { store.importMode = .files }
                 .disabled(store.libraryBusy)
             TaskButton("Refresh Library", systemImage: "arrow.clockwise", busy: store.refreshingLibrary) {
@@ -187,6 +189,12 @@ private struct LibrarySettings: View {
             Toggle("Fetch Artist & Album Info", systemImage: "person.crop.circle", isOn: $artistDetails)
                 .tint(theme.switchTint)
                 .onChange(of: artistDetails) { if artistDetails { store.resumePreparingInfo() } }
+        } header: {
+            Text("Library")
+        } footer: {
+            Text(
+                "Refresh Library looks for added and removed songs. Refresh Metadata reads the tags and covers of all songs again. Photos and descriptions come from Apple Music."
+            )
         }
         .listRowBackground(theme.surface)
     }

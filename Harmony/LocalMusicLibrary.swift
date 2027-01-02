@@ -327,7 +327,7 @@ final class LocalMusicLibrary {
             try await Self.prepare(directory.file(path), known: known)
         } each: { position, prepared in
             let path = changes.added[position], file = directory.file(path)
-            progress("Adding \(position + 1) of \(changes.added.count) from \(folder.name)…")
+            progress("Adding \((position + 1).formatted()) of \(changes.added.count.formatted()) from \(folder.name)…")
             do {
                 let prepared = try prepared.get()
                 if let source = LinkedFolderChanges.moveSource(for: prepared.fingerprint, among: missing) {
@@ -940,13 +940,13 @@ enum LocalLibraryError: LocalizedError {
     case missingFromFolder(String), notDownloaded(String)
     var errorDescription: String? {
         switch self {
-        case .missing: "This file is no longer in Harmony. Import it again from Files."
-        case .unsupported: "Not an audio file this device can play."
+        case .missing: "The file is no longer in Harmony. Import it again from Files."
+        case .unsupported: "This isn’t an audio file Harmony can play."
         case .folderUnavailable(let name):
             "Harmony can’t open “\(name)”. Reconnect it in Browse."
         case .downloading(let title): "“\(title)” is downloading from iCloud. Try again in a moment."
         case .missingFromFolder(let name):
-            "This song is no longer in “\(name)”. It was moved or deleted in Files; rescan the folder in Browse."
+            "This song is no longer in “\(name)”. It was moved or deleted in Files. Rescan the folder in Browse."
         case .notDownloaded(let title):
             "“\(title)” couldn’t be downloaded from iCloud. Check your connection and try again."
         case .ownFolder: "That’s Harmony’s own music folder. Choose a folder elsewhere, such as in iCloud Drive."

@@ -141,14 +141,14 @@ struct GlassPicker<Value: Hashable>: View {
 /// "12 songs · 48 min" under an album or playlist.
 enum SongSummary {
     static func text(_ songs: [Song]) -> String {
-        guard !songs.isEmpty else { return "Empty" }
+        guard !songs.isEmpty else { return "No songs" }
         let duration = TimeLabel.duration(songs.reduce(0) { $0 + ($1.duration ?? 0) })
         return "\(counted(songs.count, "song")) · \(duration)"
     }
 
     /// The same in full: "12 songs, 1 hour 8 minutes".
     static func long(_ songs: [Song]) -> String {
-        guard !songs.isEmpty else { return "Empty" }
+        guard !songs.isEmpty else { return "No songs" }
         let seconds = Double(songs.reduce(0) { $0 + ($1.duration ?? 0) })
         let minutes = max(1, Int((seconds / 60).rounded()))
         let parts = [(minutes / 60, "hour"), (minutes % 60, "minute")].filter { $0.0 > 0 }.map { counted($0.0, $0.1) }
@@ -169,11 +169,27 @@ struct SelectionMark: View {
 struct SectionTitle: View {
     let title: String
     var body: some View {
-        Text(title).font(.title3.weight(.bold)).frame(maxWidth: .infinity, alignment: .leading)
+        Text(title).font(.sectionTitle).foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// Centered empty page with a direct way to import music.
+/// One fact about a song or a group of them, such as its genre. Left out when there's nothing to show.
+struct InfoRow: View {
+    let label: String
+    let value: String?
+    init(_ label: String, _ value: String?) {
+        self.label = label
+        self.value = value
+    }
+    var body: some View {
+        if let value, !value.isEmpty {
+            LabeledContent(label) { Text(value).textSelection(.enabled).multilineTextAlignment(.trailing) }
+        }
+    }
+}
+
+/// Centered empty page that says where music comes from, with a direct way to import some.
 struct LibraryEmptyState: View {
     @Environment(AppStore.self) private var store
     let title: String
@@ -183,11 +199,13 @@ struct LibraryEmptyState: View {
             LibraryLoadingIndicator()
         } else if store.library == nil {
             ContentUnavailableView(
-                "Library unavailable", systemImage: "exclamationmark.triangle",
-                description: Text("Harmony couldn’t open your music. Restart the app to try again."))
+                "Library Unavailable", systemImage: "exclamationmark.triangle",
+                description: Text("Harmony couldn’t open your music. Close the app and open it again."))
         } else {
             ContentUnavailableView {
                 Label(title, systemImage: symbol)
+            } description: {
+                Text("Import songs from Files, or link a folder in Browse.")
             } actions: {
                 ImportMusicButton().padding(.top, 8)
             }

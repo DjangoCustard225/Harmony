@@ -50,7 +50,7 @@ struct EqualizerPresetsView: View {
                 }
             }
         }
-        .alert("Couldn’t import", isPresented: $problem.isPresent()) {
+        .alert("Couldn’t Import Preset", isPresented: $problem.isPresent()) {
         } message: {
             Text(problem ?? "")
         }
@@ -95,9 +95,9 @@ private struct HeadphoneSearchView: View {
         Group {
             if failed {
                 ContentUnavailableView {
-                    Label("Couldn’t load headphones", systemImage: "wifi.exclamationmark")
+                    Label("Couldn’t Load Headphones", systemImage: "wifi.exclamationmark")
                 } description: {
-                    Text("Check your internet connection.")
+                    Text("Check your connection and try again.")
                 } actions: {
                     Button("Try Again") { failed = false }
                 }
@@ -124,7 +124,7 @@ private struct HeadphoneSearchView: View {
             found = matches
             searched = query
         }
-        .alert("Couldn’t load correction", isPresented: $problem.isPresent()) {
+        .alert("Couldn’t Load Correction", isPresented: $problem.isPresent()) {
         } message: {
             Text(problem ?? "")
         }

@@ -20,7 +20,7 @@ private struct ShelfTitle: View {
     }
 
     private var text: some View {
-        Text(title).font(.title3.weight(.semibold)).foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
+        Text(title).font(.sectionTitle).foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -73,8 +73,8 @@ struct AlbumShelf: View {
                     AlbumLink(album: album) {
                         VStack(alignment: .leading, spacing: 0) {
                             ArtworkView(id: album.coverArt, cornerRadius: 6).padding(.bottom, 6)
-                            Text(album.name).font(.footnote).foregroundStyle(.primary).lineLimit(1)
-                            Text(caption(album)).font(.footnote).foregroundStyle(theme.secondary).lineLimit(1)
+                            Text(album.name).font(.cardTitle).foregroundStyle(.primary).lineLimit(1)
+                            Text(caption(album)).font(.cardDetail).foregroundStyle(theme.secondary).lineLimit(1)
                         }
                         // Wider for the largest text sizes, which would cut every name short.
                         .frame(width: 166 * min(1.5, max(1, scale * 0.85)))
@@ -92,14 +92,14 @@ struct SimilarArtists: View {
         let title = "Similar Artists"
         Shelf(title: title, page: artists.count > 4 ? .artists(artists, title: title) : nil) {
             ForEach(artists) { artist in
-                NavigationLink(value: LibraryPage.artist(artist)) {
+                ArtistLink(artist: artist) {
                     VStack(spacing: 8) {
                         ArtistPortraitView(artist: artist, size: 300)
                             .frame(width: 107, height: 107).clipShape(Circle())
                         Text(artist.name).font(.subheadline).foregroundStyle(.primary)
                             .multilineTextAlignment(.center).lineLimit(2)
                     }.frame(width: 107).contentShape(Rectangle())
-                }.buttonStyle(.card).hoverEffect(.lift)
+                }
             }
         }
     }
@@ -293,12 +293,14 @@ private struct TopSongRow: View {
                     ArtworkView(id: song.coverArt, size: 192, cornerRadius: 5)
                         .frame(width: Self.cover, height: Self.cover)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(song.title).font(.callout).foregroundStyle(.primary)
-                        Text(caption.joined(separator: " · ")).font(.footnote).foregroundStyle(theme.secondary)
+                        Text(song.title).font(.rowTitle).foregroundStyle(.primary)
+                        Text(caption.joined(separator: " · ")).font(.rowDetail).foregroundStyle(theme.secondary)
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     PlayingMark(songID: song.id) {}
                 }.padding(.vertical, Self.margin).contentShape(Rectangle())
-            }.buttonStyle(.card).fadedWhileDownloading(downloading)
+            }
+            .buttonStyle(CardButtonStyle(dims: false)).fadedWhileDownloading(downloading)
+            .songContextMenu(song)
             SongMenu(song: song)
         }
     }

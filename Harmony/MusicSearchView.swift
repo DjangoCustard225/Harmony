@@ -22,12 +22,12 @@ struct MusicSearchView: View {
         @Bindable var navigation = navigation
         Group {
             if store.songs.isEmpty {
-                LibraryEmptyState(title: "Nothing to search", symbol: "magnifyingglass")
+                LibraryEmptyState(title: "Nothing to Search", symbol: "magnifyingglass")
             } else if term.isEmpty, !store.genres.isEmpty {
                 ScrollView { GenreTiles(genres: store.genres).scrollPageContent() }.steadyBottom()
             } else if term.isEmpty {
                 ContentUnavailableView(
-                    "Search your library", systemImage: "magnifyingglass",
+                    "Search Your Library", systemImage: "magnifyingglass",
                     description: Text("Find albums, artists, and songs."))
             } else {
                 ScrollView {

@@ -116,7 +116,7 @@ final class CarPlayPage {
     }
 
     init(
-        title: String, empty: String = "No songs", bar: @escaping () -> [CarPlayBarButton] = { [] },
+        title: String, empty: String = "No Songs", bar: @escaping () -> [CarPlayBarButton] = { [] },
         header: @escaping () -> CarPlayHeader? = { nil }, content: @escaping () -> [CarPlaySection]
     ) {
         self.bar = bar

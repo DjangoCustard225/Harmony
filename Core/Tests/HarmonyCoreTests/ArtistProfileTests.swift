@@ -175,6 +175,58 @@ final class ArtistProfileTests: XCTestCase {
             ProfileProtocol.requests.dropFirst(3).map { $0.url?.path },
             ["/us/artist/9", "/search", "/us/artist/test/1"])
     }
+    func testEitherSearchStandsInForTheOther() async throws {
+        let address = "https://music.apple.com/us/artist/test/1"
+        let search = page(#""title":"Test","contentDescriptor":{"kind":"artist","url":"\#(address)"}"#)
+        let artist = page(#""bio":"Biography""#)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ProfileProtocol.self]
+        // The quick search is down, gone, or answers with something else.
+        for (status, answer) in [(500, ""), (404, ""), (200, "<html></html>")] {
+            ProfileProtocol.configure { request in
+                switch request.url?.path {
+                case "/search": (status, Data(answer.utf8))
+                case "/us/search": (200, search)
+                case "/us/artist/test/1": (200, artist)
+                default: (500, Data())
+                }
+            }
+            let client = ArtistProfileClient(session: URLSession(configuration: config))
+            let profile = try await client.profile(name: "Test")
+            XCTAssertEqual(profile?.biography, "Biography", "\(status)")
+        }
+        // A search page that can't be read says nothing about the artist.
+        ProfileProtocol.configure { _ in (200, Data("<html></html>".utf8)) }
+        let client = ArtistProfileClient(session: URLSession(configuration: config))
+        do {
+            _ = try await client.profile(name: "Test")
+            XCTFail("Expected a failure")
+        } catch {}
+    }
+    func testWhatWasKnownStaysWhenAPageCannotBeRead() async throws {
+        var known = ArtistProfile(name: "Test")
+        known.biography = "Biography"
+        known.photoURL = URL(string: "https://is1-ssl.mzstatic.com/a/1200x1200cc.jpg")
+        known.photoColor = "112233"
+        var found = ArtistProfile(name: "Test")
+        XCTAssertEqual(found.filled(from: known), known)
+        found.photoURL = URL(string: "https://is1-ssl.mzstatic.com/b/1200x1200cc.jpg")
+        let filled = found.filled(from: known)
+        XCTAssertEqual(filled.biography, "Biography")
+        XCTAssertEqual(filled.photoURL, found.photoURL)
+        XCTAssertNil(filled.photoColor, "The colour belongs to the other photo")
+        XCTAssertEqual(found.filled(from: nil), found)
+
+        var album = AlbumPage()
+        album.notes = "About it"
+        album.copyright = "℗ 2021"
+        ProfileProtocol.configure { _ in (200, Data("<html></html>".utf8)) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ProfileProtocol.self]
+        let client = ArtistProfileClient(session: URLSession(configuration: config))
+        let page = try await client.album("Album", artist: "Test", known: album)
+        XCTAssertEqual(page, album)
+    }
     func testSavedApplePages() throws {
         guard let folder = ProcessInfo.processInfo.environment["HARMONY_APPLE_PAGES"] else {
             throw XCTSkip("Set a folder of saved artist pages")

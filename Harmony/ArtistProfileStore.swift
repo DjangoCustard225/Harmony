@@ -224,7 +224,10 @@ final class ArtistProfileStore {
         let task = Task {
             defer { tasks[key] = nil }
             do {
-                let profile = try await client.profile(name: name, known: record.entry?.profile?.page)
+                let known = record.entry?.profile
+                let found = try await client.profile(name: name, known: known?.page)
+                // Apple Music's pages change now and then. What can't be read any more stays as it was.
+                let profile = found?.filled(from: known) ?? known
                 record.entry = Entry(profile: profile, fetched: Date(), providerVersion: Self.providerVersion)
                 record.failed = nil
                 persist()

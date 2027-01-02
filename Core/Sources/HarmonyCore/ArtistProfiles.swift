@@ -17,6 +17,24 @@ public struct ArtistProfile: Codable, Equatable, Sendable {
     public var page: URL?
     public init(name: String) { self.name = name }
 
+    /// What was known before and this one lacks, such as when Apple Music's page has a new layout that can only
+    /// partly be read.
+    public func filled(from known: ArtistProfile?) -> ArtistProfile {
+        guard let known else { return self }
+        var result = self
+        result.biography = biography ?? known.biography
+        result.charts = charts ?? known.charts
+        if photoURL == nil {
+            result.photoURL = known.photoURL
+            result.photoColor = known.photoColor
+        } else if photoURL == known.photoURL {
+            result.photoColor = photoColor ?? known.photoColor
+        }
+        result.logoURL = logoURL ?? known.logoURL
+        result.page = page ?? known.page
+        return result
+    }
+
     /// The pictures of a profile saved by an earlier version, whose texts and some photos came from elsewhere.
     public var applePicturesOnly: ArtistProfile? {
         var result = ArtistProfile(name: name)
@@ -63,11 +81,17 @@ public actor ArtistProfileClient {
                 guard error.code == .badServerResponse else { throw error }
             }
         }
-        var page: URL?
-        if let results = try await searchApple("musicArtist", for: name) {
+        // Either search can stand in for the other.
+        let page: URL?
+        do {
+            guard let results = try await searchApple("musicArtist", for: name) else {
+                throw URLError(.resourceUnavailable)
+            }
             page = try Self.applePage(results, name: name)
-        } else {
-            page = try await Self.parse(try await searchPage(for: name)) { Self.applePage(inSearch: $0, name: name) }
+        } catch {
+            page = try await Self.parse(try await searchPage(for: name)) {
+                try Self.applePage(inSearch: $0, name: name)
+            }
         }
         guard let page else { return nil }
         return try await profile(name: name, on: page)
@@ -86,17 +110,24 @@ public actor ArtistProfileClient {
         try read(data)
     }
 
-    /// The album's moving cover and description, as far as it has them. What was found before is `known`.
+    /// The album's moving cover and description, as far as it has them. What was found before is `known`, and stays
+    /// where nothing new is found.
     public func album(_ title: String, artist: String, known: AlbumPage? = nil) async throws -> AlbumPage {
         guard !Self.normalized(title).isEmpty, !Self.normalized(artist).isEmpty else { return AlbumPage() }
+        let found = try await findAlbum(title, artist: artist, known: known)
+        return known.map(found.filled) ?? found
+    }
+
+    private func findAlbum(_ title: String, artist: String, known: AlbumPage?) async throws -> AlbumPage {
         // Without a moving cover, another edition may have one by now, which takes a new search.
         if let known, known.motion != nil, let page = known.address {
             let found = try await read(page)
-            if found.motion != nil { return found.filled(from: known) }
+            if found.motion != nil { return found }
         }
         let term = "\(artist) \(title)"
-        let results = try await searchApple("album", for: term)
-        let pages = try results.map { try Self.applePages($0, album: title, artist: artist).prefix(2) } ?? []
+        // The other search below makes up for this one not working.
+        let results = try? await searchApple("album", for: term)
+        let pages = results.flatMap { try? Self.applePages($0, album: title, artist: artist).prefix(2) } ?? []
         let found = try await read(pages)
         if found.motion != nil { return found }
         // That search leaves out some albums, and the explicit edition of many others, which is often the only
@@ -164,9 +195,11 @@ public actor ArtistProfileClient {
         return page
     }
 
-    /// The same on Apple Music's search page.
-    static func applePage(inSearch data: Data, name: String) -> URL? {
-        ApplePage.artists(in: data).first { normalized($0.name) == normalized(name) }?.page
+    /// The same on Apple Music's search page. Throws when nothing in the page can be read, which doesn't mean that
+    /// there's no such artist.
+    static func applePage(inSearch data: Data, name: String) throws -> URL? {
+        guard !ApplePage.sections(of: data).isEmpty else { throw URLError(.badServerResponse) }
+        return ApplePage.artists(in: data).first { normalized($0.name) == normalized(name) }?.page
     }
 
     /// An album as Apple lists it.

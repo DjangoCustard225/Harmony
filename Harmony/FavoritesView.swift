@@ -56,8 +56,8 @@ struct FavoritesView: View {
                     LibraryLoadingIndicator().frame(maxWidth: .infinity).padding(16)
                 } else if songs.isEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty {
                     ContentUnavailableView(
-                        "No favorite \(kind.rawValue.lowercased())", systemImage: "star",
-                        description: Text("Use Add to Favorites in a menu to keep them here."))
+                        "No Favorite \(kind.rawValue)", systemImage: "star",
+                        description: Text("Touch and hold anything in your library, then tap Add to Favorites."))
                 } else {
                     switch kind {
                     case .songs: SongList(songs: songs)
@@ -113,7 +113,13 @@ struct FavoritesView: View {
                     NavigationLink(value: LibraryPage.playlist(playlist)) {
                         PlaylistRow(playlist: playlist).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 4).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }
+                    .buttonStyle(CardButtonStyle(dims: false))
+                    .artworkMenu {
+                        PlaylistMenuItems(playlist: playlist)
+                    } preview: {
+                        PlaylistPreview(playlist: playlist)
+                    }
                     RowDivider(inset: 68)
                 }
             }

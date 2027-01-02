@@ -11,6 +11,18 @@ enum Theme {
     static let playerArtworkCornerRadius: CGFloat = 10
 }
 
+/// The app's text styles, so the same thing looks the same on every page. The sizes are Apple Music's.
+extension Font {
+    /// The name of a song, playlist or folder in a list, and what's written below it.
+    static let rowTitle = Font.callout
+    static let rowDetail = Font.footnote
+    /// The same below a cover in a grid or on a shelf.
+    static let cardTitle = Font.footnote
+    static let cardDetail = Font.footnote
+    /// The heading above part of a page.
+    static let sectionTitle = Font.title3.weight(.semibold)
+}
+
 extension View {
     func pageBackground() -> some View { modifier(PageBackground()) }
 

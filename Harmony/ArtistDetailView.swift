@@ -60,7 +60,7 @@ struct ArtistDetailView: View {
                     }
                 }
                 if shelves.own.isEmpty && shelves.appearsOn.isEmpty {
-                    ContentUnavailableView("No albums available", systemImage: "square.stack")
+                    ContentUnavailableView("No Albums", systemImage: "square.stack")
                 }
                 AlbumShelf(title: "Albums", albums: shelves.albums)
                 AlbumShelf(title: "Singles & EPs", albums: shelves.singles)
@@ -206,7 +206,8 @@ struct ArtistDetailView: View {
 
     @ViewBuilder private var aboutText: some View {
         if !fetchesInfo {
-            Text("Turn on Fetch Artist & Album Info in Settings for artist details.").foregroundStyle(theme.secondary)
+            Text("To see artist details, turn on Fetch Artist & Album Info in Settings.").foregroundStyle(
+                theme.secondary)
         } else if let profile = store.artistProfiles.cached(artist), let biography = profile.biography {
             Text(verbatim: biography).font(.body).lineSpacing(5).textSelection(.enabled)
             Text("From Apple Music").font(.footnote).foregroundStyle(theme.secondary)
@@ -222,7 +223,7 @@ struct ArtistDetailView: View {
                 Button("Try Again") { Task { await loadInfo(force: true) } }.fontWeight(.semibold)
             }
         } else {
-            Text("No artist description available.").foregroundStyle(theme.secondary)
+            Text("Apple Music has no description of this artist.").foregroundStyle(theme.secondary)
         }
     }
 

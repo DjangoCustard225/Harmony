@@ -77,10 +77,10 @@ struct MiniPlayerTitle: View {
     let song: Song
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1) {
             Text(song.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-            Text(interface.error == nil ? song.artistName : "Playback needs attention")
-                .font(.caption2).foregroundStyle(theme.secondary).lineLimit(1)
+            Text(interface.error == nil ? song.artistName : "Couldn’t play this song")
+                .font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
         }
         // The bar doesn't grow, so neither do its words once they fill it.
         .dynamicTypeSize(...DynamicTypeSize.xLarge).frame(maxWidth: .infinity, alignment: .leading)
@@ -182,7 +182,7 @@ struct FloatingPlayerTitle: View {
                     }.frame(width: FloatingPlayer.artworkSide, height: FloatingPlayer.artworkSide)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(song.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                        Text(interface.error == nil ? song.artistName : "Playback needs attention")
+                        Text(interface.error == nil ? song.artistName : "Couldn’t play this song")
                             .font(.footnote).foregroundStyle(theme.secondary)
                     }.lineLimit(1).dynamicTypeSize(...DynamicTypeSize.xxLarge)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,6 +198,7 @@ struct FloatingPlayerTitle: View {
 
     private func mode(_ symbol: String, label: String, on: Bool, action: @escaping () -> Void) -> some View {
         button(symbol, label: label, size: 15, weight: .medium, action: action)
+            .background { if on { Circle().fill(Color.primary.opacity(0.22)).frame(width: 32, height: 32) } }
             .foregroundStyle(on ? AnyShapeStyle(.primary) : AnyShapeStyle(theme.secondary))
             .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -225,7 +226,7 @@ struct FloatingPlayerButtons: View {
     var body: some View {
         HStack(spacing: 0) {
             Menu {
-                SongMenuItems(song: song, inPlayer: true)
+                SongMenuItems(song: song)
             } label: {
                 icon("ellipsis")
             }.accessibilityLabel("Actions for \(song.title)")

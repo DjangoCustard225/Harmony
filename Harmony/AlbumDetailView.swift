@@ -32,7 +32,7 @@ struct AlbumDetailView: View {
             if !beside, let notes { AlbumNotes(album: shown, html: notes, beside: false) }
         } content: {
             if current == nil {
-                ContentUnavailableView("Album removed", systemImage: "square.stack")
+                ContentUnavailableView("Album Removed", systemImage: "square.stack")
             } else {
                 trackList(songs, albumArtist: shown.artistName, page: page)
             }
@@ -119,7 +119,7 @@ struct AlbumDetailView: View {
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                 VStack(alignment: .leading, spacing: 0) {
                     if multipleDiscs, index == 0 || (songs[index - 1].discNumber ?? 1) != (song.discNumber ?? 1) {
-                        Text("DISC \(song.discNumber ?? 1)").font(.caption.weight(.semibold)).tracking(1.5)
+                        Text("Disc \(song.discNumber ?? 1)").font(.subheadline.weight(.semibold))
                             .modifier(SecondaryText()).padding(.top, 18).padding(.bottom, 8)
                     }
                     AlbumTrackRow(
@@ -155,7 +155,8 @@ struct TrackListFooter: View {
 /// A numbered track row, shared by album and playlist pages.
 struct AlbumTrackRow: View {
     /// Lines dividers up with the title, past the track number.
-    static let dividerInset: CGFloat = 34
+    static let dividerInset = number + 10
+    private static let number: CGFloat = 24
     @Environment(\.appTheme) private var theme
     @Environment(AppStore.self) private var store
     @Environment(\.roomyLayout) private var roomy
@@ -170,26 +171,30 @@ struct AlbumTrackRow: View {
 
     var body: some View {
         let downloading = !store.isDownloaded(song.id)
-        let font: Font = roomy ? .body : .callout
+        let font: Font = roomy ? .body : .rowTitle
         HStack(spacing: 8) {
             Button(action: action) {
                 HStack(spacing: 10) {
                     PlayingMark(songID: song.id) {
                         Text(String(number)).foregroundStyle(theme.secondary).monospacedDigit()
                             .lineLimit(1).minimumScaleFactor(0.5)
-                    }.font(font).frame(width: 24)
-                    VStack(alignment: .leading, spacing: 3) {
+                    }.font(font).frame(width: Self.number)
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(song.title).font(font).foregroundStyle(.primary).lineLimit(2)
                         if showArtist {
-                            Text(song.artistName).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
+                            Text(song.artistName).font(.rowDetail).foregroundStyle(theme.secondary).lineLimit(1)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    Text(TimeLabel.clock(Double(song.duration ?? 0))).font(roomy ? .subheadline : .caption)
+                    Text(TimeLabel.clock(Double(song.duration ?? 0))).font(roomy ? .subheadline : .rowDetail)
                         .monospacedDigit()
                         .foregroundStyle(theme.secondary)
                     // 54-point rows, as in Apple Music.
                 }.frame(minHeight: 46).contentShape(Rectangle()).padding(.vertical, 4)
-            }.buttonStyle(.card).fadedWhileDownloading(downloading)
+            }
+            .buttonStyle(CardButtonStyle(dims: false)).fadedWhileDownloading(downloading)
+            .songContextMenu(
+                song, removal: removal,
+                showsAlbum: showsAlbum)
             SongMenu(song: song, removal: removal, showsAlbum: showsAlbum).padding(.trailing, -3)
         }
     }

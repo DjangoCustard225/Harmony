@@ -271,10 +271,10 @@ private struct QueueRow: View {
         }
         .opacity(downloaded ? 1 : 0.4)
         .contentShape(Rectangle())
-        .contextMenu {
-            SongMenuItems(
-                song: song, removal: SongRemoval(title: "Remove from Queue", action: remove), inPlayer: true)
-        }
+        .songContextMenu(
+            song,
+            removal: SongRemoval(title: "Remove from Queue", action: remove)
+        )
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityValue(downloaded ? "" : "Not downloaded")

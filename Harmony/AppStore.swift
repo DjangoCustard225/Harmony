@@ -37,7 +37,11 @@ final class AppStore {
             Task { await refreshLibrary() }
         }
     }
-    var notice: String?
+    /// A problem to tell about.
+    var notice: Notice?
+    /// The latest thing to confirm in passing.
+    var confirmation: Confirmation?
+    func confirm(_ text: String, symbol: String) { confirmation = Confirmation(text: text, symbol: symbol) }
     var importMode: MusicImportMode?
     private(set) var importing = false
     private(set) var refreshingMetadata = false
@@ -169,16 +173,16 @@ final class AppStore {
     private func loadPlaylistsAndFavorites() async {
         let saved = await SavedLists.read()
         if let error = saved.moveError {
-            notice = "Harmony’s folders couldn’t be set up: \(error.localizedDescription)"
+            notice = Notice("Couldn’t Set Up Harmony’s Folders", error)
         }
         let playlistLibrary = PlaylistLibrary(saved.playlists)
         self.playlistLibrary = playlistLibrary
         playlists = playlistLibrary.collection.playlists
         if let error = playlistLibrary.loadError {
-            notice = "Your playlists couldn't be read: \(error.localizedDescription)"
+            notice = Notice("Couldn’t Open Your Playlists", error)
         }
         do { favorites = try saved.favorites.get() ?? Favorites() } catch {
-            notice = "Your favorites couldn't be read: \(error.localizedDescription)"
+            notice = Notice("Couldn’t Open Your Favorites", error)
         }
     }
 
@@ -193,7 +197,7 @@ final class AppStore {
             }.value
             let library = LocalMusicLibrary(stored)
             library.onSaveFailure = { [weak self] error in
-                self?.notice = "Your library couldn't be saved: \(error.localizedDescription)"
+                self?.notice = Notice("Couldn’t Save Your Library", error)
             }
             self.library = library
             player.configure(library: library)
@@ -202,7 +206,7 @@ final class AppStore {
             // The order may have changed while the library was read.
             if songOrder != order || songSortReversed != reversed { Task { await refreshLibrary() } }
             player.restoreSession(queue)
-        } catch { notice = "Your library couldn't be opened: \(error.localizedDescription)" }
+        } catch { notice = Notice("Couldn’t Open Your Library", error) }
         isLibraryLoaded = true
     }
     /// Waits until the library has been read; library work started before then waits here.
@@ -260,7 +264,8 @@ final class AppStore {
         if result.changed { await libraryDidChange(refreshPlayerMetadata: true) }
         // The launch-time check stays silent; a requested refresh reports files it couldn't read.
         if force, !result.failures.isEmpty {
-            notice = "Couldn’t refresh \(counted(result.failures.count, "song")).\n\n" + Self.list(result.failures)
+            notice = Notice(
+                "Couldn’t Refresh \(counted(result.failures.count, "Song"))", Self.list(result.failures))
         }
     }
     func refreshLibraryFromDisk() async {
@@ -284,10 +289,10 @@ final class AppStore {
                 summary.merge(await syncFolder(folder.id, in: library))
             }
             if summary.changedLibrary { await libraryDidChange() }
-            showImportSummary(summary, emptyMessage: "Harmony’s music folder is up to date.")
+            showImportSummary(summary, emptyMessage: "Your library is up to date")
         } catch {
             if !missing.isEmpty { await libraryDidChange() }
-            notice = "Harmony’s music folder couldn’t be scanned: \(error.localizedDescription)"
+            notice = Notice("Couldn’t Refresh Your Library", error)
         }
     }
     /// The latest sort of the library for its pages; an earlier one still running is dropped.
@@ -441,7 +446,7 @@ final class AppStore {
         favoritesWriter.write(priority: .userInitiated) {
             self.favorites
         } onFailure: {
-            self.notice = "Your favorites couldn't be saved: \($0.localizedDescription)"
+            self.notice = Notice("Couldn’t Save Your Favorites", $0)
         }
     }
     /// Favorites still in the library, most recently starred first.
@@ -533,11 +538,11 @@ final class AppStore {
     @discardableResult
     private func changePlaylists<Result>(_ change: (inout PlaylistCollection) -> Result) -> Result? {
         guard let playlistLibrary else {
-            notice = "Playlists are unavailable. Restart Harmony to try again."
+            notice = Notice("Playlists Unavailable", "Close Harmony and open it again.")
             return nil
         }
         let result = playlistLibrary.update(change) {
-            self.notice = "Your playlists couldn't be saved: \($0.localizedDescription)"
+            self.notice = Notice("Couldn’t Save Your Playlists", $0)
         }
         playlists = playlistLibrary.collection.playlists
         return result
@@ -576,7 +581,7 @@ final class AppStore {
         }
         var summary = ImportSummary()
         var requested = false
-        var emptyMessage = "No songs were selected."
+        var emptyMessage = "No songs selected"
         while !pendingImports.isEmpty {
             let selection = pendingImports.removeFirst()
             if case .sync(_, quiet: true) = selection {
@@ -592,7 +597,7 @@ final class AppStore {
                 await library.openLinkedFolders()
                 do {
                     let folder = try library.link(url, replacing: replacing)
-                    emptyMessage = "“\(folder.name)” is linked and up to date."
+                    emptyMessage = "“\(folder.name)” is up to date"
                     summary.merge(await syncFolder(folder.id, in: library))
                 } catch {
                     summary.failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
@@ -605,34 +610,36 @@ final class AppStore {
         await libraryDidChange()
         if requested { showImportSummary(summary, emptyMessage: emptyMessage) }
     }
+    /// Says what changed. Only what didn't work, or needs waiting for, asks for a tap.
     private func showImportSummary(_ summary: ImportSummary, emptyMessage: String) {
-        guard
-            summary.changedLibrary || summary.duplicates > 0 || summary.downloading > 0 || !summary.failures.isEmpty
-        else {
-            notice = emptyMessage
+        var parts: [String] = []
+        if summary.added > 0 { parts.append("Added \(counted(summary.added, "song"))") }
+        if summary.moved > 0 { parts.append("Updated \(counted(summary.moved, "moved song"))") }
+        if summary.missing > 0 { parts.append("Removed \(counted(summary.missing, "missing song"))") }
+        if summary.removedCopies > 0 {
+            parts.append("Removed \(counted(summary.removedCopies, "identical copy", "identical copies"))")
+        }
+        if summary.duplicates > 0 { parts.append("Skipped \(counted(summary.duplicates, "duplicate"))") }
+        guard !summary.failures.isEmpty || summary.downloading > 0 else {
+            return confirm(parts.isEmpty ? emptyMessage : parts.joined(separator: " · "), symbol: "checkmark")
+        }
+        var message = parts.map { $0 + "." }
+        if summary.downloading > 0 {
+            let songs = counted(summary.downloading, "song is", "songs are")
+            message.append("\(songs) still downloading from iCloud. Open Harmony again later to add them.")
+        }
+        guard !summary.failures.isEmpty else {
+            notice = Notice("Library Updated", message.joined(separator: " "))
             return
         }
-        var parts = ["Added \(summary.added)."]
-        if summary.duplicates > 0 { parts.append("Skipped \(counted(summary.duplicates, "duplicate")).") }
-        if summary.removedCopies > 0 {
-            parts.append("Removed \(counted(summary.removedCopies, "identical copy", "identical copies")).")
-        }
-        if summary.moved > 0 { parts.append("Updated \(counted(summary.moved, "moved song")).") }
-        if summary.missing > 0 { parts.append("Removed \(counted(summary.missing, "missing song")).") }
-        if summary.downloading > 0 {
-            parts.append(
-                "Downloading \(counted(summary.downloading, "song")) from iCloud; they’ll be added on the next scan.")
-        }
-        var message = parts.joined(separator: " ")
-        if !summary.failures.isEmpty {
-            message += " Failed \(summary.failures.count).\n\n" + Self.list(summary.failures)
-        }
-        notice = message
+        notice = Notice(
+            "\(counted(summary.failures.count, "Item")) Couldn’t Be Added",
+            [message.joined(separator: " "), Self.list(summary.failures)].filter { !$0.isEmpty }
+                .joined(separator: "\n\n"))
     }
     private static func list(_ failures: [String]) -> String {
-        var text = failures.prefix(5).joined(separator: "\n\n")
-        if failures.count > 5 { text += "\n\nAnd \(failures.count - 5) more items couldn’t be read." }
-        return text
+        let more = failures.count - 5
+        return (failures.prefix(5) + (more > 0 ? ["And \(more.formatted()) more."] : [])).joined(separator: "\n\n")
     }
     private func importBatch(_ urls: [URL], into library: LocalMusicLibrary) async -> ImportSummary {
         var summary = ImportSummary()
@@ -641,7 +648,7 @@ final class AppStore {
             summary.failures.append("Couldn’t check existing songs: \(error.localizedDescription)")
             return summary
         }
-        if !urls.isEmpty { importProgress = "Importing 1 of \(urls.count)…" }
+        if !urls.isEmpty { importProgress = "Importing 1 of \(urls.count.formatted())…" }
         await library.importFiles(urls) { position, result in
             switch result {
             case .success(.added): summary.added += 1
@@ -650,7 +657,9 @@ final class AppStore {
             case .failure(let error):
                 summary.failures.append("\(urls[position].lastPathComponent): \(error.localizedDescription)")
             }
-            if position + 1 < urls.count { importProgress = "Importing \(position + 2) of \(urls.count)…" }
+            if position + 1 < urls.count {
+                importProgress = "Importing \((position + 2).formatted()) of \(urls.count.formatted())…"
+            }
         }
         // Songs are added with batched saves; write the rest now.
         library.flush()
@@ -680,6 +689,7 @@ final class AppStore {
             FolderListing(files: index.tracks(inFolder: id).map { (id: $0.id, path: $0.filename) }, at: path)
         }.value
     }
+    func songIDs(inFolder id: String) -> [String] { library?.index.tracks(inFolder: id).map(\.id) ?? [] }
     func songs(withIDs ids: [String]) -> [Song] { ids.compactMap { catalog.songsByID[$0] } }
     func isFolderAvailable(_ id: String) -> Bool {
         _ = libraryRevision
@@ -715,18 +725,21 @@ final class AppStore {
         await processImports()
     }
     func unlinkFolder(_ id: String) {
-        guard !libraryBusy else { notice = "Wait for the library operation to finish."; return }
+        guard !libraryBusy else { notice = .busy; return }
         guard let library else { return }
         do {
             let removed = Set(try library.unlink(id).map(\.id))
             player.removeFromQueue(removed)
             // Playlists keep these songs, hidden until the folder is linked again (see RetiredTrack).
             Task { await libraryDidChange() }
-        } catch { notice = "The folder couldn’t be unlinked: \(error.localizedDescription)" }
+        } catch { notice = Notice("Couldn’t Unlink the Folder", error) }
     }
     func showHiddenSongs(inFolder id: String) async {
-        guard !libraryBusy else { notice = "Wait for the library operation to finish."; return }
-        do { try library?.showHidden(in: id) } catch { notice = error.localizedDescription; return }
+        guard !libraryBusy else { notice = .busy; return }
+        do { try library?.showHidden(in: id) } catch {
+            notice = Notice("Couldn’t Show Removed Songs", error)
+            return
+        }
         await rescanFolder(id)
     }
     private func syncFolder(_ id: String, in library: LocalMusicLibrary) async -> ImportSummary {
@@ -810,7 +823,7 @@ final class AppStore {
         await library.openLinkedFolders()
         do {
             duplicateWarnings = try await library.refreshFingerprints { checked, total in
-                self.duplicateProgress = "Checked \(checked) of \(total) songs"
+                self.duplicateProgress = "Checked \(checked.formatted()) of \(counted(total, "song"))"
             }
             await findDuplicates(in: library)
         } catch { duplicateWarnings = [error.localizedDescription]; duplicateScanFailed = true }
@@ -834,7 +847,7 @@ final class AppStore {
         await library.openLinkedFolders()
         do {
             duplicateWarnings = try await library.refreshFingerprints { checked, total in
-                self.duplicateProgress = "Rechecking \(checked) of \(total) songs"
+                self.duplicateProgress = "Checked \(checked.formatted()) of \(counted(total, "song"))"
             }
             // "Remove all" only touches identical files; similar ones need the user's choice.
             await findDuplicates(in: library)
@@ -868,7 +881,7 @@ final class AppStore {
             if removed > 0 { await libraryDidChange() }
             duplicateResult =
                 removed == 0
-                ? "No copies removed. The library may have changed."
+                ? "No copies were removed. Your library may have changed."
                 : "Removed \(counted(removed, "duplicate")) · \(ByteCountFormatter.string(fromByteCount: removedBytes, countStyle: .file)) freed"
         } catch { duplicateWarnings = [error.localizedDescription]; duplicateScanFailed = true }
     }
@@ -882,7 +895,7 @@ final class AppStore {
     }
     /// Saves edited tags. Open pages stay put, so the session (and navigation) isn't reset.
     func editTrack(_ id: String, fields: TrackFields) -> Bool {
-        guard !libraryBusy else { notice = "Wait for the library operation to finish."; return false }
+        guard !libraryBusy else { notice = .busy; return false }
         do {
             try library?.edit(id, fields: fields)
             Task {
@@ -892,7 +905,7 @@ final class AppStore {
             }
             return true
         } catch {
-            notice = "The song couldn’t be updated: \(error.localizedDescription)"
+            notice = Notice("Couldn’t Save Your Changes", error)
             return false
         }
     }
@@ -905,17 +918,17 @@ final class AppStore {
         return "The file stays in “\(name)”. To bring it back, touch and hold the folder in Browse."
     }
     func removeSong(_ song: Song) {
-        guard !libraryBusy else { notice = "Wait for the library operation to finish."; return }
+        guard !libraryBusy else { notice = .busy; return }
         do {
             try library?.remove(song.id)
             player.removeFromQueue([song.id])
             syncPlaylists { $0.removeSongs([song.id]) }
             Task { await libraryDidChange() }
-        } catch { notice = error.localizedDescription }
+        } catch { notice = Notice("Couldn’t Remove the Song", error) }
     }
 }
 
-/// "1 song", "2 songs": a count with its noun.
+/// "1 song", "1,204 songs": a count with its noun.
 func counted(_ count: Int, _ singular: String, _ plural: String? = nil) -> String {
-    "\(count) \(count == 1 ? singular : plural ?? singular + "s")"
+    "\(count.formatted()) \(count == 1 ? singular : plural ?? singular + "s")"
 }

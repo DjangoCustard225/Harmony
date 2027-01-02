@@ -54,6 +54,12 @@ final class MiniPlayerAnchor {
             style: bar.traitCollection.userInterfaceStyle)
     }
 
+    /// Where in the window the bar is, if there is one.
+    var bar: CGRect? {
+        guard let bar = Self.visible(bars) ?? probe.flatMap(container) else { return nil }
+        return bar.convert(bar.bounds, to: nil)
+    }
+
     /// Hides the bar while the player stands in for it. Glass is drawn in full at any opacity but none.
     func hide() {
         show()

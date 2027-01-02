@@ -1,25 +1,6 @@
 import SwiftUI
 import HarmonyCore
 
-struct SongFileActions: View {
-    @Environment(AppStore.self) private var store
-    let song: Song
-    /// The player has no pages of its own, so it closes and the current tab opens Song Info.
-    var inPlayer = false
-    var body: some View {
-        if inPlayer {
-            Button("Song Info", systemImage: "info.circle") { store.pageRequest = .songInfo(song) }
-        } else {
-            NavigationLink {
-                TrackInfoView(song: song)
-            } label: {
-                Label("Song Info", systemImage: "info.circle")
-            }
-        }
-        Button("Remove from Harmony", systemImage: "trash", role: .destructive) { store.songRemovalRequest = song }
-    }
-}
-
 extension View {
     /// Presents the prompts song menus ask for: naming a new playlist (`AppStore.newPlaylistRequest`)
     /// and confirming a removal (`AppStore.songRemovalRequest`). Menus can't present them, so attach

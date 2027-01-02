@@ -164,13 +164,15 @@ struct SongRow: View {
             Button(action: action) {
                 HStack(spacing: 10) {
                     ArtworkView(id: song.coverArt, size: 192).frame(width: 56, height: 56)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(song.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
-                        Text(song.artistName).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(song.title).font(.rowTitle).foregroundStyle(.primary).lineLimit(2)
+                        Text(song.artistName).font(.rowDetail).foregroundStyle(theme.secondary).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     PlayingMark(songID: song.id) {}
                 }.frame(minHeight: 44).contentShape(Rectangle()).padding(.vertical, 4)
-            }.buttonStyle(.card).fadedWhileDownloading(downloading)
+            }
+            .buttonStyle(CardButtonStyle(dims: false)).fadedWhileDownloading(downloading)
+            .songContextMenu(song)
             SongMenu(song: song)
         }
     }
@@ -192,9 +194,9 @@ struct CompactSongLabel: View {
     var body: some View {
         HStack(spacing: 10) {
             ArtworkView(id: song.coverArt, size: 192).frame(width: artwork, height: artwork)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(song.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
-                Text(song.artistName).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(song.title).font(.rowTitle).foregroundStyle(.primary).lineLimit(1)
+                Text(song.artistName).font(.rowDetail).foregroundStyle(theme.secondary).lineLimit(1)
             }
         }
     }
@@ -207,7 +209,7 @@ struct ArtistRow: View {
     var body: some View {
         HStack(spacing: 10) {
             ArtistPortraitView(artist: artist, size: 192).frame(width: 64, height: 64).clipShape(Circle())
-            Text(artist.name).font(.headline).foregroundStyle(.primary)
+            Text(artist.name).font(.body).foregroundStyle(.primary).lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.vertical, 4).contentShape(Rectangle())
     }
@@ -230,6 +232,32 @@ struct SongList: View {
     }
 }
 
+/// Opens an artist when tapped, and their menu when held.
+struct ArtistLink<Label: View>: View {
+    let artist: Artist
+    @ViewBuilder var label: Label
+    var body: some View {
+        NavigationLink(value: LibraryPage.artist(artist)) { label }
+            .buttonStyle(CardButtonStyle(dims: false)).hoverEffect(.lift)
+            .artworkMenu {
+                ArtistMenuItems(artist: artist)
+            } preview: {
+                ArtistPreview(artist: artist)
+            }
+    }
+}
+
+/// A view of its own, so the artist's songs are only gathered once the menu opens, not for every row.
+private struct ArtistMenuItems: View {
+    @Environment(AppStore.self) private var store
+    let artist: Artist
+    var body: some View {
+        GoToButton(title: "Go to Artist", page: .artist(artist))
+        SongCollectionActions(songs: store.songs(by: artist))
+        FavoriteButton(id: artist.id, kind: .artist)
+    }
+}
+
 /// Artists as rows, or as a grid of portraits where there's room, each opening its page.
 struct ArtistList: View {
     @Environment(\.wideLayout) private var wide
@@ -241,23 +269,23 @@ struct ArtistList: View {
                 columns: [GridItem(.adaptive(minimum: 140, maximum: 200), spacing: 20, alignment: .top)], spacing: 24
             ) {
                 ForEach(artists) { artist in
-                    NavigationLink(value: LibraryPage.artist(artist)) {
+                    ArtistLink(artist: artist) {
                         VStack(spacing: 10) {
                             ArtistPortraitView(artist: artist, size: 600).clipShape(Circle())
-                            Text(artist.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                            Text(artist.name).font(.subheadline).foregroundStyle(.primary)
                                 .lineLimit(2).multilineTextAlignment(.center)
                         }
                         .frame(maxWidth: .infinity).contentShape(Rectangle())
                     }
-                    .buttonStyle(.card).hoverEffect(.lift)
                 }
             }
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(artists) { artist in
                     VStack(spacing: 0) {
-                        NavigationLink(value: LibraryPage.artist(artist)) { ArtistRow(artist: artist) }
-                            .buttonStyle(.card)
+                        ArtistLink(artist: artist) {
+                            ArtistRow(artist: artist)
+                        }
                         if divided { RowDivider(inset: ArtistRow.dividerInset) }
                     }
                 }

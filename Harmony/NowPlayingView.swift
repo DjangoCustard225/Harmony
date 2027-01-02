@@ -107,6 +107,7 @@ struct NowPlayingView: View {
         // Pages chosen from a song's menu open underneath.
         .onChange(of: store.pageRequest) { _, page in if page != nil { close() } }
         .songPrompts()
+        .storeMessages(in: .player(statusBar: safeAreaInsets.top))
         .accessibilityAction(.escape) { close() }
         .accessibilityAction(named: Text("Close player")) { close() }
         .accessibilityAction(named: Text("Show lyrics")) { if panel != .lyrics { toggle(.lyrics) } }
@@ -466,7 +467,7 @@ struct NowPlayingView: View {
 
     private func menu(for song: Song) -> some View {
         Menu {
-            SongMenuItems(song: song, inPlayer: true)
+            SongMenuItems(song: song)
         } label: {
             Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
         }
