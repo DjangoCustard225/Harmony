@@ -38,9 +38,19 @@ private struct Shelf<Items: View>: View {
             }
             .scrollTargetBehavior(.viewAligned)
             .contentMargins(.horizontal, margin, for: .scrollContent)
+            .clippedSideways()
             .padding(.horizontal, -margin)
         }
     }
+}
+
+extension View {
+    /// Lets what's held in a row that scrolls sideways rise above it. The row would cut it off there.
+    fileprivate func clippedSideways() -> some View { scrollClipDisabled().clipShape(SidewaysClip()) }
+}
+
+private struct SidewaysClip: Shape {
+    nonisolated func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -2000)) }
 }
 
 /// All of a shelf, opened from its title.
@@ -226,6 +236,7 @@ struct TopSongs: View {
             .scrollPosition(id: $current)
             .contentMargins(.leading, roomy && columns == 1 ? 0 : margin, for: .scrollContent)
             .contentMargins(.trailing, margin, for: .scrollContent)
+            .clippedSideways()
             .padding(.leading, roomy && columns == 1 ? 0 : -margin).padding(.trailing, -margin)
             if pages.count > 1, !roomy { dots(count: pages.count) }
         }
